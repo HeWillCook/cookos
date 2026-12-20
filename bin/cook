@@ -1,0 +1,36 @@
+#!/bin/sh
+# Keep this runnable on a fresh Mac or Ubuntu machine.
+set -eu
+
+usage() {
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook help      Show this guide'
+}
+
+check_tool() {
+    if command -v "$1" >/dev/null 2>&1; then
+        printf '  ok       %-11s %s\n' "$1" "$(command -v "$1")"
+    else
+        printf '  missing  %s\n' "$1"
+        missing=1
+    fi
+}
+
+doctor() {
+    missing=0
+    printf 'CookOS  /  Local check  /  %s %s\n\n' "$(uname -s)" "$(uname -m)"
+    for tool in git ssh tmux tailscale t3; do
+        check_tool "$tool"
+    done
+    printf '\nChecks command availability only. No server connection attempted.\n'
+    return "$missing"
+}
+
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+case "${1:-help}" in
+    help|-h|--help) usage ;;
+    doctor) doctor ;;
+    *) printf 'Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+esac
