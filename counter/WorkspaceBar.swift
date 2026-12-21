@@ -22,17 +22,35 @@ func read(_ p: Process) throws -> Data {
 }
 
 struct Snapshot {
+    private struct WindowRow: Decodable {
+        let workspace: String
+        let appName: String
+        let windowId: Int
+        let windowLayout: String
+
+        enum CodingKeys: String, CodingKey {
+            case workspace
+            case appName = "app-name"
+            case windowId = "window-id"
+            case windowLayout = "window-layout"
+        }
+    }
+
     let current: Int
     var apps = [Int: Set<String>]()
+    var tiledWindows = [Int: Set<Int>]()
     init() throws {
         let focused = try read(command("list-workspaces", "--focused"))
         guard let n = Int(String(decoding: focused, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...9).contains(n) else { throw CocoaError(.fileReadCorruptFile) }
         current = n
-        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name}", "--json"))
-        for row in try JSONDecoder().decode([[String:String]].self, from: data) {
-            if let id = Int(row["workspace"] ?? ""), let app = row["app-name"] {
-                apps[id, default: []].insert(app)
+        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name} %{window-id} %{window-layout}", "--json"))
+        for row in try JSONDecoder().decode([WindowRow].self, from: data) {
+            if let id = Int(row.workspace) {
+                apps[id, default: []].insert(row.appName)
+                if row.windowLayout != "floating" {
+                    tiledWindows[id, default: []].insert(row.windowId)
+                }
             }
         }
     }
@@ -140,13 +158,34 @@ final class WorkspaceBar: NSObject {
         let work = DispatchWorkItem { [weak self] in
             guard let value = try? Snapshot() else { return }
             DispatchQueue.main.async {
-                self?.snapshot = value
-                self?.model.snapshot = value
-                self?.render()
+                guard let self else { return }
+                let tiledChanged = value.tiledWindows != self.snapshot.tiledWindows
+                self.snapshot = value
+                self.model.snapshot = value
+                self.render()
+                if tiledChanged {
+                    self.syncGrid()
+                }
             }
         }
         pending = work
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    private func syncGrid() {
+        let script = model.cookRoot.appendingPathComponent("bin/cook-grid")
+        guard FileManager.default.isExecutableFile(atPath: script.path) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process()
+            p.executableURL = script
+            p.arguments = ["--auto"]
+            var env = ProcessInfo.processInfo.environment
+            env["COOK_AEROSPACE_CLI"] = cli.path
+            p.environment = env
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+        }
     }
 
     // Keep each number in a fixed slot so the bar stays still as focus moves.

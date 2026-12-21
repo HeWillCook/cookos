@@ -75,7 +75,7 @@ New windows get a home when AeroSpace detects them. Move any individual window t
 | 8 | Media | Spotify, Music, Steam |
 | 9 | Miscellaneous | Activity Monitor and restored Finder, Preview and TextEdit windows |
 
-Workspace 9 starts in accordion layout so only one stacked window takes most of the screen. New Finder, Preview and TextEdit windows stay where you open them. Empty workspaces are available without launching any apps.
+Workspace 9 starts in accordion layout so only one stacked window takes most of the screen. Other workspaces tile side by side up to 2 windows and automatically switch to a 2×2 (two-column) grid when a 3rd or 4th tiled window joins, via [bin/cook-grid](bin/cook-grid). Run `cook grid` anytime to re-balance the focused workspace into a 2×2 grid. Accordion workspaces, floating windows, fullscreen windows, and manual tile moves (`Caps Lock + Shift + H/J/K/L`) are preserved. New Finder, Preview and TextEdit windows stay where you open them. Empty workspaces are available without launching any apps.
 
 ### Workspace Bar & CookOS Control Center
 

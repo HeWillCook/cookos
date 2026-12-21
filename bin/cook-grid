@@ -1,0 +1,325 @@
+#!/bin/sh
+# Arrange AeroSpace workspaces with more than 2 tiled windows into a 2x2 grid
+# (2 columns of stacked tiles) instead of flat vertical slices.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: cook grid [--auto | --all | <workspace>]
+
+Arrange tiled windows into a 2x2 (two-column) grid when a workspace has more
+than 2 tiled windows. Accordion workspaces, floating windows, and fullscreen
+windows are left untouched.
+
+Options:
+  --auto       Check all workspaces and only retile workspaces whose tiled
+               window set changed (or switched from accordion to tiles)
+  --all        Arrange all non-accordion workspaces with >2 tiled windows
+  <workspace>  Arrange a specific workspace (defaults to the focused workspace)
+  -h, --help   Show this help
+EOF
+}
+
+mode=focused
+target_ws=''
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --auto)
+            mode=auto
+            shift
+            ;;
+        --all)
+            mode=all
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            printf 'Unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            if [ -n "$target_ws" ] || [ "$mode" != focused ]; then
+                usage >&2
+                exit 2
+            fi
+            mode=workspace
+            target_ws=$1
+            shift
+            ;;
+    esac
+done
+
+find_cli() {
+    if [ -n "${COOK_AEROSPACE_CLI:-}" ] && [ -x "$COOK_AEROSPACE_CLI" ]; then
+        printf '%s\n' "$COOK_AEROSPACE_CLI"
+        return 0
+    fi
+    script=$(realpath "$0")
+    root=$(dirname "$(dirname "$script")")
+    for candidate in "$root"/local/tiling.*/AeroSpace-v*/bin/aerospace; do
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    if command -v aerospace >/dev/null 2>&1; then
+        command -v aerospace
+        return 0
+    fi
+    return 1
+}
+
+if ! cli=$(find_cli); then
+    if [ "$mode" = auto ]; then
+        exit 0
+    fi
+    echo "Could not find the AeroSpace CLI." >&2
+    exit 1
+fi
+
+state_dir=${COOK_GRID_STATE_DIR:-${TMPDIR:-/tmp}}
+mkdir -p "$state_dir"
+state_file="${state_dir%/}/cook-grid.state"
+lock_dir="${state_dir%/}/cook-grid.lock"
+
+acquire_lock() {
+    attempts=0
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        attempts=$((attempts + 1))
+        # Clear a stale lock left behind by an interrupted process.
+        if [ "$attempts" -eq 20 ] && [ -d "$lock_dir" ]; then
+            lock_mtime=$(stat -f %m "$lock_dir" 2>/dev/null || stat -c %Y "$lock_dir" 2>/dev/null || echo 0)
+            now_ts=$(date +%s)
+            if [ "$lock_mtime" -gt 0 ] && [ $((now_ts - lock_mtime)) -ge 5 ]; then
+                rmdir "$lock_dir" 2>/dev/null || true
+            fi
+        fi
+        if [ "$attempts" -ge 40 ]; then
+            return 1
+        fi
+        sleep 0.025
+    done
+    trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT INT TERM HUP
+    return 0
+}
+
+if ! acquire_lock; then
+    if [ "$mode" = auto ]; then
+        exit 0
+    fi
+    echo "Timed out waiting for cook-grid lock." >&2
+    exit 1
+fi
+
+if [ "$mode" = focused ]; then
+    if ! target_ws=$("$cli" list-workspaces --focused 2>/dev/null); then
+        echo "AeroSpace is not running." >&2
+        exit 1
+    fi
+    target_ws=$(printf '%s' "$target_ws" | tr -d '[:space:]')
+    if [ -z "$target_ws" ]; then
+        exit 0
+    fi
+fi
+
+if ! raw_windows=$("$cli" list-windows --all --format '%{workspace}|%{window-id}|%{window-layout}|%{workspace-root-container-layout}|%{window-is-fullscreen}' 2>/dev/null); then
+    if [ "$mode" = auto ]; then
+        exit 0
+    fi
+    echo "AeroSpace is not running." >&2
+    exit 1
+fi
+
+tmp_state="${state_file}.tmp.$$"
+tmp_cmds="${state_dir%/}/cook-grid.cmds.$$"
+trap 'rm -f "$tmp_state" "$tmp_cmds"; rmdir "$lock_dir" 2>/dev/null || true' EXIT INT TERM HUP
+
+# Compute per-workspace layout commands and updated state in one pass.
+# Output lines prefixed with:
+#   CMD|<eval-expression>
+#   STATE|<workspace>|<root-layout>|<sorted-tiled-ids>
+printf '%s\n' "$raw_windows" | awk -F'|' \
+    -v mode="$mode" \
+    -v target_ws="$target_ws" \
+    -v state_file="$state_file" '
+function is_accordion(layout) {
+    return (layout == "h_accordion" || layout == "v_accordion")
+}
+
+function is_valid_grid(n, root, hc, vc) {
+    if (root != "h_tiles") return 0
+    if (n == 3) return (hc == 1 && vc == 2)
+    if (n >= 4) return (hc == 0 && vc == n)
+    return 1
+}
+
+function sort_numeric(arr, n,    i, j, tmp) {
+    for (i = 2; i <= n; i++) {
+        tmp = arr[i]
+        j = i - 1
+        while (j >= 1 && (arr[j] + 0) > (tmp + 0)) {
+            arr[j + 1] = arr[j]
+            j--
+        }
+        arr[j + 1] = tmp
+    }
+}
+
+function build_grid_eval(ws, ids, n,    left, right, l_n, r_n, ordered, o_n, i, step, expr) {
+    # Column-stable 2-column assignment:
+    #   n=3 -> L:[1]       R:[2, 3]       (primary full-height left, 2 stacked right)
+    #   n=4 -> L:[1, 4]    R:[2, 3]       (exact 2x2 grid; existing tiles keep columns)
+    #   n=5 -> L:[1, 4]    R:[2, 3, 5]
+    #   n=6 -> L:[1, 4, 6] R:[2, 3, 5]
+    l_n = 0
+    r_n = 0
+    for (i = 1; i <= n; i++) {
+        if (i == 1 || (i >= 4 && (i % 2) == 0)) {
+            l_n++
+            left[l_n] = ids[i]
+        } else {
+            r_n++
+            right[r_n] = ids[i]
+        }
+    }
+
+    o_n = 0
+    for (i = 1; i <= l_n; i++) {
+        o_n++
+        ordered[o_n] = left[i]
+    }
+    for (i = 1; i <= r_n; i++) {
+        o_n++
+        ordered[o_n] = right[i]
+    }
+
+    expr = "flatten-workspace-tree --workspace " ws "; layout --workspace " ws " --root h_tiles"
+
+    # Push windows to the right edge in target order so the flat h_tiles row
+    # is guaranteed to match [L..., R...] regardless of prior tree order.
+    for (i = 1; i <= o_n; i++) {
+        for (step = 1; step < o_n; step++) {
+            expr = expr "; move --window-id " ordered[i] " --boundaries workspace --boundaries-action stop right"
+        }
+    }
+
+    for (i = 2; i <= l_n; i++) {
+        expr = expr "; join-with --window-id " left[i] " left"
+    }
+    for (i = 2; i <= r_n; i++) {
+        expr = expr "; join-with --window-id " right[i] " left"
+    }
+
+    expr = expr "; balance-sizes --workspace " ws
+    return expr
+}
+
+BEGIN {
+    while ((getline line < state_file) > 0) {
+        if (split(line, f, "|") >= 3) {
+            prev_root[f[1]] = f[2]
+            prev_ids[f[1]] = f[3]
+            if (f[3] == "") {
+                prev_count[f[1]] = 0
+            } else {
+                prev_count[f[1]] = split(f[3], dummy, ",")
+            }
+        }
+    }
+    close(state_file)
+}
+
+NF >= 5 {
+    ws = $1
+    wid = $2
+    wlayout = $3
+    rlayout = $4
+    wfs = $5
+
+    if (ws == "" || wid == "") next
+
+    if (!(ws in seen_ws)) {
+        seen_ws[ws] = 1
+        ws_list[++ws_count] = ws
+        ws_root[ws] = rlayout
+        ws_n[ws] = 0
+        ws_hc[ws] = 0
+        ws_vc[ws] = 0
+        ws_fs[ws] = 0
+    }
+
+    if (wlayout == "floating") next
+
+    ws_n[ws]++
+    ws_ids[ws, ws_n[ws]] = wid
+    if (wlayout == "h_tiles") ws_hc[ws]++
+    else if (wlayout == "v_tiles") ws_vc[ws]++
+    if (wfs == "true") ws_fs[ws] = 1
+}
+
+END {
+    for (w = 1; w <= ws_count; w++) {
+        ws = ws_list[w]
+        n = ws_n[ws]
+        if (n == 0) continue
+
+        delete cur
+        for (i = 1; i <= n; i++) cur[i] = ws_ids[ws, i]
+        sort_numeric(cur, n)
+
+        id_csv = cur[1]
+        for (i = 2; i <= n; i++) id_csv = id_csv "," cur[i]
+
+        root = ws_root[ws]
+        out_root = root
+        in_scope = (mode == "auto" || mode == "all" || ws == target_ws)
+
+        if (in_scope && !is_accordion(root) && ws_fs[ws] == 0) {
+            should_run = 1
+            if (mode == "auto") {
+                has_prev = (ws in prev_ids)
+                ids_changed = (!has_prev || prev_ids[ws] != id_csv)
+                left_accordion = (has_prev && is_accordion(prev_root[ws]) && !is_accordion(root))
+                if (!ids_changed && !left_accordion) {
+                    should_run = 0
+                }
+            }
+
+            if (should_run) {
+                if (n >= 3) {
+                    if (mode != "auto" || !is_valid_grid(n, root, ws_hc[ws], ws_vc[ws])) {
+                        print "CMD|" build_grid_eval(ws, cur, n)
+                        out_root = "h_tiles"
+                    }
+                } else if (n == 2 && root == "v_tiles") {
+                    if (mode != "auto" || (ws in prev_count && prev_count[ws] >= 3)) {
+                        print "CMD|layout --workspace " ws " --root h_tiles; balance-sizes --workspace " ws
+                        out_root = "h_tiles"
+                    }
+                }
+            }
+        }
+
+        print "STATE|" ws "|" out_root "|" id_csv
+    }
+}
+' > "$tmp_cmds"
+
+: > "$tmp_state"
+while IFS= read -r line; do
+    case "$line" in
+        CMD\|*)
+            expr=${line#CMD|}
+            "$cli" eval "$expr" >/dev/null 2>&1 || true
+            ;;
+        STATE\|*)
+            printf '%s\n' "${line#STATE|}" >> "$tmp_state"
+            ;;
+    esac
+done < "$tmp_cmds"
+
+mv "$tmp_state" "$state_file"

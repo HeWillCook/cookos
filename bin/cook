@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
 }
 
 keys() {
@@ -80,6 +80,7 @@ workspaces() {
             return
         fi
         "$cli" reload-config --no-gui
+        "$root/bin/cook-grid" --auto || true
         echo "Reloaded $config"
     elif [ "$action" = bar ]; then
         echo "Run cook workspaces first, then cook bar." >&2
@@ -133,6 +134,11 @@ fi
 if [ "${1:-}" = status ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-status" "$@"
+fi
+
+if [ "${1:-}" = grid ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-grid" "$@"
 fi
 
 if [ "$#" -gt 1 ]; then
