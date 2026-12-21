@@ -40,11 +40,11 @@ struct ShortcutHUDView: View {
             KeyRow(keys: "/", desc: "Toggle this cheat sheet"),
         ]),
         KeyGroup(title: "Terminal · tmux", subtitle: "Inside Ghostty", rows: [
+            KeyRow(keys: "Option + 1–9", desc: "Jump to tmux window 1–9"),
             KeyRow(keys: "Option + P", desc: "Switch project session"),
             KeyRow(keys: "Option + G", desc: "Lazygit repository review"),
             KeyRow(keys: "Option + T", desc: "New tmux window"),
-            KeyRow(keys: "Option + D", desc: "Split pane (Shift = vertical)"),
-            KeyRow(keys: "Option + F", desc: "Zoom / restore pane"),
+            KeyRow(keys: "Option + D / F", desc: "Split pane / zoom pane"),
             KeyRow(keys: "Ctrl + H/J/K/L", desc: "Move between panes"),
         ]),
         KeyGroup(title: "Shell & Files", subtitle: "zsh + Yazi", rows: [

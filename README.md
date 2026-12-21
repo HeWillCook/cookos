@@ -102,6 +102,7 @@ Keep coursework and native Mac work on The Counter. For remote work, open a sepa
 | --- | --- |
 | Option + P | Pick a project |
 | Option + T | New tmux window in the current directory |
+| Option + 1–9 | Jump directly to tmux window 1–9 |
 | Option + Left / Right | Previous / next tmux window |
 | Option + D | Split left and right |
 | Option + Shift + D | Split top and bottom |

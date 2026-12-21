@@ -10,7 +10,8 @@ keys() {
     cat <<'KEYS'
 CookOS  /  Keyboard shortcuts
 
-  tmux       Option + G    Review this repository
+  tmux       Option + 1–9  Jump to window 1–9
+             Option + G    Review this repository
              Option + P    Switch projects
              Ctrl + h/l    Move left or right
 
