@@ -177,30 +177,99 @@ if [ "$format" = json ]; then
     exit 0
 fi
 
-printf 'CookOS  /  The Pass  /  %s (%s %s)\n\n' "$host" "$os" "$arch"
-
-printf 'System\n'
-printf '  uptime    %s\n' "$up_time"
-printf '  load      %s\n' "$load_avg"
-printf '  disk      %s\n' "$disk_line"
-printf '  memory    %s\n' "$mem_line"
-
-printf '\nTailscale\n'
-if ! command -v tailscale >/dev/null 2>&1; then
-    printf '  not installed\n'
-elif [ -z "$ts_rows" ]; then
-    printf '  disconnected\n'
-else
-    printf '%s\n' "$ts_rows" | awk -F'|' '{ printf "  %-10s %-20s %s\n", $3, $1, $2 }'
+# Everything below is for people. Color marks only what needs attention, and every
+# line still reads correctly without it.
+steel='' ink='' muted='' track='' patina='' brass='' scarlet='' bold='' reset=''
+if [ "${COOK_COLOR:-}" = always ] || { [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; }; then
+    e=$(printf '\033')
+    bold="${e}[1m" reset="${e}[0m"
+    case "${COLORTERM:-}" in
+        truecolor|24bit)
+            steel="${e}[38;2;155;180;206m" muted="${e}[38;2;141;151;166m" track="${e}[38;2;97;107;122m"
+            patina="${e}[38;2;95;194;149m" brass="${e}[38;2;240;184;74m" scarlet="${e}[38;2;232;68;56m"
+            ;;
+        *)
+            # The 16 terminal colors. Ghostty maps these to the same palette.
+            steel="${e}[36m" muted="${e}[90m" track="${e}[90m"
+            patina="${e}[32m" brass="${e}[33m" scarlet="${e}[31m"
+            ;;
+    esac
 fi
 
-printf '\ntmux\n'
-if [ -n "$tmux_rows" ]; then
-    printf '%s\n' "$tmux_rows" | awk -F'|' '{
-        att = ($3 > 0 ? " (attached)" : "")
-        win = ($2 == 1 ? "window" : "windows")
-        printf "  %-16s %s %s%s\n", $1, $2, win, att
+fill='━' rest='─' on='●' off='○'
+if [ "$os" != Darwin ]; then
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        *UTF-8*|*utf8*|*utf-8*) ;;
+        *) fill='#' rest='-' on='*' off='o' ;;
+    esac
+fi
+
+# bar <percent used> <color>
+bar() {
+    awk -v pct="$1" -v color="$2" -v track="$track" -v reset="$reset" -v fill="$fill" -v rest="$rest" 'BEGIN {
+        n = int(pct / 5 + 0.5)
+        if (n < 1 && pct > 0) n = 1
+        if (n > 20) n = 20
+        out = color
+        for (i = 1; i <= 20; i++) { if (i == n + 1) out = out reset track; out = out (i <= n ? fill : rest) }
+        printf "%s", out reset
     }'
+}
+
+label() { printf '%s%-8s%s' "$muted" "$1" "$reset"; }
+
+case "$os" in Darwin) system=macOS ;; *) system=$os ;; esac
+title=${COOK_HOST:-$(tmux show-options -gqv @cook_host 2>/dev/null || true)}
+up=$(printf '%s' "$up_time" | sed -E 's/, +/ /; s/([0-9]+):0?([0-9]+)$/\1h \2m/; s/ mins?$/m/; s/ hrs?$/h/')
+printf '%s%s%s  %s%s %s, up %s%s\n\n' "$bold" "${title:-$host}" "$reset" "$muted" "$system" "$arch" "$up" "$reset"
+
+# The same limits as the Control Center.
+c=$steel t='' hint=''
+if [ "$disk_pct_num" -ge 85 ]; then c=$scarlet; elif [ "$disk_pct_num" -ge 75 ]; then c=$brass; fi
+[ "$disk_pct_num" -ge 75 ] && t=$c hint="  ${muted}run cook storage${reset}"
+label disk; bar "$disk_pct_num" "$c"
+printf '  %s%s free of %s%s%s\n' "$t" "$disk_free" "$disk_total" "${t:+$reset}" "$hint"
+
+mem_pct=$(printf '%s' "$mem_line" | grep -oE '[0-9]+%' | tail -n 1 | tr -d '%' || true)
+label memory
+if [ -n "$mem_pct" ]; then
+    c=$steel t=''
+    if [ "$mem_pct" -le 10 ]; then c=$scarlet t=$scarlet; elif [ "$mem_pct" -le 20 ]; then c=$brass t=$brass; fi
+    bar $((100 - mem_pct)) "$c"
+    printf '  %s%s%% free%s\n' "$t" "$mem_pct" "${t:+$reset}"
 else
-    printf '  no active sessions\n'
+    printf '%s\n' "$mem_line"
+fi
+
+# More work waiting than there are cores means the machine is behind.
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)
+t=''
+if printf '%s' "$load_avg" | awk -v n="$cores" '{ gsub(",", ""); exit !(n > 0 && $1 > n) }'; then t=$brass; fi
+label load; printf '%s%s%s%s\n\n' "$t" "$(printf '%s' "$load_avg" | tr -d ',')" "${t:+$reset}" "${t:+  ${muted}busy for $cores cores${reset}}"
+
+if ! command -v tailscale >/dev/null 2>&1; then
+    printf '%sTailscale is not installed%s\n' "$muted" "$reset"
+elif [ -z "$ts_rows" ]; then
+    printf '%s%s%s Tailscale is disconnected\n' "$track" "$off" "$reset"
+else
+    printf '%s\n' "$ts_rows" | awk -F'|' -v on="$on" -v off="$off" -v good="$patina" -v dim="$track" -v muted="$muted" -v reset="$reset" '
+        { name[NR] = $1; os[NR] = $2; state[NR] = $3; up[NR] = $4; if (length($1) > w) w = length($1) }
+        END {
+            for (i = 1; i <= NR; i++) {
+                note = (state[i] == "this host") ? "this machine" : (os[i] ", " state[i])
+                printf "%s%s%s %s%-" w "s%s  %s%s%s\n", (up[i] ? good : dim), (up[i] ? on : off), reset, (up[i] ? "" : muted), name[i], (up[i] ? "" : reset), muted, note, reset
+            }
+        }'
+fi
+
+printf '\n'
+if [ -n "$tmux_rows" ]; then
+    printf '%s\n' "$tmux_rows" | awk -F'|' -v steel="$steel" -v muted="$muted" -v reset="$reset" '
+        { name[NR] = $1; n[NR] = $2; here[NR] = $3; if (length($1) > w) w = length($1) }
+        END {
+            for (i = 1; i <= NR; i++)
+                printf "%s%-" w "s%s  %d %s%s\n", steel, name[i], reset, n[i], (n[i] == 1 ? "window" : "windows"), (here[i] > 0 ? "  " muted "attached" reset : "")
+        }'
+else
+    printf '%sNo tmux sessions%s\n' "$muted" "$reset"
 fi

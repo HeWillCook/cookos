@@ -42,7 +42,7 @@ struct Snapshot {
         }
     }
 
-    let current: Int
+    var current: Int
     var apps = [Int: Set<String>]()
     var tiledWindows = [Int: Set<Int>]()
     var plans = [Int: FloorPlan]()
@@ -108,11 +108,16 @@ final class WorkspaceBar: NSObject {
     var compact = UserDefaults.standard.bool(forKey: "compact")
     var monochrome = UserDefaults.standard.bool(forKey: "monochrome")
     var pending: DispatchWorkItem?
+    private var refreshes = 0
+    /// Where the red block is drawn, in slots. It trails `snapshot.current` while sliding.
+    private var blockSlot: CGFloat = 0
+    private var slide: Timer?
     var clickMonitor: Any?
 
     init(initial: Snapshot) throws {
         outline = CommandLine.arguments.count > 2 ? PaneOutline(tmux: URL(fileURLWithPath: CommandLine.arguments[2])) : nil
         snapshot = initial
+        blockSlot = CGFloat(initial.current - 1)
         let rootURL = CommandLine.arguments.count > 3
             ? URL(fileURLWithPath: CommandLine.arguments[3])
             : Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
@@ -191,13 +196,66 @@ final class WorkspaceBar: NSObject {
         render()
         let stream = (events.standardOutput as! Pipe).fileHandleForReading
         stream.readabilityHandler = { [weak self] file in
-            if file.availableData.isEmpty {
+            let data = file.availableData
+            if data.isEmpty {
                 file.readabilityHandler = nil
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             } else {
-                DispatchQueue.main.async { self?.scheduleRefresh() }
+                let destination = Self.destination(in: data)
+                DispatchQueue.main.async {
+                    if let destination { self?.go(to: destination) }
+                    self?.scheduleRefresh()
+                }
             }
         }
+    }
+
+    /// The workspace AeroSpace just switched to. Reading it from the event moves the
+    /// block at once, before the slower look at every window.
+    static func destination(in data: Data) -> Int? {
+        struct Event: Decodable { let _event: String; let workspace: String? }
+        var found: Int?
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard let event = try? JSONDecoder().decode(Event.self, from: Data(line)),
+                  event._event == "focused-workspace-changed",
+                  let n = Int(event.workspace ?? ""), (1...9).contains(n) else { continue }
+            found = n
+        }
+        return found
+    }
+
+    private func go(to workspace: Int) {
+        guard workspace != snapshot.current else { return }
+        snapshot.current = workspace
+        model.snapshot.current = workspace
+        slideBlock()
+    }
+
+    /// Moves the red block to the current workspace over 150 ms, from wherever it is now.
+    private func slideBlock() {
+        slide?.invalidate()
+        slide = nil
+        let start = blockSlot, end = CGFloat(snapshot.current - 1)
+        guard start != end, !compact, !monochrome,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            blockSlot = end
+            render()
+            return
+        }
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            let t = min((CACurrentMediaTime() - began) / 0.15, 1)
+            self.blockSlot = t == 1 ? end : start + (end - start) * CGFloat(1 - pow(1 - t, 3))
+            self.render()
+            if t == 1 {
+                timer.invalidate()
+                self.slide = nil
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        slide = timer
+        timer.fire()
     }
 
     /// The space AeroSpace tiles into, below the menu bar.
@@ -205,15 +263,18 @@ final class WorkspaceBar: NSObject {
 
     func scheduleRefresh() {
         pending?.cancel()
-        let previous = snapshot, screen = Self.screen
+        refreshes += 1
+        let ticket = refreshes, previous = snapshot, screen = Self.screen
         let work = DispatchWorkItem { [weak self] in
             guard let value = try? Snapshot(after: previous, screen: screen) else { return }
             DispatchQueue.main.async {
-                guard let self else { return }
+                // A newer event means this reading may already be out of date.
+                guard let self, self.refreshes == ticket else { return }
                 let tiledChanged = value.tiledWindows != self.snapshot.tiledWindows
+                let moved = value.current != self.snapshot.current
                 self.snapshot = value
                 self.model.snapshot = value
-                self.render()
+                if moved || self.slide == nil { self.slideBlock() }
                 if tiledChanged {
                     self.syncGrid()
                 }
@@ -251,6 +312,7 @@ final class WorkspaceBar: NSObject {
     // Keep each number in a fixed slot so the bar stays still as focus moves.
     func indicator() -> NSImage {
         let state = snapshot
+        let block = blockSlot
         let recording = voice.isRecording
         let slots = compact ? [state.current] : Array(1...9)
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -269,14 +331,14 @@ final class WorkspaceBar: NSObject {
             if offset > dotWidth {
                 label.draw(at: NSPoint(x: dotWidth, y: (20 - label.size().height)/2))
             }
+            let blockX = offset + 10 + (slots.count == 1 ? 0 : 14 * block)
+            NSColor(srgbRed: 0.910, green: 0.267, blue: 0.220, alpha: 1).setFill() // Swiss Scarlet #E84438
+            NSBezierPath(roundedRect: NSRect(x: blockX - 8, y: 1, width: 16, height: 18),
+                         xRadius: 5, yRadius: 5).fill()
             for (index, n) in slots.enumerated() {
                 let x = offset + CGFloat(10 + 14 * index)
                 let selected = n == state.current
-                if selected {
-                    NSColor(srgbRed: 0.910, green: 0.267, blue: 0.220, alpha: 1).setFill() // Swiss Scarlet #E84438
-                    NSBezierPath(roundedRect: NSRect(x: x-8, y: 1, width: 16, height: 18),
-                                 xRadius: 5, yRadius: 5).fill()
-                } else if state.apps[n] == nil {
+                if !selected && state.apps[n] == nil {
                     NSColor.white.withAlphaComponent(0.48).setFill()
                     NSBezierPath(ovalIn: NSRect(x: x-1.5, y: 8.5, width: 3, height: 3)).fill()
                     continue
@@ -300,7 +362,7 @@ final class WorkspaceBar: NSObject {
             item.button?.title = compact ? String(UnicodeScalar(0x2775 + snapshot.current)!) : snapshot.title
         } else {
             let image = indicator()
-            item.length = image.size.width
+            if item.length != image.size.width { item.length = image.size.width }
             item.button?.title = ""
             item.button?.image = image
         }
@@ -316,7 +378,7 @@ final class WorkspaceBar: NSObject {
         if let fresh = try? Snapshot(after: snapshot, screen: Self.screen) {
             snapshot = fresh
             model.snapshot = fresh
-            render()
+            slideBlock()
         }
         syncVoiceState()
         model.refreshPass()
@@ -369,14 +431,14 @@ final class WorkspaceBar: NSObject {
         compact.toggle()
         UserDefaults.standard.set(compact, forKey: "compact")
         model.compact = compact
-        render()
+        slideBlock()
         positionPanelIfVisible()
     }
     func toggleStyle() {
         monochrome.toggle()
         UserDefaults.standard.set(monochrome, forKey: "monochrome")
         model.monochrome = monochrome
-        render()
+        slideBlock()
         positionPanelIfVisible()
     }
     func toggleOutline() {

@@ -7,6 +7,14 @@ final class PaneOutline {
     private var generation = 0
     private let worker = DispatchQueue(label: "local.cookos.pane")
     private let tmux: URL
+    private var lastPlace: Place?
+
+    /// The surroundings of the outline. It glides only between panes of the same place.
+    struct Place: Equatable {
+        let window: CGRect
+        let grid: [CGFloat]
+        let tmuxWindow: String
+    }
     var enabled = !UserDefaults.standard.bool(forKey: "disableOutline") {
         didSet {
             UserDefaults.standard.set(!enabled, forKey: "disableOutline")
@@ -39,7 +47,7 @@ final class PaneOutline {
         refresh()
     }
 
-    private static func client(_ executable: URL) -> [CGFloat]? {
+    private static func client(_ executable: URL) -> (values: [CGFloat], tmuxWindow: String)? {
         let p = Process()
         p.executableURL = executable
         let fields = ["client_cell_width", "client_cell_height", "client_width", "client_height",
@@ -47,16 +55,16 @@ final class PaneOutline {
         // A popup covers the split grid just like a zoomed pane. Suppress the
         // floating panel even when Ghostty regains focus mid-popup.
         p.arguments = ["list-clients", "-F", "#{client_termname} #{client_flags} #{window_panes} #{?@cook_popup,1,#{window_zoomed_flag}} " +
-            fields.map { "#{"+$0+"}" }.joined(separator: " ")]
+            fields.map { "#{"+$0+"}" }.joined(separator: " ") + " #{window_id}"]
         p.standardOutput = Pipe()
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil, let data = try? read(p) else { return nil }
         let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
         let clients = lines.map { $0.components(separatedBy: " ") }.filter { fields in
-            fields.count == 12 && fields[0] == "xterm-ghostty" && fields[1].contains("focused")
+            fields.count == 13 && fields[0] == "xterm-ghostty" && fields[1].contains("focused")
         }
         guard clients.count == 1, let c = clients.first, c[2] != "1", c[3] == "0" else { return nil }
-        return c.dropFirst(4).compactMap { Double($0).map { CGFloat($0) } }
+        return (c[4..<12].compactMap { Double($0).map { CGFloat($0) } }, c[12])
     }
 
     // tmux reports cells in backing pixels. AppKit uses points from the bottom left.
@@ -79,26 +87,44 @@ final class PaneOutline {
         generation += 1
         let ticket = generation
         guard enabled, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.mitchellh.ghostty" else {
-            panel.orderOut(nil)
+            hide()
             return
         }
         worker.asyncAfter(deadline: .now() + 0.025) { [weak self, tmux] in
-            let values = Self.client(tmux)
+            let client = Self.client(tmux)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == ticket else { return }
-                guard let values, let screen = NSScreen.screens.first,
+                guard let client, let screen = NSScreen.screens.first,
                       let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.mitchellh.ghostty",
                       let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]],
                       let info = windows.first(where: { $0["kCGWindowOwnerPID"] as? Int32 == app.processIdentifier && $0["kCGWindowLayer"] as? Int == 0 }),
                       let bounds = info["kCGWindowBounds"] as? NSDictionary,
-                      var window = CGRect(dictionaryRepresentation: bounds) else { self.panel.orderOut(nil); return }
+                      var window = CGRect(dictionaryRepresentation: bounds) else { self.hide(); return }
                 window.origin.y = screen.frame.maxY - window.maxY
-                guard let rect = Self.frame(values, in: window, scale: screen.backingScaleFactor) else {
-                    self.panel.orderOut(nil); return
+                guard let rect = Self.frame(client.values, in: window, scale: screen.backingScaleFactor) else {
+                    self.hide(); return
                 }
-                self.panel.setFrame(rect, display: true)
-                self.panel.orderFrontRegardless()
+                self.move(to: rect, in: Place(window: window, grid: Array(client.values[..<4]), tmuxWindow: client.tmuxWindow))
             }
         }
+    }
+
+    private func hide() {
+        lastPlace = nil
+        panel.orderOut(nil)
+    }
+
+    /// Glides between panes in 120 ms. Anything else, such as another tmux window or a
+    /// resize, places the outline at once so it never points at the wrong pane.
+    func move(to rect: CGRect, in place: Place) {
+        let glide = panel.isVisible && lastPlace == place
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        lastPlace = place
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = glide ? 0.12 : 0
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0, 0.1, 1)
+            panel.animator().setFrame(rect, display: true)
+        }
+        panel.orderFrontRegardless()
     }
 }

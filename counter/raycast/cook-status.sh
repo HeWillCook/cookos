@@ -14,4 +14,6 @@
 set -eu
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+# Raycast shows color but is not a terminal, so ask for it.
+export COOK_COLOR=always
 exec cook status
