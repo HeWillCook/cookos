@@ -53,7 +53,7 @@ cook doctor
 - **The Pass web GUIs (in Zen on Workspace 2):**
   - **Proxmox Web UI** (`https://kitchen:8006`) for VM snapshots before risky agent experiments.
   - **Beszel** for lightweight CPU/RAM/disk/container graphs across Kitchen + Stove.
-  - **Homepage** as a single Ultramarine start page linking Proxmox, Beszel, Stove services, and Pantry.
+  - **Homepage** as a single Precision Forge start page linking Proxmox, Beszel, Stove services, and Pantry.
 
 ## 7. Resilience tests (before school Jan 11)
 

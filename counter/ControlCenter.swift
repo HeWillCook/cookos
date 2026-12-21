@@ -1,18 +1,82 @@
 import AppKit
 import SwiftUI
 
-enum Ultra {
-    static let bg       = Color(red: 0.063, green: 0.067, blue: 0.153) // #101127
-    static let surface  = Color(red: 0.106, green: 0.125, blue: 0.251) // #1b2040
-    static let raised   = Color(red: 0.188, green: 0.212, blue: 0.353) // #30365a
-    static let border   = Color(red: 0.349, green: 0.392, blue: 0.608) // #59649b
-    static let ink      = Color(red: 0.890, green: 0.902, blue: 1.000) // #e3e6ff
-    static let muted    = Color(red: 0.580, green: 0.608, blue: 0.741) // #949bbd
-    static let lavender = Color(red: 0.635, green: 0.675, blue: 1.000) // #a2acff
-    static let cyan     = Color(red: 0.627, green: 0.820, blue: 1.000) // #a0d1ff
-    static let ok       = Color(red: 0.561, green: 0.773, blue: 1.000) // #8fc5ff
-    static let warn     = Color(red: 0.945, green: 0.808, blue: 0.580) // #f1ce94
-    static let alert    = Color(red: 1.000, green: 0.573, blue: 0.459) // #ff9275
+enum Forge {
+    static let bg      = Color(red: 0.063, green: 0.071, blue: 0.082) // #101215 Soot
+    static let surface = Color(red: 0.094, green: 0.106, blue: 0.125) // #181B20 Carbon
+    static let raised  = Color(red: 0.137, green: 0.157, blue: 0.188) // #232830 Raised
+    static let border  = Color(red: 0.176, green: 0.204, blue: 0.243) // #2D343E Line
+    static let ink     = Color(red: 0.945, green: 0.953, blue: 0.961) // #F1F3F5 Chalk
+    static let muted   = Color(red: 0.553, green: 0.592, blue: 0.651) // #8D97A6 Ash
+    static let scarlet = Color(red: 0.910, green: 0.267, blue: 0.220) // #E84438 Swiss Scarlet
+    static let steel   = Color(red: 0.608, green: 0.706, blue: 0.808) // #9BB4CE Cool Steel
+    static let cobalt  = Color(red: 0.310, green: 0.553, blue: 1.000) // #4F8DFF Electric Cobalt
+    static let cyan    = Color(red: 0.408, green: 0.780, blue: 0.910) // #68C7E8 Frost Cyan
+    static let violet  = Color(red: 0.608, green: 0.541, blue: 1.000) // #9B8AFF Muted Violet
+}
+
+struct ForgeStripe: View {
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                Forge.scarlet.frame(width: geo.size.width * 0.24)
+                Forge.steel.frame(width: geo.size.width * 0.34)
+                Forge.cobalt.frame(width: geo.size.width * 0.18)
+                Forge.cyan.frame(width: geo.size.width * 0.13)
+                Forge.violet.frame(width: geo.size.width * 0.11)
+            }
+        }
+        .frame(height: 3)
+    }
+}
+
+struct ForgeMark: View {
+    var size: CGFloat = 24
+    var body: some View {
+        Canvas { ctx, s in
+            let sc = s.width / 64.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sc, y: y * sc) }
+            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {
+                Path(roundedRect: CGRect(x: x * sc, y: y * sc, width: w * sc, height: h * sc), cornerRadius: r * sc)
+            }
+            ctx.fill(rect(0, 0, 64, 64, 14), with: .color(Forge.surface))
+
+            // Chef toque dome
+            var dome = Path()
+            dome.addEllipse(in: CGRect(x: 10 * sc, y: 15.5 * sc, width: 17 * sc, height: 17 * sc))
+            dome.addEllipse(in: CGRect(x: 22 * sc, y: 11 * sc, width: 20 * sc, height: 20 * sc))
+            dome.addEllipse(in: CGRect(x: 37 * sc, y: 15.5 * sc, width: 17 * sc, height: 17 * sc))
+            dome.addRect(CGRect(x: 13 * sc, y: 24 * sc, width: 38 * sc, height: 16.2 * sc))
+            ctx.fill(dome, with: .color(Forge.ink))
+
+            // Crown pleat notches
+            var pleats = Path()
+            pleats.move(to: pt(23.2, 15.2)); pleats.addLine(to: pt(24.2, 20.0))
+            pleats.move(to: pt(40.8, 15.2)); pleats.addLine(to: pt(39.8, 20.0))
+            ctx.stroke(pleats, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 2.1 * sc, lineCap: .round))
+
+            // Sharp W cutout
+            var wPath = Path()
+            wPath.move(to: pt(17.2, 24.0))
+            wPath.addLine(to: pt(20.6, 35.8))
+            wPath.addLine(to: pt(24.7, 27.3))
+            wPath.addLine(to: pt(28.8, 35.8))
+            wPath.addLine(to: pt(32.2, 24.0))
+            ctx.stroke(wPath, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 3.3 * sc, lineCap: .square, lineJoin: .bevel))
+
+            // Sharp C cutout
+            var cPath = Path()
+            cPath.addArc(center: pt(42.5, 30.1), radius: 5.8 * sc, startAngle: .degrees(44), endAngle: .degrees(316), clockwise: false)
+            ctx.stroke(cPath, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 3.3 * sc, lineCap: .butt))
+
+            // Layered Steel seam + Split Scarlet & Cobalt cuff
+            ctx.fill(rect(13, 42.8, 38, 2.4, 1.0), with: .color(Forge.steel))
+            ctx.fill(rect(13, 47.2, 27, 5.4, 1.2), with: .color(Forge.scarlet))
+            ctx.fill(rect(42.5, 47.2, 8.5, 5.4, 1.2), with: .color(Forge.cobalt))
+        }
+        .frame(width: size, height: size)
+        .overlay(RoundedRectangle(cornerRadius: size * 0.22).stroke(Forge.border, lineWidth: 0.75))
+    }
 }
 
 struct PeerStatus: Identifiable {
@@ -168,31 +232,36 @@ struct ControlCenterView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            passSection
-            workspacesSection
-            actionsSection
-            Divider().overlay(Ultra.border.opacity(0.35))
-            footerSection
+        VStack(alignment: .leading, spacing: 0) {
+            ForgeStripe()
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                passSection
+                workspacesSection
+                actionsSection
+                Divider().overlay(Forge.border.opacity(0.6))
+                footerSection
+            }
+            .padding(14)
         }
-        .padding(14)
         .frame(width: 376)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Ultra.bg.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Ultra.lavender.opacity(0.45), lineWidth: 1))
+        .background(Forge.bg.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Forge.border, lineWidth: 1))
         .preferredColorScheme(.dark)
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 9) {
+            ForgeMark(size: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text("CookOS")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Ultra.ink)
+                    .foregroundStyle(Forge.ink)
                 Text("The Counter · Workspace \(model.snapshot.current)")
                     .font(.system(size: 11))
-                    .foregroundStyle(Ultra.muted)
+                    .foregroundStyle(Forge.muted)
             }
             Spacer()
             Button {
@@ -206,16 +275,16 @@ struct ControlCenterView: View {
                         .font(.system(size: 11, weight: .semibold))
                     Text("Hyper /")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Ultra.cyan)
+                        .foregroundStyle(Forge.cyan)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Ultra.bg.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
                 }
-                .foregroundStyle(Ultra.ink)
+                .foregroundStyle(Forge.ink)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Ultra.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Ultra.border.opacity(0.55), lineWidth: 1))
+                .background(Forge.surface, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Forge.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }
@@ -227,23 +296,23 @@ struct ControlCenterView: View {
                 Text("THE PASS")
                     .font(.system(size: 10, weight: .bold))
                     .tracking(0.8)
-                    .foregroundStyle(Ultra.lavender)
+                    .foregroundStyle(Forge.steel)
                 Spacer()
                 Text("\(model.pass.tmuxCount) tmux \(model.pass.tmuxCount == 1 ? "session" : "sessions")")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Ultra.muted)
+                    .foregroundStyle(Forge.muted)
             }
 
             HStack(spacing: 8) {
                 statPill(
                     title: "SSD",
                     value: model.pass.diskSummary,
-                    accent: model.pass.diskUsedPct >= 85 ? Ultra.alert : (model.pass.diskUsedPct >= 75 ? Ultra.warn : Ultra.ok)
+                    accent: model.pass.diskUsedPct >= 85 ? Forge.scarlet : (model.pass.diskUsedPct >= 75 ? Forge.violet : Forge.cobalt)
                 )
                 statPill(
                     title: "RAM",
                     value: model.pass.memSummary,
-                    accent: Ultra.cyan
+                    accent: Forge.cyan
                 )
             }
 
@@ -252,16 +321,16 @@ struct ControlCenterView: View {
                     ForEach(model.pass.peers.prefix(4)) { peer in
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(peer.online ? Ultra.ok : Ultra.muted.opacity(0.5))
+                                .fill(peer.online ? Forge.cyan : Forge.muted.opacity(0.45))
                                 .frame(width: 6, height: 6)
                             Text(peer.name)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Ultra.ink)
+                                .foregroundStyle(Forge.ink)
                                 .lineLimit(1)
                             Spacer()
                             Text(peer.state)
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(peer.online ? Ultra.cyan : Ultra.muted)
+                                .foregroundStyle(peer.online ? Forge.cobalt : Forge.muted)
                         }
                     }
                 }
@@ -269,8 +338,8 @@ struct ControlCenterView: View {
             }
         }
         .padding(10)
-        .background(Ultra.surface, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Ultra.border.opacity(0.4), lineWidth: 1))
+        .background(Forge.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Forge.border, lineWidth: 1))
     }
 
     private func statPill(title: String, value: String, accent: Color) -> some View {
@@ -280,13 +349,14 @@ struct ControlCenterView: View {
                 .foregroundStyle(accent)
             Text(value)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Ultra.ink)
+                .foregroundStyle(Forge.ink)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Ultra.bg.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Forge.border.opacity(0.7), lineWidth: 1))
     }
 
     private var workspacesSection: some View {
@@ -294,7 +364,7 @@ struct ControlCenterView: View {
             Text("WORKSPACES")
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.8)
-                .foregroundStyle(Ultra.lavender)
+                .foregroundStyle(Forge.steel)
 
             LazyVGrid(columns: gridColumns, spacing: 6) {
                 ForEach(1...9, id: \.self) { n in
@@ -308,31 +378,31 @@ struct ControlCenterView: View {
                             HStack(spacing: 4) {
                                 Text("\(n)")
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(isCurrent ? Ultra.bg : Ultra.lavender)
+                                    .foregroundStyle(isCurrent ? Color.white : Forge.steel)
                                     .frame(width: 17, height: 17)
                                     .background(
-                                        isCurrent ? Ultra.lavender : Ultra.raised.opacity(0.8),
+                                        isCurrent ? Forge.scarlet : Forge.raised,
                                         in: RoundedRectangle(cornerRadius: 4)
                                     )
                                 Text(names[n - 1])
                                     .font(.system(size: 10.5, weight: isCurrent ? .semibold : .medium))
-                                    .foregroundStyle(isCurrent ? Ultra.ink : Ultra.ink.opacity(0.86))
+                                    .foregroundStyle(isCurrent ? Forge.ink : Forge.ink.opacity(0.86))
                                     .lineLimit(1)
                             }
                             Text(apps.isEmpty ? "Empty" : apps.joined(separator: ", "))
                                 .font(.system(size: 9.5))
-                                .foregroundStyle(apps.isEmpty ? Ultra.muted.opacity(0.6) : Ultra.muted)
+                                .foregroundStyle(apps.isEmpty ? Forge.muted.opacity(0.6) : Forge.muted)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(7)
                         .background(
-                            isCurrent ? Ultra.raised : Ultra.surface.opacity(0.85),
+                            isCurrent ? Forge.scarlet.opacity(0.14) : Forge.surface,
                             in: RoundedRectangle(cornerRadius: 7)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
-                                .stroke(isCurrent ? Ultra.lavender : Ultra.border.opacity(0.32), lineWidth: isCurrent ? 1.3 : 1)
+                                .stroke(isCurrent ? Forge.scarlet : Forge.border, lineWidth: isCurrent ? 1.25 : 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -346,7 +416,7 @@ struct ControlCenterView: View {
             Text("QUICK LAUNCH")
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.8)
-                .foregroundStyle(Ultra.lavender)
+                .foregroundStyle(Forge.steel)
 
             HStack(spacing: 6) {
                 actionButton("Projects", icon: "terminal") { model.runRaycastScript("cook-project.sh") }
@@ -362,15 +432,15 @@ struct ControlCenterView: View {
             VStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Ultra.cyan)
+                    .foregroundStyle(Forge.cobalt)
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Ultra.ink)
+                    .foregroundStyle(Forge.ink)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .background(Ultra.surface, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Ultra.border.opacity(0.4), lineWidth: 1))
+            .background(Forge.surface, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Forge.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -388,7 +458,7 @@ struct ControlCenterView: View {
             } label: {
                 Text("Quit")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Ultra.alert)
+                    .foregroundStyle(Forge.scarlet)
             }
             .buttonStyle(.plain)
         }
@@ -398,10 +468,11 @@ struct ControlCenterView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(active ? Ultra.bg : Ultra.muted)
+                .foregroundStyle(active ? Forge.bg : Forge.muted)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3.5)
-                .background(active ? Ultra.lavender : Ultra.surface, in: RoundedRectangle(cornerRadius: 5))
+                .background(active ? Forge.cobalt : Forge.surface, in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color.clear : Forge.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

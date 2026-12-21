@@ -71,70 +71,75 @@ struct ShortcutHUDView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("CookOS · Keyboard Shortcuts")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Ultra.ink)
-                    Text("Press Esc or Caps Lock + / to close")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Ultra.muted)
+        VStack(alignment: .leading, spacing: 0) {
+            ForgeStripe()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    ForgeMark(size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("CookOS · Keyboard Shortcuts")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Forge.ink)
+                        Text("Press Esc or Caps Lock + / to close")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Forge.muted)
+                    }
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Forge.muted)
+                            .frame(width: 24, height: 24)
+                            .background(Forge.surface, in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Ultra.muted)
-                        .frame(width: 24, height: 24)
-                        .background(Ultra.surface, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
 
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(group.title.uppercased())
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.8)
-                                .foregroundStyle(Ultra.lavender)
-                            Spacer()
-                            Text(group.subtitle)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(Ultra.muted)
-                        }
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(groups) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(group.title.uppercased())
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(Forge.steel)
+                                Spacer()
+                                Text(group.subtitle)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(Forge.muted)
+                            }
 
-                        VStack(spacing: 5) {
-                            ForEach(group.rows) { row in
-                                HStack(spacing: 8) {
-                                    Text(row.keys)
-                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Ultra.cyan)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2.5)
-                                        .background(Ultra.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 5))
-                                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Ultra.border.opacity(0.45), lineWidth: 1))
-                                    Text(row.desc)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Ultra.ink)
-                                    Spacer(minLength: 0)
+                            VStack(spacing: 5) {
+                                ForEach(group.rows) { row in
+                                    HStack(spacing: 8) {
+                                        Text(row.keys)
+                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(Forge.cyan)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2.5)
+                                            .background(Forge.bg.opacity(0.85), in: RoundedRectangle(cornerRadius: 5))
+                                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Forge.border, lineWidth: 1))
+                                        Text(row.desc)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Forge.ink)
+                                        Spacer(minLength: 0)
+                                    }
                                 }
                             }
                         }
+                        .padding(12)
+                        .background(Forge.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Forge.border, lineWidth: 1))
                     }
-                    .padding(12)
-                    .background(Ultra.surface.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Ultra.border.opacity(0.45), lineWidth: 1))
                 }
             }
+            .padding(18)
         }
-        .padding(18)
         .frame(width: 720)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Ultra.bg.opacity(0.96), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Ultra.lavender.opacity(0.55), lineWidth: 1.2))
+        .background(Forge.bg.opacity(0.97), in: RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Forge.border, lineWidth: 1.2))
         .shadow(color: Color.black.opacity(0.55), radius: 28, y: 12)
         .preferredColorScheme(.dark)
     }

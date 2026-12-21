@@ -14,8 +14,8 @@ From the CookOS checkout, run `STARSHIP_CONFIG="$PWD/terminal/afterglow/starship
 - Starship runs in the shell on each host. It shows the directory and Git context. A red prompt marks a nonzero exit. SSH adds the actual hostname. Afterglow and Relay show durations over two seconds.
 - tmux owns the session name, host label, window list and zoom state. Set the session option `tmux set-option @cook_host counter` before sourcing a skin's tmux.conf in the target session. Omit that option to use the short hostname. Graphite and Relay are scoped to the selected session and window. Afterglow and Ultramarine set server defaults.
 
-## Ultramarine on The Counter
+## Precision Forge on The Counter
 
-Ghostty loads the 19 pt [Ultramarine include](ultramarine/ghostty.conf). Starship uses a copy of [the prompt](ultramarine/starship.toml) and tmux loads [the status bar](ultramarine/tmux.conf). New shells and projects start without a logo. The earlier animation remains available manually through `cook intro`.
+Ghostty loads the 19 pt [Precision Forge include](forge/ghostty.conf). Starship uses [the prompt](forge/starship.toml), tmux loads [the status bar](forge/tmux.conf), Lazygit loads [lazygit.yml](forge/lazygit.yml), and btop loads [btop.theme](forge/btop.theme). New shells and projects start without a logo. The earlier animation remains available manually through `cook intro`.
 
-Local prompts start with the directory. On a host with this preset installed, an interactive SSH prompt adds an outward arrow and an underlined short hostname before the directory. The hostname comes from the destination. Stove remains a simulated example in [the palette preview](palette-preview.html).
+Local prompts start with a Cool Steel directory, Electric Cobalt Git branch, and Swiss Scarlet chevron. On a remote host (`stove`, `oven`), an interactive SSH prompt adds an outward Frost Cyan arrow and underlined short hostname before the directory. In tmux, `counter` gets a Swiss Scarlet badge and remote hosts get Electric Cobalt. The earlier `ultramarine/`, `afterglow/`, `graphite/`, and `relay/` folders remain archived here for reference.

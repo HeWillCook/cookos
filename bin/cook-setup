@@ -123,7 +123,7 @@ printf 'CookOS  /  Setup (%s)  /  %s\n\n' "$mode" "$os"
 
 # Shared CLI and terminal links (The Counter and Stove)
 sync_link "$root/bin/cook" "$HOME/.local/bin/cook" "cook cli"
-sync_link "$root/terminal/ultramarine/starship.toml" "$HOME/.config/starship.toml" "starship"
+sync_link "$root/terminal/forge/starship.toml" "$HOME/.config/starship.toml" "starship"
 sync_link "$root/terminal/yazi/yazi.toml" "$HOME/.config/yazi/yazi.toml" "yazi.toml"
 sync_link "$root/terminal/yazi/keymap.toml" "$HOME/.config/yazi/keymap.toml" "yazi keymap"
 sync_link "$root/terminal/yazi/theme.toml" "$HOME/.config/yazi/theme.toml" "yazi theme"
@@ -133,9 +133,9 @@ if [ "$os" = Darwin ]; then
 else
     lazygit_cfg="$HOME/.config/lazygit/config.yml"
 fi
-sync_link "$root/terminal/ultramarine/lazygit.yml" "$lazygit_cfg" "lazygit theme"
+sync_link "$root/terminal/forge/lazygit.yml" "$lazygit_cfg" "lazygit theme"
 sync_link "$root/terminal/btop.conf" "$HOME/.config/btop/btop.conf" "btop config"
-sync_link "$root/terminal/ultramarine/btop.theme" "$HOME/.config/btop/themes/ultramarine.theme" "btop theme"
+sync_link "$root/terminal/forge/btop.theme" "$HOME/.config/btop/themes/forge.theme" "btop theme"
 
 # macOS-only links (The Counter)
 if [ "$os" = Darwin ]; then
@@ -146,7 +146,7 @@ fi
 # tmux includes
 sync_line "$HOME/.tmux.conf" "tmux/navigation.conf" "source-file \"$root/tmux/navigation.conf\"" "tmux navigation"
 sync_line "$HOME/.tmux.conf" "tmux/projects.conf" "source-file \"$root/tmux/projects.conf\"" "tmux projects"
-sync_line "$HOME/.tmux.conf" "terminal/ultramarine/tmux.conf" "source-file \"$root/terminal/ultramarine/tmux.conf\"" "tmux theme"
+sync_line "$HOME/.tmux.conf" "terminal/forge/tmux.conf" "source-file \"$root/terminal/forge/tmux.conf\"" "tmux theme"
 sync_line "$HOME/.tmux.conf" "tmux/lazygit.conf" "source-file \"$root/tmux/lazygit.conf\"" "tmux lazygit"
 if [ "$os" = Darwin ]; then
     sync_line "$HOME/.tmux.conf" "tmux/outline.conf" "source-file \"$root/tmux/outline.conf\"" "tmux outline"
@@ -162,7 +162,7 @@ fi
 # Ghostty includes (The Counter only)
 if [ "$os" = Darwin ]; then
     ghostty_cfg="$HOME/.config/ghostty/config"
-    sync_line "$ghostty_cfg" "terminal/ultramarine/ghostty.conf" "config-file = $root/terminal/ultramarine/ghostty.conf" "ghostty theme"
+    sync_line "$ghostty_cfg" "terminal/forge/ghostty.conf" "config-file = $root/terminal/forge/ghostty.conf" "ghostty theme"
     sync_line "$ghostty_cfg" "tmux/ghostty.conf" "config-file = $root/tmux/ghostty.conf" "ghostty keys"
 fi
 

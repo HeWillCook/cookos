@@ -81,7 +81,7 @@ Workspace 9 starts in accordion layout so only one stacked window takes most of 
 
 With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift)). Click the menu bar indicator to open the **CookOS Control Center** popover with live **The Pass** telemetry (SSD, memory, Tailscale peers, tmux sessions), a clickable 3×3 workspace grid, quick launchers (Projects, Files, Git, GrandPerspective Disk Map), and display toggles (**Compact**, **Mono**, **Outline**, **Quit**). Press **Caps Lock + /** anywhere to toggle the floating **Shortcut HUD** (`Esc` or click outside to dismiss). It does not launch at login.
 
-The [Mocha Hills wallpaper](counter/Mocha-Hills.png) keeps the top edge dark behind the transparent menu bar. To switch back, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
+The [Induction Grid wallpaper](counter/Induction-Grid.png) (4K vector master at [brand/wallpapers/induction-grid.svg](brand/wallpapers/induction-grid.svg)) keeps the top edge dark soot behind the transparent menu bar to match the **Precision Forge** theme. ([Mocha Hills](counter/Mocha-Hills.png) remains in the folder as an archived wallpaper.) To switch back to stock macOS, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
 
 
 If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressing AeroSpace’s own menu item caused it to quit on launch. The launcher restores its visibility flag when needed and checks for a live connection. Leave the AeroSpace switch alone in Menu Bar settings. Stats shows CPU, memory and disk usage percentages in three mini widgets.
@@ -121,7 +121,7 @@ At an empty shell prompt, Ctrl + D exits the shell. The pane closes, and the tmu
 
 ### Active pane outline
 
-On The Counter, Workspace Bar draws a click-through Ultramarine outline around the active pane in a split Ghostty window. Toggle **Outline Active Pane** in the workspace menu. Zooming, opening the Lazygit or project popup, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
+On The Counter, Workspace Bar draws a click-through Electric Cobalt outline around the active pane in a split Ghostty window. Toggle **Outline** in the Control Center footer. Zooming, opening the Lazygit or project popup, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
 
 The Mac loads [outline.conf](tmux/outline.conf) after the theme. These local tmux hooks notify [PaneOutline.swift](counter/PaneOutline.swift) when the layout or focus changes. It uses the current single-display Ghostty layout with 18 pt horizontal and 14 pt vertical padding, a hidden title bar and one bottom status row. It skips incompatible grid sizes. This outline does not follow a remote tmux server over SSH.
 
@@ -178,7 +178,7 @@ When focus returns, the editor checks for changes on disk and skips modified buf
 
 ## Git review
 
-Press **Option+G** in tmux to open Lazygit for the focused pane's working directory. Press `q` to return. Outside a repository the shortcut shows a message. In tmux this replaces zsh's Meta-g binding. The [popup](tmux/lazygit.conf) is loaded by the Mac's tmux config. The default Lazygit config links to the [Ultramarine theme](terminal/ultramarine/lazygit.yml). The popup and standalone launches share that theme.
+Press **Option+G** in tmux to open Lazygit for the focused pane's working directory. Press `q` to return. Outside a repository the shortcut shows a message. In tmux this replaces zsh's Meta-g binding. The [popup](tmux/lazygit.conf) is loaded by the Mac's tmux config. The default Lazygit config links to the [Precision Forge theme](terminal/forge/lazygit.yml). The popup and standalone launches share that theme.
 
 ## Storage explorer
 
@@ -228,7 +228,7 @@ Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machin
 ## The Pass (monitoring)
 
 - **`cook status`** (and **Cook: Status** in Raycast) prints a fast, read-only health snapshot on both macOS and Ubuntu: uptime, load average, free disk, memory availability, Tailscale machines, and active tmux sessions. Pass **`cook status --json`** for machine-readable output. As **The Kitchen** and **Stove** join Tailscale, they appear here automatically.
-- **`btop`** provides a live interactive CPU, memory, disk, network, and process dashboard in Ghostty or over SSH on Stove. `cook setup` links [terminal/btop.conf](terminal/btop.conf) and the [Ultramarine btop theme](terminal/ultramarine/btop.theme) with transparent background and Vim keys (`j`/`k`, `q` to quit).
+- **`btop`** provides a live interactive CPU, memory, disk, network, and process dashboard in Ghostty or over SSH on Stove. `cook setup` links [terminal/btop.conf](terminal/btop.conf) and the [Precision Forge btop theme](terminal/forge/btop.theme) with transparent background and Vim keys (`j`/`k`, `q` to quit).
 
 ## Sous (agent interface)
 

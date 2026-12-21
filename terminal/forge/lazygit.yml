@@ -1,0 +1,22 @@
+# CookOS Precision Forge · Lazygit theme
+gui:
+  theme:
+    activeBorderColor: ['#4f8dff', bold]
+    inactiveBorderColor: ['#2d343e']
+    searchingActiveBorderColor: ['#68c7e8', bold]
+    optionsTextColor: ['#9bb4ce']
+    selectedLineBgColor: ['#232830']
+    inactiveViewSelectedLineBgColor: ['#181b20']
+    cherryPickedCommitFgColor: ['#101215']
+    cherryPickedCommitBgColor: ['#68c7e8']
+    markedBaseCommitFgColor: ['#101215']
+    markedBaseCommitBgColor: ['#9b8aff']
+    unstagedChangesColor: ['#e84438']
+    defaultFgColor: ['#f1f3f5']
+  border: rounded
+  nerdFontsVersion: "3"
+  showRandomTip: false
+  showCommandLog: false
+  showPanelJumps: true
+  showBottomLine: true
+  showNumstatInFilesView: true

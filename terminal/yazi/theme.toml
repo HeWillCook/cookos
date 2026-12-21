@@ -1,22 +1,23 @@
+# CookOS Precision Forge · Yazi theme
 [mgr]
-cwd = { fg = "#a2acff", bold = true }
-border_style = { fg = "#30365a" }
-find_keyword = { fg = "#a0d1ff", bold = true, underline = true }
-marker_selected = { fg = "#a0d1ff", bg = "#a0d1ff" }
+cwd = { fg = "#9bb4ce", bold = true }
+border_style = { fg = "#2d343e" }
+find_keyword = { fg = "#68c7e8", bold = true, underline = true }
+marker_selected = { fg = "#4f8dff", bg = "#4f8dff" }
 
 [indicator]
-current = { fg = "#e3e6ff", bg = "#30365a", bold = true }
-parent = { fg = "#a0d1ff", bg = "#1b2040" }
-preview = { fg = "#a0d1ff", underline = true }
+current = { fg = "#f1f3f5", bg = "#232830", bold = true }
+parent = { fg = "#9bb4ce", bg = "#181b20" }
+preview = { fg = "#68c7e8", underline = true }
 padding = { open = " ", close = " " }
 
 [mode]
-normal_main = { fg = "#101127", bg = "#a2acff", bold = true }
-normal_alt = { fg = "#e3e6ff", bg = "#30365a" }
+normal_main = { fg = "#ffffff", bg = "#e84438", bold = true }
+normal_alt = { fg = "#f1f3f5", bg = "#232830" }
 
 [tabs]
-active = { fg = "#101127", bg = "#a2acff", bold = true }
-inactive = { fg = "#949bbd", bg = "#1b2040" }
+active = { fg = "#101215", bg = "#4f8dff", bold = true }
+inactive = { fg = "#8d97a6", bg = "#181b20" }
 
 [status]
 sep_left = { open = "", close = "" }

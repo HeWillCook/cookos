@@ -1,8 +1,8 @@
-# CookOS Ultramarine. Keep history, project and zoxide pickers full-width.
+# CookOS Precision Forge. Keep history, project and zoxide pickers full-width.
 export FZF_DEFAULT_OPTS="
---color=bg:#101127,fg:#ced3ef,hl:#a0d1ff,bg+:#30365a,fg+:#e3e6ff,hl+:#a0d1ff
---color=info:#949bbd,prompt:#a2acff,pointer:#a0d1ff,marker:#a2acff
---color=spinner:#a0d1ff,header:#949bbd,border:#59649b,preview-border:#59649b
+--color=bg:#101215,fg:#d4dce6,hl:#68c7e8,bg+:#232830,fg+:#f1f3f5,hl+:#4f8dff
+--color=info:#8d97a6,prompt:#e84438,pointer:#4f8dff,marker:#e84438
+--color=spinner:#68c7e8,header:#9bb4ce,border:#2d343e,preview-border:#2d343e
 --layout=reverse --border=rounded --height=48%
 "
 export COOK_PREVIEW="${${(%):-%x}:A:h:h}/bin/cook-preview"

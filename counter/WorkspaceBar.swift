@@ -155,7 +155,7 @@ final class WorkspaceBar: NSObject {
         let slots = compact ? [state.current] : Array(1...9)
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let labels = names.map { NSAttributedString(string: $0, attributes: [
-            .font: font, .foregroundColor: NSColor(srgbRed: 0.8, green: 0.84, blue: 0.96, alpha: 1)
+            .font: font, .foregroundColor: NSColor(srgbRed: 0.608, green: 0.706, blue: 0.808, alpha: 1) // Cool Steel #9BB4CE
         ]) }
         let label = labels[state.current - 1]
         let offset: CGFloat = compact ? 0 : ceil(labels.map { $0.size().width }.max() ?? 0) + 12
@@ -168,16 +168,16 @@ final class WorkspaceBar: NSObject {
                 let x = offset + CGFloat(10 + 14 * index)
                 let selected = n == state.current
                 if selected {
-                    NSColor(srgbRed: 0.706, green: 0.745, blue: 0.996, alpha: 1).setFill()
+                    NSColor(srgbRed: 0.910, green: 0.267, blue: 0.220, alpha: 1).setFill() // Swiss Scarlet #E84438
                     NSBezierPath(roundedRect: NSRect(x: x-8, y: 1, width: 16, height: 18),
                                  xRadius: 5, yRadius: 5).fill()
                 } else if state.apps[n] == nil {
-                    NSColor.white.withAlphaComponent(0.52).setFill()
+                    NSColor.white.withAlphaComponent(0.48).setFill()
                     NSBezierPath(ovalIn: NSRect(x: x-1.5, y: 8.5, width: 3, height: 3)).fill()
                     continue
                 }
                 let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: selected ? .bold : .medium)
-                let ink = selected ? NSColor(srgbRed: 0.118, green: 0.118, blue: 0.18, alpha: 1)
+                let ink = selected ? NSColor.white
                                    : NSColor.white.withAlphaComponent(0.92)
                 let digit = NSAttributedString(string: String(n), attributes: [.font: font, .foregroundColor: ink])
                 let bounds = digit.size()

@@ -27,7 +27,7 @@ final class PaneOutline {
         panel.contentView?.wantsLayer = true
         let layer = panel.contentView?.layer
         layer?.cornerRadius = 5
-        layer?.borderColor = NSColor(srgbRed: 0.635, green: 0.675, blue: 1, alpha: 0.92).cgColor
+        layer?.borderColor = NSColor(srgbRed: 0.310, green: 0.553, blue: 1.000, alpha: 0.92).cgColor // Electric Cobalt #4F8DFF
         layer?.borderWidth = 1.5
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
             Unmanaged.passUnretained(self).toOpaque(), { _, pointer, _, _, _ in
