@@ -1,0 +1,29 @@
+add_newline = true
+format = '$hostname$directory$git_branch$git_status$cmd_duration$line_break$character'
+
+[hostname]
+ssh_only = true
+format = '[ssh $hostname](bold fg:#ffbe8a) '
+
+[directory]
+truncation_length = 3
+truncation_symbol = '…/'
+style = 'bold fg:#101928 bg:#7ddaca'
+format = '[ $path ]($style)'
+
+[git_branch]
+style = 'bold fg:#ffbe8a bg:#203249'
+format = '[ $branch ]($style) '
+truncation_length = 24
+
+[git_status]
+style = 'fg:#f9d69e'
+format = '([$all_status$ahead_behind]($style) )'
+
+[cmd_duration]
+min_time = 2000
+format = '[· $duration](fg:#99b0ca) '
+
+[character]
+success_symbol = '[▸](bold fg:#7ddaca)'
+error_symbol = '[▸](bold fg:#ff93a5)'

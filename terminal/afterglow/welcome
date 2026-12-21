@@ -1,0 +1,76 @@
+#!/bin/sh
+# Animate only our own rows. No screen clear, cursor hiding, or keyboard reads.
+set -u
+[ -t 1 ] && [ "${TERM:-dumb}" != dumb ] || exit 0
+[ "${COOK_INTRO:-on}" != off ] || exit 0
+cols=$(tput cols 2>/dev/null || echo 80)
+rows=$(tput lines 2>/dev/null || echo 24)
+host=$(hostname -s)
+if [ -z "${COOK_HOST:-}" ] && [ -n "${TMUX:-}" ]; then
+    COOK_HOST=$(tmux show-options -gqv @cook_host 2>/dev/null || :)
+fi
+label="local  /  $host"
+if [ -n "${SSH_CONNECTION:-}" ]; then
+    label="ssh  /  $host"
+elif [ -n "${COOK_HOST:-}" ]; then
+    label="local  /  $COOK_HOST"
+fi
+[ -z "${1:-}" ] || label="$label  /  $1"
+
+if [ "$cols" -lt 56 ] || [ "$rows" -lt 14 ] || [ -n "${NO_COLOR:-}" ]; then
+    printf 'CookOS  ·  %s\n' "$label"
+    exit 0
+fi
+
+esc=$(printf '\033')
+lav="${esc}[38;2;203;166;247m"
+mint="${esc}[38;2;148;226;213m"
+ember="${esc}[38;2;255;190;138m"
+dim="${esc}[38;2;162;161;188m"
+reset="${esc}[0m"
+trap 'printf "%s\n" "$reset"; exit 0' INT TERM HUP
+
+# Keep the wordmark aligned on narrow terminals and in tmux split panes.
+line() {
+    printf '  %s%s' "$1" "$reset"
+    if [ "$edge" -lt 53 ]; then
+        printf '\r%s[%sC%s[K%s·%s' "$esc" "$edge" "$esc" "$mint" "$reset"
+    fi
+    printf '%s[K\n' "$esc"
+}
+
+frame() {
+    case $((tick / 2 % 4)) in
+        0) a='    )  (  )   '; b='   (  )  (    ' ;;
+        1) a='   )  (  )    '; b='   (  (  )    ' ;;
+        2) a='   (  )  (    '; b='    )  (  )   ' ;;
+        3) a='    (  )  (   '; b='    )  )  (   ' ;;
+    esac
+    line "$ember$a$lav ▄▄▄▄  ▄▄▄   ▄▄▄  █  ▄▀  $mint ▄▄▄   ▄▄▄▄"
+    line "$ember$b$lav █    █   █ █   █ █▄▀    ${mint}█   █ █▄▄▄ "
+    line "$mint ▄▄▄▄▄▄▄▄▄▄   $lav █    █   █ █   █ █▀▄    ${mint}█   █     █"
+    line "$lav  ▀██████▀    $lav ▀▀▀▀  ▀▀▀   ▀▀▀  █  ▀▄  $mint ▀▀▀   ▀▀▀ "
+    if [ -n "${SSH_CONNECTION:-}" ]; then
+        route='────────────'
+        if [ "$tick" -lt 12 ]; then
+            route=$(printf '%*s' "$tick" '' | tr ' ' '.')
+        fi
+        printf '     %s▀▀▀▀%s       %s○%s%s▸ %.24s%s%s[K\n' "$lav" "$dim" "$mint" "$route" "$ember" "$host" "$reset" "$esc"
+    else
+        printf '     %s▀▀▀▀%s       %s%.34s%s%s[K\n' "$lav" "$reset" "$dim" "$label" "$reset" "$esc"
+    fi
+}
+printf '\n'
+tick=0
+if [ "${COOK_MOTION:-on}" != off ]; then
+    while [ "$tick" -lt 14 ]; do
+        edge=$((16 + tick * 3))
+        frame
+        sleep 0.04
+        printf '%s[5A\r' "$esc"
+        tick=$((tick+1))
+    done
+fi
+tick=16
+edge=56
+frame

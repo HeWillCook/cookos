@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CookOS · Terminal palette study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#dee1eb);font:13px var(--font-sans,system-ui)}main{container-type:inline-size}button{border:1px solid var(--border,#42444e);border-radius:8px;cursor:pointer;font:inherit;color:inherit;background:transparent}button:focus-visible{outline:2px solid #99baff;outline-offset:2px}button:hover{border-color:var(--foreground,#ccc)}button[aria-pressed=true]{background:var(--secondary,#30333c);border-color:var(--t,var(--foreground,#ddd));font-weight:600}#colors{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:5px 0 13px}#colors button{padding:10px 11px;display:flex;align-items:center;gap:9px;white-space:nowrap}mark{background:none;display:flex;gap:2px}mark i{width:12px;height:17px;display:block;border-radius:3px;box-shadow:inset 0 0 0 1px #ffffff21}.wall{position:relative;isolation:isolate;padding:5.2% 4.5%;overflow:hidden;border-radius:var(--radius,12px);background:#161622}.wall img{position:absolute;inset:0;object-fit:cover;width:100%;height:100%;z-index:-1}.term{color:var(--text);font:clamp(9px,2.1cqw,17px)/1.48 "Hack Nerd Font Mono","SFMono-Regular",Menlo,monospace;background:var(--glass);backdrop-filter:blur(15px);border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px #ffffff21,0 14px 30px #0808187a}.screen{padding:1.45em 1.6em 0;min-height:23.2em}#brand{white-space:pre;line-height:1.18;margin:0 0 1.35em;color:var(--accent);font-weight:600}.quiet{color:var(--dim)}b{color:var(--accent)}.branch{color:var(--alt)}.prompt{margin-top:1em}.cmd{color:var(--text)}.out{white-space:pre;line-height:1.46;margin-top:.4em}.cur{background:var(--accent);width:.61em;height:1.13em;display:inline-block;vertical-align:-.2em}.host{display:none;color:var(--alt)}.host strong{color:var(--alt);text-decoration:underline;text-underline-offset:3px}.remote .host{display:inline}.bottom{display:flex;font-size:.92em;align-items:center;white-space:pre;background:var(--bar);color:var(--dim);line-height:1.85}.machine{color:var(--base);background:var(--accent);font-weight:bold;padding:0 .85em}.project{background:var(--panel);color:var(--text);padding:0 .9em}.time{margin-left:auto;margin-right:1em}.toolbar,.group{display:flex;gap:5px;align-items:center;flex-wrap:wrap}.toolbar{margin:12px 0;justify-content:space-between;gap:9px}.toolbar button{padding:6px 10px}.caption{color:var(--muted-foreground,#abb1c2);line-height:1.45;font-size:13px}.caption strong{color:var(--foreground,#ddd)}#brand:empty{display:none}.word{letter-spacing:.25em}.line{font-weight:400}.term:has(#brand:empty) .screen{padding-top:3em}.prompt:first-of-type{margin-top:0}.label{margin-right:5px;color:var(--muted-foreground,#aaa)}@container(max-width:590px){#colors button{flex-direction:column;gap:5px;padding:8px 2px;font-size:12px}mark i{height:10px;width:15px}.wall{padding:5% 3%}.screen{padding:1.3em 1em 0}.term{font-size:2.82cqw}.toolbar button{font-size:12px;padding:5px 8px}.bottom{font-size:.88em}.caption{font-size:12px}.term:has(#brand:empty) .screen{padding-top:2.7em}.screen{min-height:22.5em}}
+</style>
+<main>
+<div id="colors" role="group" aria-label="Color palette"></div>
+<div class="wall"><img src="../counter/Mocha-Hills.png" alt=""><div class="term"><div class="screen"><div id="brand"></div><div id="sample"></div></div><div class="bottom"><span class="machine">counter</span><span class="project">cookos</span>  1 nvim   <strong class="branch">2 zsh</strong><span class="time">18:26</span></div></div></div>
+<div class="toolbar"><div class="group" id="marks" role="group" aria-label="Startup branding"><span class="label">Startup</span><button>No logo</button><button>Ridgeline</button><button>Wordmark</button></div><div class="group" id="machines" role="group" aria-label="Session"><button>Counter</button><button>Stove demo</button></div></div>
+<div class="caption" aria-live="polite"></div>
+</main>
+<script>
+const palettes=[
+['Glacier','101722','e1eaf6','96c5ff','d1deee','94a5bd','1a2535','2b3b52','Ice blue for the directory, soft silver for Git. The cursor and machine label carry the strongest color.'],
+['Carbon','161719','e7e7e5','e8e8e5','b9bcc3','95999f','202124','343539','A near-black shell with no hue in the text. Weight and brightness separate the prompt from the output.'],
+['Kiln','1b1817','eee6db','f3b66e','e6d3b4','ad9f91','29231f','41352a','A single warm amber accent over charcoal, with cream text and a muted brass branch.'],
+['Ultramarine','101127','e3e6ff','a2acff','a0d1ff','949bbd','1b2040','30365a','Deep ink, periwinkle and pale blue pick up the cooler shadows in Mocha Hills.']
+]
+const $=s=>document.querySelector(s)
+let color=3,mark=0,remote=1
+const select=(id,n)=>document.querySelectorAll('#'+id+' button').forEach((b,i)=>b.setAttribute('aria-pressed',i===n))
+palettes.forEach(([name,base,text,accent,alt,dim,bar,panel],i)=>{const b=document.createElement('button');b.style.setProperty('--t','#'+accent);b.innerHTML='<mark>'+[base,panel,accent,alt].map(c=>'<i style="background:#'+c+'"></i>').join('')+'</mark>'+name;b.onclick=()=>{color=i;draw()};$('#colors').append(b)})
+document.querySelectorAll('#marks button').forEach((b,i)=>b.onclick=()=>{mark=i;draw()})
+document.querySelectorAll('#machines button').forEach((b,i)=>b.onclick=()=>{remote=i;draw()})
+function draw(){
+ const [name,base,text,accent,alt,dim,bar,panel,description]=palettes[color]
+ for(const [key,value] of Object.entries({base,text,accent,alt,dim,bar,panel,glass:base+'e8'}))$('main').style.setProperty('--'+key,'#'+value)
+ select('colors',color);select('marks',mark);select('machines',remote)
+ $('.machine').textContent=remote?'stove':'counter'
+ $('.term').classList.toggle('remote',!!remote)
+ $('#brand').innerHTML=['','<span class="line quiet">      ╱╲    ╱╲</span>\n<span class="line">  ───╱  ╲──╱  ╲────</span>  cook<span class="branch">OS</span>','<span class="word">COOK<span class="branch">OS</span></span>  <span class="quiet">/</span>  '+(remote?'Stove':'The Counter')][mark]
+ const prompt='<span class="quiet">╭─ </span><span class="host">↗ <strong>stove</strong>&nbsp;</span><b>'+(remote?' ':'')+'…/cookos</b>  <span class="branch">⎇ main</span> <span class="quiet">!?</span><br><span class="quiet">╰─</span><b>❯</b> '
+ $('#sample').innerHTML=prompt+'git status --short<div class="out"><span class="branch"> M</span> bin/cook\n<span class="branch">??</span> terminal/</div><div class="prompt">'+prompt+'pwd</div><div class="out quiet">'+(remote?'/home/will':'/Users/willcook')+'/Developer/cookos</div><div class="prompt">'+prompt+'nvim bin/cook<span class="cur"></span></div>'
+ $('.caption').innerHTML='<strong>'+name+'</strong> &nbsp;'+description
+}
+draw()
+</script></html>

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Invoked once by tmux when a brand-new project session starts.
+"$(dirname "$0")/welcome" "$1"
+exec "${SHELL:-/bin/sh}" -l

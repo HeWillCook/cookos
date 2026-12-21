@@ -1,0 +1,51 @@
+#!/bin/sh
+# Project identity is a physical directory on this host.
+set -eu
+root=$(dirname "$(dirname "$(realpath "$0")")")
+
+projects() {
+    for dir in "$HOME"/Developer/*; do
+        [ -d "$dir" ] || continue
+        (cd -P "$dir" && pwd -P)
+    done
+    tmux list-sessions -F '#{@cook_project}' 2>/dev/null || :
+}
+
+if [ "$#" -eq 0 ]; then
+    choice=$(projects | awk 'NF && !seen[$0]++' |
+        fzf --no-multi --reverse --prompt='Project > ' --header="On $(hostname -s)") ||
+        case $? in 1|130) exit 0 ;; *) exit 1 ;; esac
+    set -- "$choice"
+fi
+
+dir=$(CDPATH='' cd -P -- "$1" && pwd -P) || exit 1
+case "$dir" in
+    /|*'
+'*) echo 'Choose a project folder with a single-line path.' >&2; exit 2 ;;
+esac
+
+# The name is for display. Reuse only a session explicitly tagged with this path.
+id=$(tmux list-sessions -F '#{session_id} #{@cook_project}' 2>/dev/null |
+    PROJECT="$dir" awk 'substr($0, index($0," ")+1) == ENVIRON["PROJECT"] {print $1; exit}')
+if [ -z "$id" ]; then
+    base=$(printf '%s' "${dir##*/}" | LC_ALL=C tr -c 'a-zA-Z0-9_-' '-')
+    name=$base
+    i=1
+    while tmux has-session -t "=$name" 2>/dev/null; do
+        i=$((i+1))
+        name="$base-$i"
+    done
+    id=$(tmux new-session -d -P -F '#{session_id}' -s "$name" -c "$dir")
+    tmux set-option -t "$id" @cook_project "$dir"
+fi
+
+# tmux key bindings are server-wide. Respect an existing Option-P assignment.
+if ! tmux list-keys -T root | grep -Eq '[[:space:]]root[[:space:]]+M-p[[:space:]]'; then
+    tmux source-file "$root/tmux/projects.conf"
+fi
+
+if [ -n "${TMUX:-}" ] || [ "${COOK_POPUP:-}" = 1 ]; then
+    exec tmux switch-client -t "$id"
+else
+    exec tmux attach-session -t "$id"
+fi
