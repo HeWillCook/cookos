@@ -1,0 +1,89 @@
+#!/bin/sh
+# Explore disk usage on this host. Read-only by default.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: cook storage [--delete] [folder]
+
+Inspect disk usage with ncdu, defaulting to your home folder.
+Read-only by default so browsing cannot delete files by accident.
+Pass --delete to enable ncdu's deletion key (d).
+EOF
+}
+
+allow_delete=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --delete)
+            allow_delete=1
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            printf 'Unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
+if ! command -v ncdu >/dev/null 2>&1; then
+    echo 'ncdu is not installed.' >&2
+    if [ "$(uname -s)" = Darwin ]; then
+        echo 'Install it with: brew install ncdu' >&2
+    else
+        echo 'Install it with: sudo apt install ncdu' >&2
+    fi
+    exit 1
+fi
+
+target=${1:-$HOME}
+if [ ! -d "$target" ]; then
+    printf 'Not a folder: %s\n' "$target" >&2
+    exit 1
+fi
+target=$(CDPATH='' cd -P -- "$target" && pwd -P)
+
+set -- -x --si --color off
+if [ "$allow_delete" -eq 0 ]; then
+    set -- "$@" -r
+fi
+
+case "$(ncdu --version 2>/dev/null || true)" in
+    'ncdu 2.'*)
+        set -- "$@" -t 4 --graph-style eighth-block --show-percent
+        ;;
+esac
+
+case "$(uname -s)" in
+    Darwin)
+        home=$(CDPATH='' cd -P -- "$HOME" && pwd -P)
+        for skip in "$home/Library/CloudStorage" "$home/Library/Mobile Documents"; do
+            case "$target" in
+                "$skip"|"$skip"/*) ;;
+                *) set -- "$@" --exclude "$skip" ;;
+            esac
+        done
+        ;;
+    Linux)
+        set -- "$@" --exclude-kernfs
+        ;;
+esac
+
+exec ncdu "$@" "$target"

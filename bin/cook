@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
 }
 
 keys() {
@@ -111,6 +111,11 @@ fi
 if [ "${1:-}" = project ] && [ "$#" -le 2 ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-project" "$@"
+fi
+
+if [ "${1:-}" = storage ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-storage" "$@"
 fi
 
 if [ "$#" -gt 1 ]; then

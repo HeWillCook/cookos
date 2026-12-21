@@ -177,3 +177,22 @@ When focus returns, the editor checks for changes on disk and skips modified buf
 ## Git review
 
 Press **Option+G** in tmux to open Lazygit for the focused pane's working directory. Press `q` to return. Outside a repository the shortcut shows a message. In tmux this replaces zsh's Meta-g binding. The [popup](tmux/lazygit.conf) is loaded by the Mac's tmux config. The default Lazygit config links to the [Ultramarine theme](terminal/ultramarine/lazygit.yml). The popup and standalone launches share that theme.
+
+## Storage explorer
+
+Run `cook storage` to inspect disk usage in your home folder with `ncdu`, or pass a specific directory such as `cook storage ~/.t3`. Sizes use base-10 units (GB/MB) to match macOS, scans stay on one filesystem, and on macOS iCloud (`Library/Mobile Documents`) and cloud sync folders (`Library/CloudStorage`) are skipped unless you target them directly.
+
+Browsing is read-only by default so you cannot delete files by accident. Press `b` to open a shell in the highlighted directory, or pass `cook storage --delete [folder]` when you explicitly want `ncdu`'s `d` key enabled.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` or arrows | Move up and down |
+| `Enter` / `l` | Open the selected folder |
+| `h` / `Left` | Go up to the parent folder |
+| `s` / `n` / `C` | Sort by size / name / item count |
+| `a` | Toggle actual disk usage vs. apparent size |
+| `i` | Show details for the selected item |
+| `b` | Open a shell in the current folder |
+| `?` / `q` | Help / quit |
+
+The [storage wrapper](bin/cook-storage) works on both macOS (`ncdu` 2.x) and Ubuntu (`ncdu` 1.x or 2.x), adding `--exclude-kernfs` on Linux.
