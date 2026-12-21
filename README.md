@@ -59,6 +59,7 @@ The launcher expects one extracted AeroSpace release under `local/tiling.*/AeroS
 | F | Expand the window or restore the split |
 | A | Bring a floating window into the layout, or toggle between tiles and a stack |
 | Tab | Cycle through windows on this workspace |
+| / | Toggle the floating CookOS Shortcut HUD |
 
 New windows get a home when AeroSpace detects them. Move any individual window to another workspace for the session. For example, send a browser window to 1 with Caps Lock + Shift + 1, then press Caps Lock + 1 to see it beside T3. Exit macOS native fullscreen first if a window stays in its own Space.
 
@@ -76,9 +77,9 @@ New windows get a home when AeroSpace detects them. Move any individual window t
 
 Workspace 9 starts in accordion layout so only one stacked window takes most of the screen. New Finder, Preview and TextEdit windows stay where you open them. Empty workspaces are available without launching any apps.
 
-### Workspace Bar
+### Workspace Bar & CookOS Control Center
 
-With AeroSpace running, use `cook bar` to compile and open the optional macOS menu bar indicator. The first build needs Swift command line tools. The name sits alongside the numbered strip on the right of the notch. The lavender highlight marks the current workspace, ordinary numbers have windows, and dots are empty. Click the indicator to see apps or switch workspaces. Choose **Monochrome** for the original circled digits, **Show Current Only** to save menu bar space, or **Quit Workspace Bar** to remove the indicator without stopping tiling. It does not launch at login.
+With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift)). Click the menu bar indicator to open the **CookOS Control Center** popover with live **The Pass** telemetry (SSD, memory, Tailscale peers, tmux sessions), a clickable 3×3 workspace grid, quick launchers (Projects, Files, Git, GrandPerspective Disk Map), and display toggles (**Compact**, **Mono**, **Outline**, **Quit**). Press **Caps Lock + /** anywhere to toggle the floating **Shortcut HUD** (`Esc` or click outside to dismiss). It does not launch at login.
 
 The [Mocha Hills wallpaper](counter/Mocha-Hills.png) keeps the top edge dark behind the transparent menu bar. To switch back, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
 

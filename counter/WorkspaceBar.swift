@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 let cli = URL(fileURLWithPath: CommandLine.arguments[1])
 let names = ["Development", "Web", "Terminal", "Knowledge", "School",
@@ -47,9 +48,11 @@ struct Snapshot {
     }
 }
 
-final class WorkspaceBar: NSObject, NSMenuDelegate {
+final class WorkspaceBar: NSObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let menu = NSMenu()
+    let popover = NSPopover()
+    let hud = ShortcutHUD()
+    let model: ControlCenterModel
     let outline: PaneOutline?
     let events: Process
     var snapshot: Snapshot
@@ -60,12 +63,39 @@ final class WorkspaceBar: NSObject, NSMenuDelegate {
     init(initial: Snapshot) throws {
         outline = CommandLine.arguments.count > 2 ? PaneOutline(tmux: URL(fileURLWithPath: CommandLine.arguments[2])) : nil
         snapshot = initial
+        let rootURL = CommandLine.arguments.count > 3
+            ? URL(fileURLWithPath: CommandLine.arguments[3])
+            : Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        model = ControlCenterModel(
+            snapshot: initial,
+            compact: compact,
+            monochrome: monochrome,
+            outlineEnabled: outline?.enabled ?? false,
+            hasOutline: outline != nil,
+            cookRoot: rootURL
+        )
         events = try command("subscribe", "focused-workspace-changed", "focus-changed", "window-detected", "binding-triggered")
         super.init()
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position Workspaces": 355])
         item.autosaveName = "Workspaces"
-        menu.delegate = self
-        item.menu = menu
+
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(rootView: ControlCenterView(model: model))
+
+        model.onSelectWorkspace = { [weak self] n in
+            _ = try? command("workspace", String(n))
+            self?.scheduleRefresh()
+        }
+        model.onToggleCompact = { [weak self] in self?.toggleCompact() }
+        model.onToggleMonochrome = { [weak self] in self?.toggleStyle() }
+        model.onToggleOutline = { [weak self] in self?.toggleOutline() }
+        model.onShowHUD = { [weak self] in self?.hud.toggle() }
+        model.onClosePopover = { [weak self] in self?.popover.performClose(nil) }
+        model.onQuit = { [weak self] in self?.stop() }
+
+        item.button?.target = self
+        item.button?.action = #selector(togglePopover(_:))
         render()
         let stream = (events.standardOutput as! Pipe).fileHandleForReading
         stream.readabilityHandler = { [weak self] file in
@@ -82,7 +112,11 @@ final class WorkspaceBar: NSObject, NSMenuDelegate {
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let value = try? Snapshot() else { return }
-            DispatchQueue.main.async { self?.snapshot = value; self?.render() }
+            DispatchQueue.main.async {
+                self?.snapshot = value
+                self?.model.snapshot = value
+                self?.render()
+            }
         }
         pending = work
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12, execute: work)
@@ -142,47 +176,39 @@ final class WorkspaceBar: NSObject, NSMenuDelegate {
         item.button?.setAccessibilityLabel("CookOS workspaces. " + snapshot.detail(snapshot.current))
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for n in 1...9 {
-            let row = menu.addItem(withTitle: snapshot.detail(n), action: #selector(selectWorkspace(_:)), keyEquivalent: "")
-            row.target = self
-            row.tag = n
-            row.state = n == snapshot.current ? .on : .off
+    @objc func togglePopover(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(sender)
+            return
         }
-        menu.addItem(.separator())
-        let toggle = menu.addItem(withTitle: "Show Current Only", action: #selector(toggleCompact), keyEquivalent: "")
-        toggle.target = self
-        toggle.state = compact ? .on : .off
-        let style = menu.addItem(withTitle: "Monochrome", action: #selector(toggleStyle), keyEquivalent: "")
-        style.target = self
-        style.state = monochrome ? .on : .off
-        if let outline {
-            let ring = menu.addItem(withTitle: "Outline Active Pane", action: #selector(toggleOutline), keyEquivalent: "")
-            ring.target = self
-            ring.state = outline.enabled ? .on : .off
+        guard let button = item.button else { return }
+        if let fresh = try? Snapshot() {
+            snapshot = fresh
+            model.snapshot = fresh
+            render()
         }
-        let quit = menu.addItem(withTitle: "Quit Workspace Bar", action: #selector(stop), keyEquivalent: "")
-        quit.target = self
+        model.refreshPass()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
-    @objc func selectWorkspace(_ row: NSMenuItem) {
-        _ = try? command("workspace", String(row.tag))
-    }
-    @objc func toggleCompact() {
+    func toggleCompact() {
         compact.toggle()
         UserDefaults.standard.set(compact, forKey: "compact")
+        model.compact = compact
         render()
     }
-    @objc func toggleStyle() {
+    func toggleStyle() {
         monochrome.toggle()
         UserDefaults.standard.set(monochrome, forKey: "monochrome")
+        model.monochrome = monochrome
         render()
     }
-    @objc func toggleOutline() {
+    func toggleOutline() {
         outline?.enabled.toggle()
+        model.outlineEnabled = outline?.enabled ?? false
     }
-    @objc func stop() {
+    func stop() {
         if events.isRunning { events.terminate() }
         NSApp.terminate(nil)
     }

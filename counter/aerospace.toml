@@ -42,6 +42,7 @@ ctrl-alt-cmd-space = 'workspace-back-and-forth'
 ctrl-alt-cmd-tab = 'focus --boundaries-action wrap-around-the-workspace dfs-next'
 # Rejoin the layout first if the focused window floats outside it.
 ctrl-alt-cmd-a = 'test %{window-layout} = floating && layout tiling || layout tiles accordion'
+ctrl-alt-cmd-slash = 'exec-and-forget /usr/bin/notifyutil -p local.cookos.hud'
 
 # Assign new windows once. Manual moves remain in effect for this session.
 
