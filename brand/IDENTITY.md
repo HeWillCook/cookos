@@ -53,8 +53,12 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 | **Brand Duo (20%)** | **Swiss Scarlet** | `#E84438` | Primary heat, Counter badge, cursor, active workspace, cuff lead |
 | **Brand Duo (20%)** | **Cool Steel** | `#9BB4CE` | Brushed stainless structure, paths, strings, Kitchen host, cuff seam |
 | **Semantic Trio (10%)** | **Electric Cobalt** | `#4F8DFF` | Functions, Stove badge, links, active pane outline, split pilot tab |
-| **Semantic Trio (10%)** | **Frost Cyan** | `#68C7E8` | Types, Oven badge, git additions, active tmux window, live status |
+| **Semantic Trio (10%)** | **Frost Cyan** | `#68C7E8` | Types, Oven badge, active tmux window, live status |
 | **Semantic Trio (10%)** | **Muted Violet** | `#9B8AFF` | Code keywords, Pantry badge, secondary writing tags |
+| **Status Pair** | **Patina** | `#5FC295` | Added lines, passing checks, clean repositories, executables |
+| **Status Pair** | **Brass** | `#F0B84A` | Changed lines, warnings, low disk space |
+
+In terminals and the editor, Scarlet marks errors and deletions. Patina and Brass are for status only, never decoration. Obsidian callouts keep their softer green and brass, which suit long reading.
 
 ---
 

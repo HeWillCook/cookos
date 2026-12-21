@@ -10,7 +10,7 @@ filekinds:
   char_device: {foreground: "#e84438", is_bold: true}
   socket: {foreground: "#9b8aff", is_bold: true}
   special: {foreground: "#9b8aff"}
-  executable: {foreground: "#e84438", is_bold: true}
+  executable: {foreground: "#5fc295", is_bold: true}
   mount_point: {foreground: "#68c7e8", is_bold: true}
 
 perms:
@@ -55,8 +55,8 @@ links:
   multi_link_file: {foreground: "#9b8aff"}
 
 git:
-  new: {foreground: "#68c7e8"}
-  modified: {foreground: "#4f8dff"}
+  new: {foreground: "#5fc295"}
+  modified: {foreground: "#f0b84a"}
   deleted: {foreground: "#e84438"}
   renamed: {foreground: "#9b8aff"}
   typechange: {foreground: "#9bb4ce"}
@@ -66,8 +66,8 @@ git:
 git_repo:
   branch_main: {foreground: "#4f8dff"}
   branch_other: {foreground: "#9b8aff"}
-  git_clean: {foreground: "#68c7e8"}
-  git_dirty: {foreground: "#e84438"}
+  git_clean: {foreground: "#5fc295"}
+  git_dirty: {foreground: "#f0b84a"}
 
 security_context:
   colon: {foreground: "#687382"}

@@ -23,10 +23,10 @@ if [ "$cols" -lt 56 ] || [ "$rows" -lt 14 ] || [ -n "${NO_COLOR:-}" ]; then
 fi
 
 esc=$(printf '\033')
-lav="${esc}[38;2;203;166;247m"
-mint="${esc}[38;2;148;226;213m"
-ember="${esc}[38;2;255;190;138m"
-dim="${esc}[38;2;162;161;188m"
+lav="${esc}[38;2;155;180;206m"
+mint="${esc}[38;2;104;199;232m"
+ember="${esc}[38;2;232;68;56m"
+dim="${esc}[38;2;141;151;166m"
 reset="${esc}[0m"
 trap 'printf "%s\n" "$reset"; exit 0' INT TERM HUP
 

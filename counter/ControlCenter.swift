@@ -13,6 +13,8 @@ enum Forge {
     static let cobalt  = Color(red: 0.310, green: 0.553, blue: 1.000) // #4F8DFF Electric Cobalt
     static let cyan    = Color(red: 0.408, green: 0.780, blue: 0.910) // #68C7E8 Frost Cyan
     static let violet  = Color(red: 0.608, green: 0.541, blue: 1.000) // #9B8AFF Muted Violet
+    static let brass   = Color(red: 0.941, green: 0.722, blue: 0.290) // #F0B84A Brass
+    static let patina  = Color(red: 0.373, green: 0.761, blue: 0.584) // #5FC295 Patina
 }
 
 struct ForgeStripe: View {
@@ -317,7 +319,7 @@ struct ControlCenterView: View {
                 statPill(
                     title: "SSD",
                     value: model.pass.diskSummary,
-                    accent: model.pass.diskUsedPct >= 85 ? Forge.scarlet : (model.pass.diskUsedPct >= 75 ? Forge.violet : Forge.cobalt)
+                    accent: model.pass.diskUsedPct >= 85 ? Forge.scarlet : (model.pass.diskUsedPct >= 75 ? Forge.brass : Forge.cobalt)
                 )
                 statPill(
                     title: "RAM",
@@ -361,6 +363,7 @@ struct ControlCenterView: View {
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(Forge.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
@@ -398,6 +401,7 @@ struct ControlCenterView: View {
                                     .font(.system(size: 10.5, weight: isCurrent ? .semibold : .medium))
                                     .foregroundStyle(isCurrent ? Forge.ink : Forge.ink.opacity(0.86))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
                             Text(apps.isEmpty ? "Empty" : apps.joined(separator: ", "))
                                 .font(.system(size: 9.5))

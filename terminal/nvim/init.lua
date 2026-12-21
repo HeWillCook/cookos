@@ -48,6 +48,11 @@ require('lazy').setup({
       require('catppuccin').setup({
         flavour = 'mocha',
         transparent_background = true,
+        custom_highlights = {
+          String = { fg = '#9bb4ce' },
+          Type = { fg = '#68c7e8' },
+          LineNr = { fg = '#616b7a' },
+        },
         color_overrides = {
           mocha = {
             base = '#101215',
@@ -68,9 +73,9 @@ require('lazy').setup({
             sapphire = '#68c7e8',
             sky = '#68c7e8',
             teal = '#68c7e8',
-            green = '#9bb4ce',
-            yellow = '#9bb4ce',
-            peach = '#e84438',
+            green = '#5fc295',
+            yellow = '#f0b84a',
+            peach = '#b8abff',
             maroon = '#e84438',
             red = '#e84438',
             pink = '#9b8aff',

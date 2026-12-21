@@ -1,5 +1,5 @@
 add_newline = true
-format = '[╭─](fg:#687382) $hostname$directory$git_branch$git_status$cmd_duration$line_break$character'
+format = '[╭─](fg:#687382) $hostname$directory$git_branch$git_status$cmd_duration$line_break[╰─](fg:#687382)$status$character'
 
 [hostname]
 ssh_only = true
@@ -26,5 +26,9 @@ min_time = 2000
 format = '[· $duration](fg:#8d97a6) '
 
 [character]
-success_symbol = '[╰─](fg:#687382)[❯](bold fg:#e84438)'
-error_symbol = '[╰─](fg:#687382)[❯](bold fg:#ff6b5f)'
+success_symbol = '[❯](bold fg:#9bb4ce)'
+error_symbol = ''
+
+[status]
+disabled = false
+format = '[✗ $status](bold fg:#e84438)'
