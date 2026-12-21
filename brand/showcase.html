@@ -476,7 +476,7 @@
             <div class="wp-svg" data-wp-slot></div>
             <div class="wp-mini-overlay">
               <div class="wp-mini-bar">
-                <span class="wp-mini-pill">Induction Grid · 4K Wallpaper</span>
+                <span class="wp-mini-pill">Stepped Steel Terraces · 4K Wallpaper</span>
                 <span style="color:var(--pf-cyan)">The Counter</span>
               </div>
               <div class="wp-mini-bar">
@@ -778,22 +778,24 @@ function d3Svg(size, mode) {
   </svg>`;
 }
 
-const INDUCTION_WP = `<svg viewBox="0 0 700 390" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">
+const INDUCTION_WP = `<svg viewBox="0 0 700 360" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">
   <defs>
-    <pattern id="pf-dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.95" fill="#9BB4CE" fill-opacity="0.17"/></pattern>
-    <radialGradient id="cb" cx="50%" cy="55%" r="48%"><stop offset="0%" stop-color="#4F8DFF" stop-opacity="0.16"/><stop offset="100%" stop-color="#101215" stop-opacity="0"/></radialGradient>
-    <radialGradient id="sc" cx="50%" cy="55%" r="20%"><stop offset="0%" stop-color="#E84438" stop-opacity="0.12"/><stop offset="100%" stop-color="#101215" stop-opacity="0"/></radialGradient>
+    <linearGradient id="c3s" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0B0D10"/><stop offset="68%" stop-color="#131923"/><stop offset="100%" stop-color="#18212E"/></linearGradient>
+    <radialGradient id="c3g" cx="46%" cy="72%" r="48%"><stop offset="0%" stop-color="#4F8DFF" stop-opacity="0.25"/><stop offset="50%" stop-color="#E84438" stop-opacity="0.12"/><stop offset="100%" stop-color="#101215" stop-opacity="0"/></radialGradient>
   </defs>
-  <rect width="700" height="390" fill="#101215"/>
-  <rect width="700" height="390" fill="url(#pf-dots)"/>
-  <rect width="700" height="390" fill="url(#cb)"/>
-  <rect width="700" height="390" fill="url(#sc)"/>
-  <circle cx="350" cy="215" r="154" stroke="#9BB4CE" stroke-opacity="0.12" stroke-width="1" fill="none"/>
-  <circle cx="350" cy="215" r="112" stroke="#4F8DFF" stroke-opacity="0.22" stroke-width="1.1" stroke-dasharray="6 6" fill="none"/>
-  <circle cx="350" cy="215" r="70" stroke="#E84438" stroke-opacity="0.26" stroke-width="1.3" fill="none"/>
-  <circle cx="350" cy="215" r="34" stroke="#9BB4CE" stroke-opacity="0.14" stroke-width="1" fill="none"/>
-  <rect x="22" y="366" width="44" height="3" rx="1" fill="#E84438" fill-opacity="0.8"/>
-  <rect x="72" y="366" width="14" height="3" rx="1" fill="#4F8DFF" fill-opacity="0.88"/>
+  <rect width="700" height="360" fill="url(#c3s)"/>
+  <rect width="700" height="360" fill="url(#c3g)"/>
+  <polygon points="0,220 315,296 315,360 0,360" fill="#101318"/>
+  <polygon points="315,296 700,150 700,360 315,360" fill="#18202B"/>
+  <polygon points="348,314 700,180 700,360 348,360" fill="#151C26"/>
+  <polygon points="384,332 700,212 700,360 384,360" fill="#121821"/>
+  <polygon points="424,350 700,245 700,360 424,360" fill="#0F141B"/>
+  <polygon points="480,360 700,278 700,360" fill="#0C1015"/>
+  <line x1="0" y1="220" x2="315" y2="296" stroke="#E84438" stroke-opacity="0.64" stroke-width="1.6"/>
+  <line x1="315" y1="296" x2="700" y2="150" stroke="#4F8DFF" stroke-opacity="0.74" stroke-width="1.7"/>
+  <line x1="348" y1="314" x2="700" y2="180" stroke="#9BB4CE" stroke-opacity="0.22" stroke-width="1.0"/>
+  <line x1="384" y1="332" x2="700" y2="212" stroke="#9BB4CE" stroke-opacity="0.16" stroke-width="1.0"/>
+  <line x1="424" y1="350" x2="700" y2="245" stroke="#68C7E8" stroke-opacity="0.22" stroke-width="1.0"/>
 </svg>`;
 
 document.querySelectorAll('[data-mark]').forEach(el => {

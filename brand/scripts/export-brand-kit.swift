@@ -130,69 +130,90 @@ func drawD3Mark(_ ctx: CGContext, in frame: CGRect, light: Bool = false, drawTil
     ctx.restoreGState()
 }
 
-/// Draw the Precision Forge Induction Grid background on any banner or card.
-func drawInductionBackground(_ ctx: CGContext, width: CGFloat, height: CGFloat, ringCenter: CGPoint, ringScale: CGFloat) {
-    // 1. Soot base (#101215)
-    ctx.setFillColor(cgColor(0x101215))
-    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+/// Draw the locked C3 Stepped Steel Terraces Precision Forge background.
+func drawTerraceBackground(_ ctx: CGContext, width: CGFloat, height: CGFloat, includeStripe: Bool = true) {
+    let sx = width / 700.0
+    let sy = height / 360.0
+    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
 
-    // 2. Micro-dot grid
-    let step: CGFloat = max(20, round(min(width, height) / 22.0))
-    ctx.setFillColor(cgColor(0x9BB4CE, 0.16))
-    var y = step / 2
-    while y < height {
-        var x = step / 2
-        while x < width {
-            ctx.fillEllipse(in: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4))
-            x += step
+    // 1. Deep atmospheric slate sky (#0B0D10 -> #131923 -> #18212E)
+    let sky = CGGradient(
+        colorsSpace: srgb,
+        colors: [cgColor(0x0B0D10), cgColor(0x131923), cgColor(0x18212E)] as CFArray,
+        locations: [0.0, 0.68, 1.0]
+    )!
+    ctx.drawLinearGradient(sky, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: height), options: [])
+
+    // 2. Valley cleft atmospheric bloom (Electric Cobalt + subtle Swiss Scarlet)
+    let center = CGPoint(x: width * 0.46, y: height * 0.72)
+    let bloom = CGGradient(
+        colorsSpace: srgb,
+        colors: [cgColor(0x4F8DFF, 0.25), cgColor(0xE84438, 0.12), cgColor(0x101215, 0.0)] as CFArray,
+        locations: [0.0, 0.50, 1.0]
+    )!
+    ctx.drawRadialGradient(bloom, startCenter: center, startRadius: 0, endCenter: center, endRadius: max(width, height) * 0.48, options: [])
+
+    func fillPoly(_ pts: [(CGFloat, CGFloat)], color: CGColor) {
+        ctx.setFillColor(color)
+        ctx.beginPath()
+        for (idx, p) in pts.enumerated() {
+            if idx == 0 { ctx.move(to: pt(p.0, p.1)) } else { ctx.addLine(to: pt(p.0, p.1)) }
         }
-        y += step
+        ctx.closePath()
+        ctx.fillPath()
     }
 
-    // 3. Soft Cobalt + Scarlet induction blooms
-    let cobaltGrad = CGGradient(
-        colorsSpace: srgb,
-        colors: [cgColor(0x4F8DFF, 0.17), cgColor(0x68C7E8, 0.04), cgColor(0x101215, 0.0)] as CFArray,
-        locations: [0.0, 0.55, 1.0]
-    )!
-    ctx.drawRadialGradient(cobaltGrad, startCenter: ringCenter, startRadius: 0, endCenter: ringCenter, endRadius: 560 * ringScale, options: [])
-
-    let scarletGrad = CGGradient(
-        colorsSpace: srgb,
-        colors: [cgColor(0xE84438, 0.14), cgColor(0x101215, 0.0)] as CFArray,
-        locations: [0.0, 1.0]
-    )!
-    ctx.drawRadialGradient(scarletGrad, startCenter: ringCenter, startRadius: 0, endCenter: ringCenter, endRadius: 240 * ringScale, options: [])
-
-    // 4. Concentric induction-burner rings
-    func strokeRing(_ r: CGFloat, color: CGColor, lw: CGFloat, dash: [CGFloat]? = nil) {
-        ctx.saveGState()
+    func strokeSeg(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), color: CGColor, lw: CGFloat) {
         ctx.setStrokeColor(color)
         ctx.setLineWidth(lw)
-        if let d = dash { ctx.setLineDash(phase: 0, lengths: d) }
-        ctx.strokeEllipse(in: CGRect(x: ringCenter.x - r, y: ringCenter.y - r, width: r * 2, height: r * 2))
-        ctx.restoreGState()
+        ctx.setLineCap(.butt)
+        ctx.move(to: pt(a.0, a.1))
+        ctx.addLine(to: pt(b.0, b.1))
+        ctx.strokePath()
     }
-    strokeRing(290 * ringScale, color: cgColor(0x9BB4CE, 0.13), lw: 1.5)
-    strokeRing(215 * ringScale, color: cgColor(0x4F8DFF, 0.25), lw: 1.8, dash: [10 * ringScale, 10 * ringScale])
-    strokeRing(138 * ringScale, color: cgColor(0xE84438, 0.30), lw: 2.1)
-    strokeRing(68 * ringScale, color: cgColor(0x9BB4CE, 0.16), lw: 1.3)
 
-    // 5. Top 4px Precision Forge hardware stripe
-    let h: CGFloat = 4
-    let segs: [(CGFloat, UInt32)] = [
-        (0.24, 0xE84438),
-        (0.34, 0x9BB4CE),
-        (0.18, 0x4F8DFF),
-        (0.13, 0x68C7E8),
-        (0.11, 0x9B8AFF)
-    ]
-    var sx: CGFloat = 0
-    for (pct, hex) in segs {
-        let sw = width * pct
-        ctx.setFillColor(cgColor(hex))
-        ctx.fill(CGRect(x: sx, y: 0, width: sw + 0.5, height: h))
-        sx += sw
+    // 3. Clean left dark slope
+    fillPoly([(0, 220), (315, 296), (315, 360), (0, 360)], color: cgColor(0x101318))
+
+    // 4. Right stepped architectural steel terraces (5 broad machined ledges)
+    fillPoly([(315, 296), (700, 150), (700, 360), (315, 360)], color: cgColor(0x18202B))
+    fillPoly([(348, 314), (700, 180), (700, 360), (348, 360)], color: cgColor(0x151C26))
+    fillPoly([(384, 332), (700, 212), (700, 360), (384, 360)], color: cgColor(0x121821))
+    fillPoly([(424, 350), (700, 245), (700, 360), (424, 360)], color: cgColor(0x0F141B))
+    fillPoly([(480, 360), (700, 278), (700, 360)], color: cgColor(0x0C1015))
+
+    // 5. Crisp illuminated terrace edges
+    let lwScale = max(1.0, width / 900.0)
+    strokeSeg((0, 220), (315, 296), color: cgColor(0xE84438, 0.64), lw: 1.7 * lwScale)
+    strokeSeg((315, 296), (700, 150), color: cgColor(0x4F8DFF, 0.74), lw: 1.8 * lwScale)
+    strokeSeg((348, 314), (700, 180), color: cgColor(0x9BB4CE, 0.22), lw: 1.05 * lwScale)
+    strokeSeg((384, 332), (700, 212), color: cgColor(0x9BB4CE, 0.16), lw: 1.05 * lwScale)
+    strokeSeg((424, 350), (700, 245), color: cgColor(0x68C7E8, 0.22), lw: 1.05 * lwScale)
+
+    // 6. Subtle top dark fade for menu-bar clarity or top 4px Precision Forge stripe
+    if includeStripe {
+        let h: CGFloat = max(4, round(height * 0.008))
+        let segs: [(CGFloat, UInt32)] = [
+            (0.24, 0xE84438),
+            (0.34, 0x9BB4CE),
+            (0.18, 0x4F8DFF),
+            (0.13, 0x68C7E8),
+            (0.11, 0x9B8AFF)
+        ]
+        var x: CGFloat = 0
+        for (pct, hex) in segs {
+            let sw = width * pct
+            ctx.setFillColor(cgColor(hex))
+            ctx.fill(CGRect(x: x, y: 0, width: sw + 0.5, height: h))
+            x += sw
+        }
+    } else {
+        let topFade = CGGradient(
+            colorsSpace: srgb,
+            colors: [cgColor(0x0A0C0F, 0.88), cgColor(0x0B0D10, 0.0)] as CFArray,
+            locations: [0.0, 1.0]
+        )!
+        ctx.drawLinearGradient(topFade, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: height * 0.14), options: [])
     }
 }
 
@@ -293,20 +314,18 @@ for (isLight, name) in [(false, "avatar-dark-1024.png"), (true, "avatar-light-10
 do {
     let w = 1584, h = 396
     let ctx = makeContext(width: w, height: h)
-    drawInductionBackground(ctx, width: CGFloat(w), height: CGFloat(h), ringCenter: CGPoint(x: 1320, y: 218), ringScale: 0.72)
+    drawTerraceBackground(ctx, width: CGFloat(w), height: CGFloat(h), includeStripe: true)
 
-    // Right-center clean lockup (keeps bottom-left clear of LinkedIn avatar)
     let markSize: CGFloat = 118
-    let markOrigin = CGPoint(x: 560, y: 138)
+    let markOrigin = CGPoint(x: 560, y: 120)
     drawD3Mark(ctx, in: CGRect(origin: markOrigin, size: CGSize(width: markSize, height: markSize)))
-    drawText("HeWillCook", at: CGPoint(x: 706, y: 146), font: displayFont(size: 56, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.4)
-    drawText("WILL COOK", at: CGPoint(x: 709, y: 218), font: monoFont(size: 20, weight: .semibold), color: nsColor(0x9BB4CE), in: ctx, tracking: 1.5)
-    fillRounded(ctx, rect: CGRect(x: 846, y: 229, width: 26, height: 6), radius: 2, color: cgColor(0xE84438))
-    fillRounded(ctx, rect: CGRect(x: 877, y: 229, width: 10, height: 6), radius: 2, color: cgColor(0x4F8DFF))
-    drawText("hewillcook.com", at: CGPoint(x: 904, y: 218), font: monoFont(size: 20, weight: .medium), color: nsColor(0x68C7E8), in: ctx)
+    drawText("HeWillCook", at: CGPoint(x: 706, y: 126), font: displayFont(size: 56, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.4)
+    drawText("WILL COOK", at: CGPoint(x: 709, y: 198), font: monoFont(size: 20, weight: .semibold), color: nsColor(0x9BB4CE), in: ctx, tracking: 1.5)
+    fillRounded(ctx, rect: CGRect(x: 846, y: 209, width: 26, height: 6), radius: 2, color: cgColor(0xE84438))
+    fillRounded(ctx, rect: CGRect(x: 877, y: 209, width: 10, height: 6), radius: 2, color: cgColor(0x4F8DFF))
+    drawText("hewillcook.com", at: CGPoint(x: 904, y: 198), font: monoFont(size: 20, weight: .medium), color: nsColor(0x68C7E8), in: ctx)
 
-    // Subtle tagline
-    drawText("Systems, software craft, and CookOS", at: CGPoint(x: 709, y: 262), font: displayFont(size: 21, weight: .regular), color: nsColor(0x8D97A6), in: ctx)
+    drawText("Systems, software craft, and CookOS", at: CGPoint(x: 709, y: 242), font: displayFont(size: 21, weight: .regular), color: nsColor(0x8D97A6), in: ctx)
     _ = try writePNG(ctx, name: "banner-linkedin-1584x396.png")
 }
 
@@ -314,15 +333,15 @@ do {
 do {
     let w = 1500, h = 500
     let ctx = makeContext(width: w, height: h)
-    drawInductionBackground(ctx, width: CGFloat(w), height: CGFloat(h), ringCenter: CGPoint(x: 1210, y: 270), ringScale: 0.85)
+    drawTerraceBackground(ctx, width: CGFloat(w), height: CGFloat(h), includeStripe: true)
 
     let markSize: CGFloat = 126
-    drawD3Mark(ctx, in: CGRect(x: 490, y: 176, width: markSize, height: markSize))
-    drawText("HeWillCook", at: CGPoint(x: 646, y: 184), font: displayFont(size: 62, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.6)
-    drawText("will cook", at: CGPoint(x: 649, y: 264), font: monoFont(size: 22, weight: .medium), color: nsColor(0x9BB4CE), in: ctx)
-    fillRounded(ctx, rect: CGRect(x: 786, y: 276, width: 28, height: 6), radius: 2, color: cgColor(0xE84438))
-    fillRounded(ctx, rect: CGRect(x: 820, y: 276, width: 11, height: 6), radius: 2, color: cgColor(0x4F8DFF))
-    drawText("cookOS  /  hewillcook.com", at: CGPoint(x: 848, y: 264), font: monoFont(size: 22, weight: .medium), color: nsColor(0x68C7E8), in: ctx)
+    drawD3Mark(ctx, in: CGRect(x: 490, y: 158, width: markSize, height: markSize))
+    drawText("HeWillCook", at: CGPoint(x: 646, y: 166), font: displayFont(size: 62, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.6)
+    drawText("will cook", at: CGPoint(x: 649, y: 246), font: monoFont(size: 22, weight: .medium), color: nsColor(0x9BB4CE), in: ctx)
+    fillRounded(ctx, rect: CGRect(x: 786, y: 258, width: 28, height: 6), radius: 2, color: cgColor(0xE84438))
+    fillRounded(ctx, rect: CGRect(x: 820, y: 258, width: 11, height: 6), radius: 2, color: cgColor(0x4F8DFF))
+    drawText("cookOS  /  hewillcook.com", at: CGPoint(x: 848, y: 246), font: monoFont(size: 22, weight: .medium), color: nsColor(0x68C7E8), in: ctx)
     _ = try writePNG(ctx, name: "banner-x-1500x500.png")
 }
 
@@ -330,17 +349,16 @@ do {
 do {
     let w = 1280, h = 320
     let ctx = makeContext(width: w, height: h)
-    drawInductionBackground(ctx, width: CGFloat(w), height: CGFloat(h), ringCenter: CGPoint(x: 1050, y: 172), ringScale: 0.65)
+    drawTerraceBackground(ctx, width: CGFloat(w), height: CGFloat(h), includeStripe: true)
 
-    drawD3Mark(ctx, in: CGRect(x: 84, y: 92, width: 136, height: 136))
-    drawText("Will Cook", at: CGPoint(x: 252, y: 98), font: displayFont(size: 58, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.5)
-    drawText("@HeWillCook", at: CGPoint(x: 540, y: 122), font: monoFont(size: 24, weight: .medium), color: nsColor(0xE84438), in: ctx)
-    drawText("Building CookOS, owning my own compute, and writing at hewillcook.com", at: CGPoint(x: 254, y: 174), font: displayFont(size: 22, weight: .regular), color: nsColor(0x9BB4CE), in: ctx)
+    drawD3Mark(ctx, in: CGRect(x: 84, y: 80, width: 136, height: 136))
+    drawText("Will Cook", at: CGPoint(x: 252, y: 86), font: displayFont(size: 58, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -1.5)
+    drawText("@HeWillCook", at: CGPoint(x: 540, y: 110), font: monoFont(size: 24, weight: .medium), color: nsColor(0xE84438), in: ctx)
+    drawText("Building CookOS, owning my own compute, and writing at hewillcook.com", at: CGPoint(x: 254, y: 162), font: displayFont(size: 22, weight: .regular), color: nsColor(0x9BB4CE), in: ctx)
 
-    // Bottom split registration rule
-    fillRounded(ctx, rect: CGRect(x: 254, y: 220, width: 72, height: 5), radius: 2, color: cgColor(0xE84438))
-    fillRounded(ctx, rect: CGRect(x: 334, y: 220, width: 24, height: 5), radius: 2, color: cgColor(0x4F8DFF))
-    fillRounded(ctx, rect: CGRect(x: 366, y: 220, width: 12, height: 5), radius: 2, color: cgColor(0x68C7E8))
+    fillRounded(ctx, rect: CGRect(x: 254, y: 208, width: 72, height: 5), radius: 2, color: cgColor(0xE84438))
+    fillRounded(ctx, rect: CGRect(x: 334, y: 208, width: 24, height: 5), radius: 2, color: cgColor(0x4F8DFF))
+    fillRounded(ctx, rect: CGRect(x: 366, y: 208, width: 12, height: 5), radius: 2, color: cgColor(0x68C7E8))
     _ = try writePNG(ctx, name: "banner-github-1280x320.png")
 }
 
@@ -348,26 +366,34 @@ do {
 do {
     let w = 1200, h = 630
     let ctx = makeContext(width: w, height: h)
-    drawInductionBackground(ctx, width: CGFloat(w), height: CGFloat(h), ringCenter: CGPoint(x: 980, y: 375), ringScale: 1.05)
+    drawTerraceBackground(ctx, width: CGFloat(w), height: CGFloat(h), includeStripe: true)
 
-    // Top row: D3.0 mark + badge
     drawD3Mark(ctx, in: CGRect(x: 78, y: 74, width: 84, height: 84))
     drawText("HeWillCook", at: CGPoint(x: 184, y: 84), font: displayFont(size: 32, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, tracking: -0.7)
     drawText("WILL COOK  /  COOKOS", at: CGPoint(x: 185, y: 126), font: monoFont(size: 16, weight: .medium), color: nsColor(0x9BB4CE), in: ctx, tracking: 1.2)
 
-    // Headline & subtitle
-    drawText("Building small, dependable systems\nand writing down what holds up.", at: CGPoint(x: 78, y: 224), font: displayFont(size: 52, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, maxWidth: 860, tracking: -1.4)
-    drawText("Essays on software craft, local-first tools, and owning your own compute.", at: CGPoint(x: 78, y: 382), font: displayFont(size: 24, weight: .regular), color: nsColor(0x8D97A6), in: ctx, maxWidth: 920)
+    drawText("Building small, dependable systems\nand writing down what holds up.", at: CGPoint(x: 78, y: 214), font: displayFont(size: 52, weight: .bold), color: nsColor(0xF1F3F5), in: ctx, maxWidth: 860, tracking: -1.4)
+    drawText("Essays on software craft, local-first tools, and owning your own compute.", at: CGPoint(x: 78, y: 372), font: displayFont(size: 24, weight: .regular), color: nsColor(0x8D97A6), in: ctx, maxWidth: 920)
 
-    // Bottom divider & URL footer
     ctx.setFillColor(cgColor(0x2D343E))
-    ctx.fill(CGRect(x: 78, y: 500, width: 1044, height: 1.5))
+    ctx.fill(CGRect(x: 78, y: 496, width: 1044, height: 1.5))
 
-    fillRounded(ctx, rect: CGRect(x: 78, y: 536, width: 56, height: 7), radius: 2, color: cgColor(0xE84438))
-    fillRounded(ctx, rect: CGRect(x: 142, y: 536, width: 18, height: 7), radius: 2, color: cgColor(0x4F8DFF))
-    drawText("hewillcook.com", at: CGPoint(x: 182, y: 525), font: monoFont(size: 24, weight: .semibold), color: nsColor(0x68C7E8), in: ctx)
-    drawText("will@hewillcook.com", at: CGPoint(x: 848, y: 525), font: monoFont(size: 22, weight: .medium), color: nsColor(0x9BB4CE), in: ctx)
+    fillRounded(ctx, rect: CGRect(x: 78, y: 534, width: 56, height: 7), radius: 2, color: cgColor(0xE84438))
+    fillRounded(ctx, rect: CGRect(x: 142, y: 534, width: 18, height: 7), radius: 2, color: cgColor(0x4F8DFF))
+    drawText("hewillcook.com", at: CGPoint(x: 182, y: 523), font: monoFont(size: 24, weight: .semibold), color: nsColor(0x68C7E8), in: ctx)
+    drawText("will@hewillcook.com", at: CGPoint(x: 848, y: 523), font: monoFont(size: 22, weight: .medium), color: nsColor(0x9BB4CE), in: ctx)
     _ = try writePNG(ctx, name: "og-default-1200x630.png")
+}
+
+// 7. 4K macOS Desktop Wallpaper (3840x2160) -> counter/Stepped-Steel.png
+do {
+    let w = 3840, h = 2160
+    let ctx = makeContext(width: w, height: h)
+    drawTerraceBackground(ctx, width: CGFloat(w), height: CGFloat(h), includeStripe: false)
+    let data = pngData(from: ctx)
+    let wpURL = URL(fileURLWithPath: rootDir).appendingPathComponent("counter/Stepped-Steel.png")
+    try data.write(to: wpURL)
+    print("  wrote counter/Stepped-Steel.png (\(data.count) bytes)")
 }
 
 print("Done exporting brand kit.")
