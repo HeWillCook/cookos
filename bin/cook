@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status    Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
 }
 
 keys() {
@@ -129,6 +129,11 @@ if [ "${1:-}" = setup ]; then
     exec "$(dirname "$(realpath "$0")")/cook-setup" "$@"
 fi
 
+if [ "${1:-}" = status ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-status" "$@"
+fi
+
 if [ "$#" -gt 1 ]; then
     usage >&2
     exit 2
@@ -138,7 +143,6 @@ case "${1:-help}" in
     intro) exec "$(dirname "$(realpath "$0")")/../terminal/afterglow/welcome" ;;
     keys) keys ;;
     doctor) doctor ;;
-    status) exec "$(dirname "$(realpath "$0")")/cook-status" ;;
     workspaces|bar) workspaces "$1" ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 esac

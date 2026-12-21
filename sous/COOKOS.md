@@ -1,0 +1,40 @@
+# Sous — Agent Guide to CookOS
+
+Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online.
+
+## Machine map
+
+| Name | Role | Architecture | What belongs here |
+| --- | --- | --- | --- |
+| **The Counter** | MacBook Air (daily UI) | macOS arm64 | T3 Code, Zen, Ghostty, native Mac apps (Prentis), offline coursework |
+| **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
+| **Stove** | Ubuntu LTS dev VM | Linux x86_64 | Docker containers, Linux/x86_64 class builds (e.g., xv6, C/C++, databases), heavy agent worktrees, overnight runs |
+| **Oven** | Public hosting guest | Linux x86_64 | Deployed web apps and services |
+| **Pantry** | Private storage | Linux x86_64 | Large datasets, archives, synced school files (Syncthing / SMB) |
+| **Freezer** | Backups | Proxmox / off-box | Automated VM snapshots and storage backups |
+
+Unrelated projects/vaults: **Brain** and the old iCloud vault named **The Kitchen** are separate — leave them untouched unless explicitly asked.
+
+## Folder conventions
+
+Mirror the same paths on both The Counter and Stove:
+
+- `~/Developer/<project>` — active code checkouts (including `~/Developer/cookos`)
+- `~/School/<term>/<course>` — coursework notes, PDFs, and class repos (local-first; synced via Syncthing once Stove/Pantry are online)
+- `~/.ssh/config.d/` — local-only SSH host configs (never commit to Git)
+
+## Non-interactive CLI contract for agents
+
+Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`, `lazygit`, `yazi`):
+
+- `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions
+- `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
+- `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
+
+## Hygiene and safety rules
+
+1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
+2. **Containers and heavy builds go on Stove.** Once Stove is online, prefer Stove for Docker, x86_64 Linux toolchains, and large build caches rather than filling The Counter's 256 GB SSD.
+3. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
+4. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
+5. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.

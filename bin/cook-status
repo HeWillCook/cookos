@@ -1,26 +1,45 @@
 #!/bin/sh
 # The Pass: fast, read-only health board for The Counter (macOS) and Stove (Linux).
+# Pass --json for machine-readable output (for Sous / agents).
 set -eu
+
+format=text
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --json)
+            format=json
+            shift
+            ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: cook status [--json]
+
+Show host health, disk free, memory, Tailscale peers, and active tmux sessions.
+Pass --json for machine-readable output.
+EOF
+            exit 0
+            ;;
+        *)
+            printf 'Unknown option: %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
 
 os=$(uname -s)
 arch=$(uname -m)
 host=${COOK_HOST:-$(hostname -s)}
 
-printf 'CookOS  /  The Pass  /  %s (%s %s)\n\n' "$host" "$os" "$arch"
-
-printf 'System\n'
 up_raw=$(uptime)
 up_time=$(printf '%s\n' "$up_raw" | sed -E 's/^[^u]*up[[:space:]]+//; s/,[[:space:]]*[0-9]+[[:space:]]+users?.*$//')
 load_avg=$(printf '%s\n' "$up_raw" | sed -E 's/^.*load averages?:[[:space:]]*//')
-printf '  uptime    %s\n' "$up_time"
-printf '  load      %s\n' "$load_avg"
 
 if [ "$os" = Darwin ]; then
-    disk_line=$(df -H /System/Volumes/Data | awk 'NR==2 {printf "%s free of %s (%s used)", $4, $2, $5}')
+    df_row=$(df -H /System/Volumes/Data | awk 'NR==2 {print $4 "|" $2 "|" $5}')
     mem_free=$(memory_pressure -Q 2>/dev/null | awk -F': ' '/free percentage/ {print $2; exit}')
     [ -n "${mem_free:-}" ] && mem_line="$mem_free free" || mem_line="unavailable"
 else
-    disk_line=$(df -H / | awk 'NR==2 {printf "%s free of %s (%s used)", $4, $2, $5}')
+    df_row=$(df -H / | awk 'NR==2 {print $4 "|" $2 "|" $5}')
     mem_line=$(awk '
         /^MemTotal:/ { total = $2 }
         /^MemAvailable:/ { avail = $2 }
@@ -33,14 +52,19 @@ else
         }
     ' /proc/meminfo 2>/dev/null || echo 'unavailable')
 fi
-printf '  disk      %s\n' "$disk_line"
-printf '  memory    %s\n' "$mem_line"
 
-printf '\nTailscale\n'
+disk_free=$(printf '%s' "$df_row" | cut -d'|' -f1)
+disk_total=$(printf '%s' "$df_row" | cut -d'|' -f2)
+disk_pct_str=$(printf '%s' "$df_row" | cut -d'|' -f3)
+disk_pct_num=$(printf '%s' "$disk_pct_str" | tr -dc '0-9')
+[ -z "$disk_pct_num" ] && disk_pct_num=0
+disk_line="$disk_free free of $disk_total ($disk_pct_str used)"
+
+ts_rows=''
 if command -v tailscale >/dev/null 2>&1; then
     ts_out=$(tailscale status 2>/dev/null || true)
     if [ -n "$ts_out" ]; then
-        printf '%s\n' "$ts_out" | awk '
+        ts_rows=$(printf '%s\n' "$ts_out" | awk '
             NF >= 4 && $1 ~ /^[0-9a-fA-F.:]+$/ {
                 host = $2
                 os = $4
@@ -50,30 +74,129 @@ if command -v tailscale >/dev/null 2>&1; then
                 }
                 if (rest == "-") {
                     state = "this host"
+                    online = 1
                 } else if (rest ~ /^offline/) {
                     state = "offline"
+                    online = 0
                 } else if (rest ~ /^active/) {
                     state = "active"
+                    online = 1
                 } else if (rest ~ /^idle/) {
                     state = "idle"
+                    online = 1
                 } else if (rest == "") {
                     state = "online"
+                    online = 1
                 } else {
                     state = rest
+                    online = 1
                 }
-                printf "  %-10s %-20s %s\n", state, host, os
+                printf "%s|%s|%s|%d\n", host, os, state, online
             }
-        '
-    else
-        printf '  disconnected\n'
+        ')
     fi
-else
+fi
+
+tmux_rows=''
+if command -v tmux >/dev/null 2>&1; then
+    tmux_rows=$(tmux list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}' 2>/dev/null || true)
+fi
+
+json_str() {
+    printf '%s' "$1" | awk '
+        BEGIN { ORS = "" }
+        {
+            if (NR > 1) printf "\\n"
+            gsub(/\\/, "\\\\")
+            gsub(/"/, "\\\"")
+            gsub(/\t/, "\\t")
+            gsub(/\r/, "")
+            printf "%s", $0
+        }
+    '
+}
+
+if [ "$format" = json ]; then
+    printf '{\n'
+    printf '  "host": "%s",\n' "$(json_str "$host")"
+    printf '  "os": "%s",\n' "$(json_str "$os")"
+    printf '  "arch": "%s",\n' "$(json_str "$arch")"
+    printf '  "uptime": "%s",\n' "$(json_str "$up_time")"
+    printf '  "load": "%s",\n' "$(json_str "$load_avg")"
+    printf '  "disk": {\n'
+    printf '    "free": "%s",\n' "$(json_str "$disk_free")"
+    printf '    "total": "%s",\n' "$(json_str "$disk_total")"
+    printf '    "used_percent": %s,\n' "$disk_pct_num"
+    printf '    "summary": "%s"\n' "$(json_str "$disk_line")"
+    printf '  },\n'
+    printf '  "memory": "%s",\n' "$(json_str "$mem_line")"
+    printf '  "tailscale": ['
+    first=1
+    if [ -n "$ts_rows" ]; then
+        OLDIFS=$IFS
+        IFS='
+'
+        for row in $ts_rows; do
+            [ -z "$row" ] && continue
+            p_name=$(printf '%s' "$row" | cut -d'|' -f1)
+            p_os=$(printf '%s' "$row" | cut -d'|' -f2)
+            p_state=$(printf '%s' "$row" | cut -d'|' -f3)
+            p_online=$(printf '%s' "$row" | cut -d'|' -f4)
+            [ "$p_online" = 1 ] && b_online=true || b_online=false
+            [ "$first" -eq 1 ] && printf '\n' || printf ',\n'
+            first=0
+            printf '    {"name": "%s", "os": "%s", "state": "%s", "online": %s}' \
+                "$(json_str "$p_name")" "$(json_str "$p_os")" "$(json_str "$p_state")" "$b_online"
+        done
+        IFS=$OLDIFS
+        [ "$first" -eq 0 ] && printf '\n  '
+    fi
+    printf '],\n'
+    printf '  "tmux": ['
+    first=1
+    if [ -n "$tmux_rows" ]; then
+        OLDIFS=$IFS
+        IFS='
+'
+        for row in $tmux_rows; do
+            [ -z "$row" ] && continue
+            s_name=$(printf '%s' "$row" | cut -d'|' -f1)
+            s_wins=$(printf '%s' "$row" | cut -d'|' -f2)
+            s_att=$(printf '%s' "$row" | cut -d'|' -f3)
+            [ "$s_att" -gt 0 ] 2>/dev/null && b_att=true || b_att=false
+            [ "$first" -eq 1 ] && printf '\n' || printf ',\n'
+            first=0
+            printf '    {"name": "%s", "windows": %s, "attached": %s}' \
+                "$(json_str "$s_name")" "$s_wins" "$b_att"
+        done
+        IFS=$OLDIFS
+        [ "$first" -eq 0 ] && printf '\n  '
+    fi
+    printf ']\n'
+    printf '}\n'
+    exit 0
+fi
+
+printf 'CookOS  /  The Pass  /  %s (%s %s)\n\n' "$host" "$os" "$arch"
+
+printf 'System\n'
+printf '  uptime    %s\n' "$up_time"
+printf '  load      %s\n' "$load_avg"
+printf '  disk      %s\n' "$disk_line"
+printf '  memory    %s\n' "$mem_line"
+
+printf '\nTailscale\n'
+if ! command -v tailscale >/dev/null 2>&1; then
     printf '  not installed\n'
+elif [ -z "$ts_rows" ]; then
+    printf '  disconnected\n'
+else
+    printf '%s\n' "$ts_rows" | awk -F'|' '{ printf "  %-10s %-20s %s\n", $3, $1, $2 }'
 fi
 
 printf '\ntmux\n'
-if command -v tmux >/dev/null 2>&1 && sessions=$(tmux list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}' 2>/dev/null); then
-    printf '%s\n' "$sessions" | awk -F'|' '{
+if [ -n "$tmux_rows" ]; then
+    printf '%s\n' "$tmux_rows" | awk -F'|' '{
         att = ($3 > 0 ? " (attached)" : "")
         win = ($2 == 1 ? "window" : "windows")
         printf "  %-16s %s %s%s\n", $1, $2, win, att

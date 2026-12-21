@@ -46,11 +46,20 @@ export PATH="$HOME/.local/bin:$PATH"
 cook doctor
 ```
 
-## 6. Resilience tests (before school Jan 11)
+## 6. School, Docker, and visual GUIs on Stove (optional right after base bring-up)
+
+- **Docker Engine (native x86_64 for GT classes):** install Docker Engine on Stove and add your user to the `docker` group. Access running web apps or Jupyter notebooks from Zen on your MacBook via `http://stove:<port>` over Tailscale.
+- **Syncthing (offline-first school files):** install Syncthing on The Counter and Stove/Pantry over Tailscale to mirror `~/School` automatically while keeping full offline copies on your MacBook.
+- **The Pass web GUIs (in Zen on Workspace 2):**
+  - **Proxmox Web UI** (`https://kitchen:8006`) for VM snapshots before risky agent experiments.
+  - **Beszel** for lightweight CPU/RAM/disk/container graphs across Kitchen + Stove.
+  - **Homepage** as a single Ultramarine start page linking Proxmox, Beszel, Stove services, and Pantry.
+
+## 7. Resilience tests (before school Jan 11)
 
 Use synthetic data only until all three checks pass:
 - **Lid close / sleep:** start a long-running task inside tmux on Stove, close the MacBook lid for a few minutes, wake it, reconnect with `ssh stove`, and confirm the tmux session is still running.
 - **Hotspot switch:** switch the MacBook from Wi-Fi to your phone hotspot, reconnect over Tailscale, and reattach cleanly.
-- **T3 remote link:** connect T3 Code to Stove over SSH and run a small synthetic test task.
+- **T3 remote link:** connect T3 Code to Stove over SSH and run a small synthetic test task (pointing agents at [sous/COOKOS.md](../sous/COOKOS.md)).
 
 Only after `ssh stove` is verified, add `cook dev` as a shortcut in [bin/cook](../bin/cook) and a `Cook: Stove` script in [counter/raycast](../counter/raycast).
