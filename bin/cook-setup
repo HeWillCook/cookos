@@ -130,10 +130,16 @@ sync_link "$root/terminal/yazi/theme.toml" "$HOME/.config/yazi/theme.toml" "yazi
 
 if [ "$os" = Darwin ]; then
     lazygit_cfg="$HOME/Library/Application Support/lazygit/config.yml"
+    eza_cfg="$HOME/Library/Application Support/eza/theme.yml"
 else
     lazygit_cfg="$HOME/.config/lazygit/config.yml"
+    eza_cfg="$HOME/.config/eza/theme.yml"
 fi
 sync_link "$root/terminal/forge/lazygit.yml" "$lazygit_cfg" "lazygit theme"
+sync_link "$root/terminal/forge/eza-theme.yml" "$eza_cfg" "eza theme"
+if [ "$os" = Darwin ]; then
+    sync_link "$root/terminal/forge/eza-theme.yml" "$HOME/.config/eza/theme.yml" "eza xdg theme"
+fi
 sync_link "$root/terminal/btop.conf" "$HOME/.config/btop/btop.conf" "btop config"
 sync_link "$root/terminal/forge/btop.theme" "$HOME/.config/btop/themes/forge.theme" "btop theme"
 

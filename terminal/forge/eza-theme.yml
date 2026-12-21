@@ -1,0 +1,102 @@
+# CookOS Precision Forge · eza (ls) theme
+colourful: true
+
+filekinds:
+  normal: {foreground: "#f1f3f5"}
+  directory: {foreground: "#4f8dff", is_bold: true}
+  symlink: {foreground: "#9b8aff"}
+  pipe: {foreground: "#8d97a6"}
+  block_device: {foreground: "#e84438", is_bold: true}
+  char_device: {foreground: "#e84438", is_bold: true}
+  socket: {foreground: "#9b8aff", is_bold: true}
+  special: {foreground: "#9b8aff"}
+  executable: {foreground: "#e84438", is_bold: true}
+  mount_point: {foreground: "#68c7e8", is_bold: true}
+
+perms:
+  user_read: {foreground: "#9bb4ce"}
+  user_write: {foreground: "#e84438"}
+  user_execute_file: {foreground: "#68c7e8", is_bold: true}
+  user_execute_other: {foreground: "#68c7e8"}
+  group_read: {foreground: "#8d97a6"}
+  group_write: {foreground: "#e84438"}
+  group_execute: {foreground: "#68c7e8"}
+  other_read: {foreground: "#687382"}
+  other_write: {foreground: "#e84438"}
+  other_execute: {foreground: "#68c7e8"}
+  special_user_file: {foreground: "#9b8aff"}
+  special_other: {foreground: "#9b8aff"}
+  attribute: {foreground: "#687382"}
+
+size:
+  major: {foreground: "#9bb4ce"}
+  minor: {foreground: "#68c7e8"}
+  number_byte: {foreground: "#8d97a6"}
+  number_kilo: {foreground: "#9bb4ce"}
+  number_mega: {foreground: "#68c7e8", is_bold: true}
+  number_giga: {foreground: "#4f8dff", is_bold: true}
+  number_huge: {foreground: "#e84438", is_bold: true}
+  unit_byte: {foreground: "#687382"}
+  unit_kilo: {foreground: "#8d97a6"}
+  unit_mega: {foreground: "#68c7e8"}
+  unit_giga: {foreground: "#4f8dff"}
+  unit_huge: {foreground: "#e84438"}
+
+users:
+  user_you: {foreground: "#9bb4ce"}
+  user_root: {foreground: "#e84438", is_bold: true}
+  user_other: {foreground: "#8d97a6"}
+  group_yours: {foreground: "#8d97a6"}
+  group_other: {foreground: "#687382"}
+  group_root: {foreground: "#e84438"}
+
+links:
+  normal: {foreground: "#68c7e8"}
+  multi_link_file: {foreground: "#9b8aff"}
+
+git:
+  new: {foreground: "#68c7e8"}
+  modified: {foreground: "#4f8dff"}
+  deleted: {foreground: "#e84438"}
+  renamed: {foreground: "#9b8aff"}
+  typechange: {foreground: "#9bb4ce"}
+  ignored: {foreground: "#687382"}
+  conflicted: {foreground: "#e84438", is_bold: true}
+
+git_repo:
+  branch_main: {foreground: "#4f8dff"}
+  branch_other: {foreground: "#9b8aff"}
+  git_clean: {foreground: "#68c7e8"}
+  git_dirty: {foreground: "#e84438"}
+
+security_context:
+  colon: {foreground: "#687382"}
+  user: {foreground: "#9bb4ce"}
+  role: {foreground: "#9b8aff"}
+  typ: {foreground: "#68c7e8"}
+  range: {foreground: "#8d97a6"}
+
+file_type:
+  image: {foreground: "#9b8aff"}
+  video: {foreground: "#9b8aff"}
+  music: {foreground: "#68c7e8"}
+  lossless: {foreground: "#68c7e8"}
+  crypto: {foreground: "#e84438"}
+  document: {foreground: "#f1f3f5"}
+  compressed: {foreground: "#e84438"}
+  temp: {foreground: "#687382"}
+  compiled: {foreground: "#8d97a6"}
+  build: {foreground: "#68c7e8"}
+  source: {foreground: "#f1f3f5"}
+
+punctuation: {foreground: "#687382"}
+date: {foreground: "#8d97a6"}
+inode: {foreground: "#687382"}
+blocks: {foreground: "#687382"}
+header: {foreground: "#9bb4ce", is_underline: true}
+octal: {foreground: "#9bb4ce"}
+flags: {foreground: "#9b8aff"}
+symlink_path: {foreground: "#9b8aff"}
+control_char: {foreground: "#e84438"}
+broken_symlink: {foreground: "#e84438", is_bold: true}
+broken_path_overlay: {foreground: "#e84438", is_underline: true}
