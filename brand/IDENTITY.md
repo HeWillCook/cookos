@@ -26,10 +26,19 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 
 ---
 
-## 3. Locked Wallpaper (`Induction Grid`)
+## 3. Locked Wallpaper & Production Export Kit
 
-- **4K Vector Master (`3840×2160`):** [brand/wallpapers/induction-grid.svg](wallpapers/induction-grid.svg)
+- **4K Wallpaper Master (`3840×2160`):** [brand/wallpapers/induction-grid.svg](wallpapers/induction-grid.svg) → rendered live at [counter/Induction-Grid.png](../counter/Induction-Grid.png)
 - **Interactive Multi-Use-Case Lookbook:** [brand/showcase.html](showcase.html)
+- **Regenerate all PNG & ICO exports anytime:** `swift brand/scripts/export-brand-kit.swift`
+- **Production Exports (`brand/exports/`):**
+  - Favicons & app icons: `favicon.ico` (`16/32/48px`), `favicon-16.png`, `favicon-32.png`, `apple-touch-icon.png` (`180×180`), `icon-192.png`, `icon-512.png`, `email-mark-128.png`
+  - Avatars: `avatar-dark-1024.png`, `avatar-light-1024.png`
+  - Banners: `banner-linkedin-1584x396.png`, `banner-x-1500x500.png`, `banner-github-1280x320.png`
+  - OpenGraph share card: `og-default-1200x630.png`
+- **Drop-in Templates (`brand/templates/`):**
+  - HTML email signature: [brand/templates/email-signature.html](templates/email-signature.html)
+  - GitHub profile README: [brand/templates/github-profile-README.md](templates/github-profile-README.md)
 
 ---
 
