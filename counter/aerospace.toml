@@ -6,7 +6,16 @@ default-root-container-orientation = 'auto'
 persistent-workspaces = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
 accordion-padding = 8
-after-startup-command = ['layout --workspace 9 --root h_accordion']
+after-startup-command = [
+    'layout --workspace 9 --root h_accordion',
+    'exec-and-forget cook grid --auto',
+]
+
+[exec]
+inherit-env-vars = true
+
+[exec.env-vars]
+PATH = '${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}'
 
 # Raycast Hyper = Ctrl + Option + Command. Reserve Shift for moving.
 [mode.main.binding]
@@ -28,20 +37,23 @@ ctrl-alt-cmd-6 = 'workspace 6'
 ctrl-alt-cmd-7 = 'workspace 7'
 ctrl-alt-cmd-8 = 'workspace 8'
 ctrl-alt-cmd-9 = 'workspace 9'
-ctrl-alt-cmd-shift-1 = 'move-node-to-workspace 1'
-ctrl-alt-cmd-shift-2 = 'move-node-to-workspace 2'
-ctrl-alt-cmd-shift-3 = 'move-node-to-workspace 3'
-ctrl-alt-cmd-shift-4 = 'move-node-to-workspace 4'
-ctrl-alt-cmd-shift-5 = 'move-node-to-workspace 5'
-ctrl-alt-cmd-shift-6 = 'move-node-to-workspace 6'
-ctrl-alt-cmd-shift-7 = 'move-node-to-workspace 7'
-ctrl-alt-cmd-shift-8 = 'move-node-to-workspace 8'
-ctrl-alt-cmd-shift-9 = 'move-node-to-workspace 9'
+ctrl-alt-cmd-shift-1 = ['move-node-to-workspace 1', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-2 = ['move-node-to-workspace 2', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-3 = ['move-node-to-workspace 3', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-4 = ['move-node-to-workspace 4', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-5 = ['move-node-to-workspace 5', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-6 = ['move-node-to-workspace 6', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-7 = ['move-node-to-workspace 7', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-8 = ['move-node-to-workspace 8', 'exec-and-forget cook grid --auto']
+ctrl-alt-cmd-shift-9 = ['move-node-to-workspace 9', 'exec-and-forget cook grid --auto']
 ctrl-alt-cmd-space = 'workspace-back-and-forth'
 
 ctrl-alt-cmd-tab = 'focus --boundaries-action wrap-around-the-workspace dfs-next'
 # Rejoin the layout first if the focused window floats outside it.
-ctrl-alt-cmd-a = 'test %{window-layout} = floating && layout tiling || layout tiles accordion'
+ctrl-alt-cmd-a = [
+    'test %{window-layout} = floating && layout tiling || layout tiles accordion',
+    'exec-and-forget cook grid --auto',
+]
 ctrl-alt-cmd-slash = 'exec-and-forget /usr/bin/notifyutil -p local.cookos.hud'
 
 # Assign new windows once. Manual moves remain in effect for this session.
@@ -49,82 +61,103 @@ ctrl-alt-cmd-slash = 'exec-and-forget /usr/bin/notifyutil -p local.cookos.hud'
 # 1 · Development
 [[on-window-detected]]
 if.app-id = 'com.t3tools.t3code'
+check-further-callbacks = true
 run = 'move-node-to-workspace 1'
 
 # 2 · Web
 [[on-window-detected]]
 if.app-id = 'app.zen-browser.zen'
+check-further-callbacks = true
 run = ['layout tiling', 'move-node-to-workspace 2']
 [[on-window-detected]]
 if.app-id = 'com.google.Chrome'
+check-further-callbacks = true
 run = 'move-node-to-workspace 2'
 
 # 3 · Terminal
 [[on-window-detected]]
 if.app-id = 'com.mitchellh.ghostty'
+check-further-callbacks = true
 run = 'move-node-to-workspace 3'
 [[on-window-detected]]
 if.app-id = 'com.apple.Terminal'
+check-further-callbacks = true
 run = 'move-node-to-workspace 3'
 
 # 4 · Knowledge
 [[on-window-detected]]
 if.app-id = 'md.obsidian'
+check-further-callbacks = true
 run = 'move-node-to-workspace 4'
 [[on-window-detected]]
 if.app-id = 'com.apple.Notes'
+check-further-callbacks = true
 run = 'move-node-to-workspace 4'
 
 # 5 · School
 [[on-window-detected]]
 if.app-id = 'com.apple.iWork.Pages'
+check-further-callbacks = true
 run = 'move-node-to-workspace 5'
 [[on-window-detected]]
 if.app-id = 'com.apple.iWork.Numbers'
+check-further-callbacks = true
 run = 'move-node-to-workspace 5'
 [[on-window-detected]]
 if.app-id = 'com.microsoft.Excel'
+check-further-callbacks = true
 run = 'move-node-to-workspace 5'
 
 # 6 · Communication
 [[on-window-detected]]
 if.app-id = 'com.apple.mail'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'com.apple.MobileSMS'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'com.apple.iCal'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'com.microsoft.Outlook'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'com.tinyspeck.slackmacgap'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'us.zoom.xos'
+check-further-callbacks = true
 run = 'move-node-to-workspace 6'
 
 # 7 · Research
 [[on-window-detected]]
 if.app-id = 'com.openai.codex'
+check-further-callbacks = true
 run = 'move-node-to-workspace 7'
 
 # 8 · Media
 [[on-window-detected]]
 if.app-id = 'com.spotify.client'
+check-further-callbacks = true
 run = 'move-node-to-workspace 8'
 [[on-window-detected]]
 if.app-id = 'com.apple.Music'
+check-further-callbacks = true
 run = 'move-node-to-workspace 8'
 [[on-window-detected]]
 if.app-id = 'com.valvesoftware.steam'
+check-further-callbacks = true
 run = 'move-node-to-workspace 8'
 
 # 9 · Miscellaneous
 [[on-window-detected]]
 if.app-id = 'com.apple.ActivityMonitor'
+check-further-callbacks = true
 run = 'move-node-to-workspace 9'
 
 # Collect restored files at launch. New files open on the current workspace.
@@ -140,3 +173,8 @@ run = 'move-node-to-workspace 9'
 if.app-id = 'com.apple.TextEdit'
 if.during-aerospace-startup = true
 run = 'move-node-to-workspace 9'
+
+# Arrange workspaces with more than 2 tiled windows into a 2x2 grid.
+[[on-window-detected]]
+if.during-aerospace-startup = false
+run = 'exec-and-forget cook grid --auto'

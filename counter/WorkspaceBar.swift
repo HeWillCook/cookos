@@ -22,17 +22,35 @@ func read(_ p: Process) throws -> Data {
 }
 
 struct Snapshot {
+    private struct WindowRow: Decodable {
+        let workspace: String
+        let appName: String
+        let windowId: Int
+        let windowLayout: String
+
+        enum CodingKeys: String, CodingKey {
+            case workspace
+            case appName = "app-name"
+            case windowId = "window-id"
+            case windowLayout = "window-layout"
+        }
+    }
+
     let current: Int
     var apps = [Int: Set<String>]()
+    var tiledWindows = [Int: Set<Int>]()
     init() throws {
         let focused = try read(command("list-workspaces", "--focused"))
         guard let n = Int(String(decoding: focused, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...9).contains(n) else { throw CocoaError(.fileReadCorruptFile) }
         current = n
-        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name}", "--json"))
-        for row in try JSONDecoder().decode([[String:String]].self, from: data) {
-            if let id = Int(row["workspace"] ?? ""), let app = row["app-name"] {
-                apps[id, default: []].insert(app)
+        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name} %{window-id} %{window-layout}", "--json"))
+        for row in try JSONDecoder().decode([WindowRow].self, from: data) {
+            if let id = Int(row.workspace) {
+                apps[id, default: []].insert(row.appName)
+                if row.windowLayout != "floating" {
+                    tiledWindows[id, default: []].insert(row.windowId)
+                }
             }
         }
     }
@@ -62,6 +80,7 @@ final class WorkspaceBar: NSObject {
     let panel: DropdownPanel
     let host: NSHostingController<ControlCenterView>
     let hud = ShortcutHUD()
+    let voice = VoiceRecorder()
     let model: ControlCenterModel
     let outline: PaneOutline?
     let events: Process
@@ -117,9 +136,34 @@ final class WorkspaceBar: NSObject {
         model.onToggleMonochrome = { [weak self] in self?.toggleStyle() }
         model.onToggleOutline = { [weak self] in self?.toggleOutline() }
         model.onShowHUD = { [weak self] in self?.hud.toggle() }
+        model.onToggleVoice = { [weak self] in
+            self?.closePanel()
+            self?.voice.toggleFromCommand()
+        }
+        model.onCopyVoiceClip = { [weak self] clip in
+            self?.closePanel()
+            self?.voice.copyClip(clip)
+        }
+        model.onToggleVoiceFormat = { [weak self] in
+            guard let self else { return }
+            self.voice.format = (self.voice.format == .wav) ? .m4a : .wav
+        }
+        model.onToggleVoiceClipboardMode = { [weak self] in
+            guard let self else { return }
+            self.voice.clipboardMode = (self.voice.clipboardMode == .audioFile) ? .filePath : .audioFile
+        }
+        model.onOpenVoiceFolder = { [weak self] in
+            self?.closePanel()
+            self?.voice.openFolder()
+        }
         model.onClosePopover = { [weak self] in self?.closePanel() }
         model.onLayoutChange = { [weak self] in self?.positionPanelIfVisible() }
         model.onQuit = { [weak self] in self?.stop() }
+
+        voice.onStateChange = { [weak self] in
+            self?.syncVoiceState()
+        }
+        syncVoiceState()
 
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
@@ -140,29 +184,65 @@ final class WorkspaceBar: NSObject {
         let work = DispatchWorkItem { [weak self] in
             guard let value = try? Snapshot() else { return }
             DispatchQueue.main.async {
-                self?.snapshot = value
-                self?.model.snapshot = value
-                self?.render()
+                guard let self else { return }
+                let tiledChanged = value.tiledWindows != self.snapshot.tiledWindows
+                self.snapshot = value
+                self.model.snapshot = value
+                self.render()
+                if tiledChanged {
+                    self.syncGrid()
+                }
             }
         }
         pending = work
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
+    private func syncGrid() {
+        let script = model.cookRoot.appendingPathComponent("bin/cook-grid")
+        guard FileManager.default.isExecutableFile(atPath: script.path) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process()
+            p.executableURL = script
+            p.arguments = ["--auto"]
+            var env = ProcessInfo.processInfo.environment
+            env["COOK_AEROSPACE_CLI"] = cli.path
+            p.environment = env
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+        }
+    }
+
+    func syncVoiceState() {
+        model.voiceRecording = voice.isRecording
+        model.voiceFormat = voice.format
+        model.voiceClipboardMode = voice.clipboardMode
+        model.recentVoiceClips = voice.recentClips(limit: 3)
+        render()
+        positionPanelIfVisible()
+    }
+
     // Keep each number in a fixed slot so the bar stays still as focus moves.
     func indicator() -> NSImage {
         let state = snapshot
+        let recording = voice.isRecording
         let slots = compact ? [state.current] : Array(1...9)
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let labels = names.map { NSAttributedString(string: $0, attributes: [
             .font: font, .foregroundColor: NSColor(srgbRed: 0.608, green: 0.706, blue: 0.808, alpha: 1) // Cool Steel #9BB4CE
         ]) }
         let label = labels[state.current - 1]
-        let offset: CGFloat = compact ? 0 : ceil(labels.map { $0.size().width }.max() ?? 0) + 12
+        let dotWidth: CGFloat = recording ? 14 : 0
+        let offset: CGFloat = dotWidth + (compact ? 0 : ceil(labels.map { $0.size().width }.max() ?? 0) + 12)
         let size = NSSize(width: offset + CGFloat(20 + 14 * (slots.count - 1)), height: 20)
         return NSImage(size: size, flipped: false) { _ in
-            if offset > 0 {
-                label.draw(at: NSPoint(x: 0, y: (20 - label.size().height)/2))
+            if recording {
+                NSColor(srgbRed: 0.910, green: 0.267, blue: 0.220, alpha: 1).setFill() // Swiss Scarlet #E84438
+                NSBezierPath(ovalIn: NSRect(x: 2, y: 6, width: 8, height: 8)).fill()
+            }
+            if offset > dotWidth {
+                label.draw(at: NSPoint(x: dotWidth, y: (20 - label.size().height)/2))
             }
             for (index, n) in slots.enumerated() {
                 let x = offset + CGFloat(10 + 14 * index)
@@ -213,6 +293,7 @@ final class WorkspaceBar: NSObject {
             model.snapshot = fresh
             render()
         }
+        syncVoiceState()
         model.refreshPass()
         positionPanel()
         NSApp.activate(ignoringOtherApps: true)

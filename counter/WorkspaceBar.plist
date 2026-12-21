@@ -6,5 +6,7 @@
     <key>CFBundleExecutable</key><string>WorkspaceBar</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CookOS Workspace Bar records voice notes on Hyper + V and copies the audio file to your clipboard for pasting into agents like T3 Code.</string>
 </dict>
 </plist>

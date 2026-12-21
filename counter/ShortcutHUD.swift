@@ -37,6 +37,7 @@ struct ShortcutHUDView: View {
             KeyRow(keys: "Space", desc: "Previous workspace"),
             KeyRow(keys: "H / J / K / L", desc: "Focus direction"),
             KeyRow(keys: "F / A", desc: "Expand / tile or stack"),
+            KeyRow(keys: "V", desc: "Voice note (Esc to copy)"),
             KeyRow(keys: "/", desc: "Toggle this cheat sheet"),
         ]),
         KeyGroup(title: "Terminal · tmux", subtitle: "Inside Ghostty", rows: [
