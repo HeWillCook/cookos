@@ -58,7 +58,7 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 | **Status Pair** | **Patina** | `#5FC295` | Added lines, passing checks, clean repositories, executables |
 | **Status Pair** | **Brass** | `#F0B84A` | Changed lines, warnings, low disk space |
 
-In terminals and the editor, Scarlet marks errors and deletions. Patina and Brass are for status only, never decoration. Obsidian callouts keep their softer green and brass, which suit long reading.
+In terminals and the editor, Scarlet marks errors and deletions. Patina and Brass are for status only, never decoration.
 
 ---
 

@@ -1,0 +1,7 @@
+# CookOS Precision Forge · fzf colors, shared by the shell and every tmux popup.
+--color=bg:-1,fg:#d9e0e8,hl:#68c7e8,bg+:#232830,fg+:#f1f3f5,hl+:#68c7e8
+--color=gutter:-1,info:#8d97a6,prompt:#e84438,pointer:#e84438,marker:#e84438
+--color=spinner:#68c7e8,header:#9bb4ce,border:#2d343e,preview-border:#2d343e
+--layout=reverse
+--border=rounded
+--height=48%

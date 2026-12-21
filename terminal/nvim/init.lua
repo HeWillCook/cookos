@@ -55,6 +55,7 @@ require('lazy').setup({
         },
         color_overrides = {
           mocha = {
+            rosewater = '#f1f3f5',
             base = '#101215',
             mantle = '#101215',
             crust = '#101215',
@@ -66,7 +67,7 @@ require('lazy').setup({
             overlay2 = '#8d97a6',
             text = '#f1f3f5',
             subtext0 = '#8d97a6',
-            subtext1 = '#b5c1d0',
+            subtext1 = '#d9e0e8',
             mauve = '#9b8aff',
             lavender = '#9bb4ce',
             blue = '#4f8dff',
