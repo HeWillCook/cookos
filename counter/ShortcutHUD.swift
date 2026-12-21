@@ -132,6 +132,7 @@ struct ShortcutHUDView: View {
         }
         .padding(18)
         .frame(width: 720)
+        .fixedSize(horizontal: false, vertical: true)
         .background(Ultra.bg.opacity(0.96), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Ultra.lavender.opacity(0.55), lineWidth: 1.2))
         .shadow(color: Color.black.opacity(0.55), radius: 28, y: 12)

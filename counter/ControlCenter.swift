@@ -47,6 +47,7 @@ final class ControlCenterModel: ObservableObject {
     var onToggleOutline: (() -> Void)?
     var onShowHUD: (() -> Void)?
     var onClosePopover: (() -> Void)?
+    var onLayoutChange: (() -> Void)?
     var onQuit: (() -> Void)?
 
     init(snapshot: Snapshot, compact: Bool, monochrome: Bool, outlineEnabled: Bool, hasOutline: Bool, cookRoot: URL) {
@@ -112,6 +113,7 @@ final class ControlCenterModel: ObservableObject {
 
             DispatchQueue.main.async { [weak self] in
                 self?.pass = next
+                self?.onLayoutChange?()
             }
         }
     }
@@ -175,8 +177,10 @@ struct ControlCenterView: View {
             footerSection
         }
         .padding(14)
-        .frame(width: 368)
-        .background(Ultra.bg)
+        .frame(width: 376)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Ultra.bg.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Ultra.lavender.opacity(0.45), lineWidth: 1))
         .preferredColorScheme(.dark)
     }
 

@@ -48,9 +48,19 @@ struct Snapshot {
     }
 }
 
+final class DropdownPanel: NSPanel {
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
+    }
+}
+
 final class WorkspaceBar: NSObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let popover = NSPopover()
+    let panel: DropdownPanel
+    let host: NSHostingController<ControlCenterView>
     let hud = ShortcutHUD()
     let model: ControlCenterModel
     let outline: PaneOutline?
@@ -59,6 +69,7 @@ final class WorkspaceBar: NSObject {
     var compact = UserDefaults.standard.bool(forKey: "compact")
     var monochrome = UserDefaults.standard.bool(forKey: "monochrome")
     var pending: DispatchWorkItem?
+    var clickMonitor: Any?
 
     init(initial: Snapshot) throws {
         outline = CommandLine.arguments.count > 2 ? PaneOutline(tmux: URL(fileURLWithPath: CommandLine.arguments[2])) : nil
@@ -74,14 +85,29 @@ final class WorkspaceBar: NSObject {
             hasOutline: outline != nil,
             cookRoot: rootURL
         )
+        panel = DropdownPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 376, height: 420),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        host = NSHostingController(rootView: ControlCenterView(model: model))
         events = try command("subscribe", "focused-workspace-changed", "focus-changed", "window-detected", "binding-triggered")
         super.init()
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position Workspaces": 355])
         item.autosaveName = "Workspaces"
 
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentViewController = NSHostingController(rootView: ControlCenterView(model: model))
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.hidesOnDeactivate = false
+        panel.onEscape = { [weak self] in self?.closePanel() }
+        host.sizingOptions = .preferredContentSize
+        host.view.wantsLayer = true
+        host.view.layer?.backgroundColor = NSColor.clear.cgColor
+        panel.contentViewController = host
 
         model.onSelectWorkspace = { [weak self] n in
             _ = try? command("workspace", String(n))
@@ -91,7 +117,8 @@ final class WorkspaceBar: NSObject {
         model.onToggleMonochrome = { [weak self] in self?.toggleStyle() }
         model.onToggleOutline = { [weak self] in self?.toggleOutline() }
         model.onShowHUD = { [weak self] in self?.hud.toggle() }
-        model.onClosePopover = { [weak self] in self?.popover.performClose(nil) }
+        model.onClosePopover = { [weak self] in self?.closePanel() }
+        model.onLayoutChange = { [weak self] in self?.positionPanelIfVisible() }
         model.onQuit = { [weak self] in self?.stop() }
 
         item.button?.target = self
@@ -177,19 +204,51 @@ final class WorkspaceBar: NSObject {
     }
 
     @objc func togglePopover(_ sender: Any?) {
-        if popover.isShown {
-            popover.performClose(sender)
+        if panel.isVisible {
+            closePanel()
             return
         }
-        guard let button = item.button else { return }
         if let fresh = try? Snapshot() {
             snapshot = fresh
             model.snapshot = fresh
             render()
         }
         model.refreshPass()
+        positionPanel()
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panel.makeKeyAndOrderFront(nil)
+        if clickMonitor == nil {
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                self?.closePanel()
+            }
+        }
+    }
+
+    func positionPanelIfVisible() {
+        guard panel.isVisible else { return }
+        DispatchQueue.main.async { [weak self] in self?.positionPanel() }
+    }
+
+    func positionPanel() {
+        host.view.layoutSubtreeIfNeeded()
+        let size = host.view.fittingSize
+        guard size.width > 0, size.height > 0,
+              let button = item.button,
+              let btnWindow = button.window else { return }
+        let btnRect = btnWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = btnWindow.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(btnRect.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
+        let y = min(btnRect.minY, visible.maxY) - size.height - 6
+        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+    }
+
+    func closePanel() {
+        panel.orderOut(nil)
+        if let monitor = clickMonitor {
+            NSEvent.removeMonitor(monitor)
+            clickMonitor = nil
+        }
     }
 
     func toggleCompact() {
@@ -197,12 +256,14 @@ final class WorkspaceBar: NSObject {
         UserDefaults.standard.set(compact, forKey: "compact")
         model.compact = compact
         render()
+        positionPanelIfVisible()
     }
     func toggleStyle() {
         monochrome.toggle()
         UserDefaults.standard.set(monochrome, forKey: "monochrome")
         model.monochrome = monochrome
         render()
+        positionPanelIfVisible()
     }
     func toggleOutline() {
         outline?.enabled.toggle()
