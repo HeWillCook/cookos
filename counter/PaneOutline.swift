@@ -44,7 +44,9 @@ final class PaneOutline {
         p.executableURL = executable
         let fields = ["client_cell_width", "client_cell_height", "client_width", "client_height",
                       "pane_left", "pane_top", "pane_width", "pane_height"]
-        p.arguments = ["list-clients", "-F", "#{client_termname} #{client_flags} #{window_panes} #{window_zoomed_flag} " +
+        // A popup covers the split grid just like a zoomed pane. Suppress the
+        // floating panel even when Ghostty regains focus mid-popup.
+        p.arguments = ["list-clients", "-F", "#{client_termname} #{client_flags} #{window_panes} #{?@cook_popup,1,#{window_zoomed_flag}} " +
             fields.map { "#{"+$0+"}" }.joined(separator: " ")]
         p.standardOutput = Pipe()
         p.standardError = FileHandle.nullDevice

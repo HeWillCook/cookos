@@ -119,7 +119,7 @@ At an empty shell prompt, Ctrl + D exits the shell. The pane closes, and the tmu
 
 ### Active pane outline
 
-On The Counter, Workspace Bar draws a click-through Ultramarine outline around the active pane in a split Ghostty window. Toggle **Outline Active Pane** in the workspace menu. Zooming, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
+On The Counter, Workspace Bar draws a click-through Ultramarine outline around the active pane in a split Ghostty window. Toggle **Outline Active Pane** in the workspace menu. Zooming, opening the Lazygit or project popup, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
 
 The Mac loads [outline.conf](tmux/outline.conf) after the theme. These local tmux hooks notify [PaneOutline.swift](counter/PaneOutline.swift) when the layout or focus changes. It uses the current single-display Ghostty layout with 18 pt horizontal and 14 pt vertical padding, a hidden title bar and one bottom status row. It skips incompatible grid sizes. This outline does not follow a remote tmux server over SSH.
 
