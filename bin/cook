@@ -3,7 +3,25 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+}
+
+keys() {
+    cat <<'KEYS'
+CookOS  /  Keyboard shortcuts
+
+  tmux       Option + G    Review this repository
+             Option + P    Switch projects
+             Ctrl + h/l    Move left or right
+
+  Shell      Ctrl + R      Search history
+             Ctrl + T      Insert a path
+             Option + C    Jump to a folder
+
+  Neovim     Space j       Reveal current file
+             Space sg      Search project text
+             Space gp      Preview a Git change
+KEYS
 }
 
 check_tool() {
@@ -102,6 +120,7 @@ fi
 case "${1:-help}" in
     help|-h|--help) usage ;;
     intro) exec "$(dirname "$(realpath "$0")")/../terminal/afterglow/welcome" ;;
+    keys) keys ;;
     doctor) doctor ;;
     workspaces|bar) workspaces "$1" ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
