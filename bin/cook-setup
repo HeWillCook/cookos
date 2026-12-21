@@ -134,6 +134,8 @@ else
     lazygit_cfg="$HOME/.config/lazygit/config.yml"
 fi
 sync_link "$root/terminal/ultramarine/lazygit.yml" "$lazygit_cfg" "lazygit theme"
+sync_link "$root/terminal/btop.conf" "$HOME/.config/btop/btop.conf" "btop config"
+sync_link "$root/terminal/ultramarine/btop.theme" "$HOME/.config/btop/themes/ultramarine.theme" "btop theme"
 
 # macOS-only links (The Counter)
 if [ "$os" = Darwin ]; then

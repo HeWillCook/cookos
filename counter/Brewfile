@@ -19,6 +19,7 @@ brew "yazi"
 brew "neovim"
 brew "lazygit"
 brew "ncdu"
+brew "btop"
 
 # Counter apps and font
 cask "ghostty"

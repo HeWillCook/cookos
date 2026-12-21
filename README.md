@@ -222,3 +222,8 @@ Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machin
 - **The Counter (macOS):** install the curated CLI tools, apps, and font with `brew bundle --file=counter/Brewfile` using [counter/Brewfile](counter/Brewfile), then run `./bin/cook setup`.
 - **Stove (Ubuntu):** install base packages from [remote/apt-packages.txt](remote/apt-packages.txt), then run `./bin/cook setup`.
 - **Verify anytime:** run `cook setup --check` to see which symlinks and config includes are in sync without modifying any file. Existing differing files are backed up with a `.cookos-backup.<timestamp>` suffix before linking.
+
+## The Pass (monitoring)
+
+- **`cook status`** (and **Cook: Status** in Raycast) prints a fast, read-only health snapshot on both macOS and Ubuntu: uptime, load average, free disk, memory availability, Tailscale machines, and active tmux sessions. As **The Kitchen** and **Stove** join Tailscale, they appear here automatically.
+- **`btop`** provides a live interactive CPU, memory, disk, network, and process dashboard in Ghostty or over SSH on Stove. `cook setup` links [terminal/btop.conf](terminal/btop.conf) and the [Ultramarine btop theme](terminal/ultramarine/btop.theme) with transparent background and Vim keys (`j`/`k`, `q` to quit).

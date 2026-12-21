@@ -1,0 +1,83 @@
+#!/bin/sh
+# The Pass: fast, read-only health board for The Counter (macOS) and Stove (Linux).
+set -eu
+
+os=$(uname -s)
+arch=$(uname -m)
+host=${COOK_HOST:-$(hostname -s)}
+
+printf 'CookOS  /  The Pass  /  %s (%s %s)\n\n' "$host" "$os" "$arch"
+
+printf 'System\n'
+up_raw=$(uptime)
+up_time=$(printf '%s\n' "$up_raw" | sed -E 's/^[^u]*up[[:space:]]+//; s/,[[:space:]]*[0-9]+[[:space:]]+users?.*$//')
+load_avg=$(printf '%s\n' "$up_raw" | sed -E 's/^.*load averages?:[[:space:]]*//')
+printf '  uptime    %s\n' "$up_time"
+printf '  load      %s\n' "$load_avg"
+
+if [ "$os" = Darwin ]; then
+    disk_line=$(df -H /System/Volumes/Data | awk 'NR==2 {printf "%s free of %s (%s used)", $4, $2, $5}')
+    mem_free=$(memory_pressure -Q 2>/dev/null | awk -F': ' '/free percentage/ {print $2; exit}')
+    [ -n "${mem_free:-}" ] && mem_line="$mem_free free" || mem_line="unavailable"
+else
+    disk_line=$(df -H / | awk 'NR==2 {printf "%s free of %s (%s used)", $4, $2, $5}')
+    mem_line=$(awk '
+        /^MemTotal:/ { total = $2 }
+        /^MemAvailable:/ { avail = $2 }
+        END {
+            if (total > 0) {
+                printf "%.1f GB available of %.1f GB (%.0f%% free)", avail/1048576, total/1048576, (avail/total)*100
+            } else {
+                print "unavailable"
+            }
+        }
+    ' /proc/meminfo 2>/dev/null || echo 'unavailable')
+fi
+printf '  disk      %s\n' "$disk_line"
+printf '  memory    %s\n' "$mem_line"
+
+printf '\nTailscale\n'
+if command -v tailscale >/dev/null 2>&1; then
+    ts_out=$(tailscale status 2>/dev/null || true)
+    if [ -n "$ts_out" ]; then
+        printf '%s\n' "$ts_out" | awk '
+            NF >= 4 && $1 ~ /^[0-9a-fA-F.:]+$/ {
+                host = $2
+                os = $4
+                rest = ""
+                for (i = 5; i <= NF; i++) {
+                    rest = rest (i == 5 ? "" : " ") $i
+                }
+                if (rest == "-") {
+                    state = "this host"
+                } else if (rest ~ /^offline/) {
+                    state = "offline"
+                } else if (rest ~ /^active/) {
+                    state = "active"
+                } else if (rest ~ /^idle/) {
+                    state = "idle"
+                } else if (rest == "") {
+                    state = "online"
+                } else {
+                    state = rest
+                }
+                printf "  %-10s %-20s %s\n", state, host, os
+            }
+        '
+    else
+        printf '  disconnected\n'
+    fi
+else
+    printf '  not installed\n'
+fi
+
+printf '\ntmux\n'
+if command -v tmux >/dev/null 2>&1 && sessions=$(tmux list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}' 2>/dev/null); then
+    printf '%s\n' "$sessions" | awk -F'|' '{
+        att = ($3 > 0 ? " (attached)" : "")
+        win = ($2 == 1 ? "window" : "windows")
+        printf "  %-16s %s %s%s\n", $1, $2, win, att
+    }'
+else
+    printf '  no active sessions\n'
+fi
