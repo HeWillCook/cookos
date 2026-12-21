@@ -1,0 +1,24 @@
+[[mgr.prepend_keymap]]
+on = ["g", "p"]
+run = "cd ~/Developer"
+desc = "Projects"
+
+[[mgr.prepend_keymap]]
+on = ["g", "o"]
+run = "cd ~/Developer/cookos"
+desc = "CookOS"
+
+[[mgr.prepend_keymap]]
+on = ["c", "y"]
+run = "plugin cook-clipboard copy"
+desc = "Copy files to macOS"
+
+[[mgr.prepend_keymap]]
+on = ["c", "i"]
+run = "plugin cook-clipboard image"
+desc = "Copy image pixels to macOS"
+
+[[mgr.prepend_keymap]]
+on = ["c", "p"]
+run = "plugin cook-clipboard paste"
+desc = "Paste Mac files or image here"

@@ -1,0 +1,23 @@
+[mgr]
+cwd = { fg = "#a2acff", bold = true }
+border_style = { fg = "#30365a" }
+find_keyword = { fg = "#a0d1ff", bold = true, underline = true }
+marker_selected = { fg = "#a0d1ff", bg = "#a0d1ff" }
+
+[indicator]
+current = { fg = "#e3e6ff", bg = "#30365a", bold = true }
+parent = { fg = "#a0d1ff", bg = "#1b2040" }
+preview = { fg = "#a0d1ff", underline = true }
+padding = { open = " ", close = " " }
+
+[mode]
+normal_main = { fg = "#101127", bg = "#a2acff", bold = true }
+normal_alt = { fg = "#e3e6ff", bg = "#30365a" }
+
+[tabs]
+active = { fg = "#101127", bg = "#a2acff", bold = true }
+inactive = { fg = "#949bbd", bg = "#1b2040" }
+
+[status]
+sep_left = { open = "", close = "" }
+sep_right = { open = "", close = "" }

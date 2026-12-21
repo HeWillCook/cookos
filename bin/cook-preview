@@ -1,0 +1,20 @@
+#!/bin/sh
+# fzf passes the selected path for a short, read-only preview.
+path=$1
+case "${path##*/}" in
+    .env|.env.*|*.pem|*.key|id_rsa|id_ed25519) echo 'Preview hidden for this filename'; exit ;;
+esac
+if [ -d "$path" ]; then
+    eza --color=always --group-directories-first -1 -- "$path" | head -80
+    exit
+fi
+[ -f "$path" ] && [ -r "$path" ] || exit 0
+case "$path" in -*) path=./$path ;; esac
+case "$(file -Lb --mime-type -- "$path")" in
+    text/*|application/json|application/xml|application/javascript|application/x-shellscript) ;;
+    *) file -Lb -- "$path"; du -h "$path" | cut -f1; exit ;;
+esac
+if [ "$(stat -f %z "$path")" -gt 5242880 ]; then
+    echo 'Large file (over 5 MiB)'; exit
+fi
+exec bat --color=always --paging=never --style=numbers --theme=Nord --line-range=1:160 -- "$path"
