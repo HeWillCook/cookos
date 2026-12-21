@@ -1,0 +1,54 @@
+#!/bin/sh
+# Create a new folder-per-post essay in ~/Developer/hewillcook and open it in Obsidian.
+set -eu
+
+if [ "$#" -lt 1 ]; then
+    printf 'Usage: cook new-post "Post Title" [Systems|CookOS|Writing|Notes]\n' >&2
+    exit 2
+fi
+
+title="$1"
+tag="${2:-Writing}"
+site_dir="${HEWILLCOOK_DIR:-$HOME/Developer/hewillcook}"
+writing_dir="$site_dir/src/content/writing"
+
+if [ ! -d "$writing_dir" ]; then
+    echo "Writing directory not found: $writing_dir" >&2
+    exit 1
+fi
+
+slug=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+if [ -z "$slug" ]; then
+    echo "Could not derive a valid slug from title: $title" >&2
+    exit 2
+fi
+
+post_dir="$writing_dir/$slug"
+post_file="$post_dir/index.md"
+today=$(date +%Y-%m-%d)
+
+if [ -e "$post_file" ]; then
+    echo "Post already exists: $post_file"
+else
+    mkdir -p "$post_dir"
+    cat >"$post_file" <<EOF
+---
+title: "$title"
+description: ""
+pubDate: $today
+tag: $tag
+draft: true
+---
+
+Start writing here. Paste or drop screenshots right into this note — both standard Markdown images and Obsidian \`![[image.png]]\` embeds work automatically.
+EOF
+    echo "Created $post_file"
+fi
+
+# Open directly in Obsidian if installed, otherwise print the path.
+if [ -d "/Applications/Obsidian.app" ]; then
+    encoded_path=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$post_file")
+    open "obsidian://open?path=$encoded_path" 2>/dev/null || open -a Obsidian "$post_file"
+fi
+
+printf 'Next: edit in Obsidian, set draft: false, then run `cook publish`.\n'

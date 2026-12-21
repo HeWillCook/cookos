@@ -1,0 +1,11 @@
+#!/bin/sh
+# Build and publish ~/Developer/hewillcook to Oven or Cloudflare Pages.
+set -eu
+
+site_dir="${HEWILLCOOK_DIR:-$HOME/Developer/hewillcook}"
+if [ ! -x "$site_dir/deploy/publish.sh" ]; then
+    echo "Site repo not found at $site_dir (expected deploy/publish.sh)." >&2
+    exit 1
+fi
+
+exec "$site_dir/deploy/publish.sh" "$@"
