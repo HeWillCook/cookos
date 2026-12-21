@@ -196,3 +196,19 @@ Browsing is read-only by default so you cannot delete files by accident. Press `
 | `?` / `q` | Help / quit |
 
 The [storage wrapper](bin/cook-storage) works on both macOS (`ncdu` 2.x) and Ubuntu (`ncdu` 1.x or 2.x), adding `--exclude-kernfs` on Linux.
+
+## Raycast command center
+
+The [Raycast script commands](counter/raycast) expose CookOS from Raycast without needing to open a terminal first. Register the folder once in Raycast (`Cmd+,` → **Script Commands** in the sidebar → add `~/Developer/cookos/counter/raycast`), then type `cook` in Raycast to see all commands:
+
+| Command | Action |
+| --- | --- |
+| Cook: Project `[name]` | Jump into a project session in Ghostty + tmux, or open the picker |
+| Cook: Files `[folder]` | Open Yazi in Ghostty (defaults to `~`) |
+| Cook: Git | Open Lazygit for the active Ghostty pane's repository |
+| Cook: Storage `[folder]` | Open `cook storage` in Ghostty (defaults to `~`) |
+| Cook: Workspaces | Start or reload AeroSpace and Workspace Bar |
+| Cook: Keys | Show `cook keys` shortcuts inside Raycast |
+| Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
+
+Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.

@@ -44,7 +44,9 @@ if ! tmux list-keys -T root | grep -Eq '[[:space:]]root[[:space:]]+M-p[[:space:]
     tmux source-file "$root/tmux/projects.conf"
 fi
 
-if [ -n "${TMUX:-}" ] || [ "${COOK_POPUP:-}" = 1 ]; then
+if [ -n "${COOK_CLIENT:-}" ]; then
+    exec tmux switch-client -c "$COOK_CLIENT" -t "$id"
+elif [ -n "${TMUX:-}" ] || [ "${COOK_POPUP:-}" = 1 ]; then
     exec tmux switch-client -t "$id"
 else
     exec tmux attach-session -t "$id"
