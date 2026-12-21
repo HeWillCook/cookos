@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site option C: The Pass</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --wall: #1b2027; --wall-2: #14181d; --chalk: #f1f3f5; --prose: #d9e0e8; --steel: #9bb4ce; --ink: #15181c; --red: #c62f24; --cobalt: #4f8dff;
+  --display: 'Space Grotesk', system-ui, sans-serif; --sans: 'Plus Jakarta Sans', system-ui, sans-serif; --print: 'JetBrains Mono', ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: linear-gradient(var(--wall), var(--wall-2) 1100px); color: var(--chalk); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+a { color: inherit; text-decoration: none; }
+a:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+.wrap { width: min(1180px, 100% - 48px); margin-inline: auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 11px; font: 700 18px var(--display); letter-spacing: -.02em; }
+nav { display: flex; gap: 24px; font-weight: 500; font-size: 14.5px; color: var(--steel); }
+nav a:hover { color: var(--chalk); }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: end; padding: 34px 0 46px; }
+h1 { margin: 0 0 12px; font: 700 clamp(34px, 5vw, 56px)/1.05 var(--display); letter-spacing: -.035em; text-wrap: balance; }
+.intro p { margin: 0; max-width: 56ch; font-size: 17px; color: var(--prose); }
+.intro img { width: 118px; height: 118px; border-radius: 4px; object-fit: cover; }
+
+/* The rail: a real ticket holder grips paper by its top edge. */
+.rail { position: relative; margin-bottom: 46px; }
+.rail h2 { margin: 0 0 12px; font: 600 19px var(--display); letter-spacing: -.01em; }
+.bar { position: relative; z-index: 2; height: 24px; border-radius: 3px; background: linear-gradient(#dfe7ef, #9fb1c4 22%, #7f92a6 52%, #a9bacb 72%, #5d6d7e); box-shadow: 0 5px 9px rgb(0 0 0 / .42); }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 22px; margin-top: -9px; padding: 0 20px; align-items: start; }
+.ticket {
+  display: block; position: relative; padding: 32px 18px 34px; background: #f3f5f7; color: var(--ink); font: 500 13.5px/1.55 var(--print);
+  transform-origin: 50% 0; transition: transform 240ms cubic-bezier(.3, 0, .1, 1);
+  --z: 9px; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--z)) 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--z)) 100%;
+  animation: slide 620ms cubic-bezier(.2, .7, .2, 1) calc(var(--n) * 70ms) backwards;
+}
+@keyframes slide { from { transform: translateX(105vw); } }
+.ticket:hover, .ticket:focus-visible { transform: translateY(12px); }
+.ticket h3 { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 2px dashed #a4adb8; font: 700 23px/1.12 var(--display); letter-spacing: -.03em; }
+.ticket ul { list-style: none; margin: 0; padding: 0; }
+.ticket li { display: grid; grid-template-columns: 6.6ch minmax(0, 1fr); gap: 8px; }
+.ticket li b { text-align: right; font-weight: 700; }
+.ticket .mod { margin: 12px 0 0; color: var(--red); font-weight: 700; }
+
+.foot { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 56px; padding: 26px 0 72px; }
+.foot h2 { margin: 0 0 8px; font: 600 19px var(--display); }
+.foot h3 { margin: 0 0 6px; font: 700 27px/1.15 var(--display); letter-spacing: -.03em; }
+.foot p { margin: 0 0 12px; color: var(--prose); max-width: 56ch; }
+.links { display: flex; flex-wrap: wrap; gap: 6px 20px; color: #8db4ff; font-weight: 500; }
+@media (max-width: 720px) {
+  .intro { grid-template-columns: minmax(0, 1fr); padding: 14px 0 32px; } .intro img { width: 84px; height: 84px; order: -1; }
+  /* On a phone the rail slides sideways, like the real thing. */
+  .row { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 12px 14px; } .ticket { flex: 0 0 76%; scroll-snap-align: center; }
+  .foot { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+}
+@media (max-width: 430px) { nav { width: 100%; justify-content: space-between; gap: 10px; } }
+@media (prefers-reduced-motion: reduce) { .ticket { animation: none; transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#"><img src="assets/hewillcook-mark.svg" width="34" height="34" alt="">Will Cook</a>
+    <nav aria-label="Primary"><a href="#">Writing</a><a href="#">Projects</a><a href="#">Building</a><a href="#">About</a></nav>
+  </header>
+  <section class="intro">
+    <div><h1>Here’s what’s on the pass.</h1><p>I’m Will Cook, a computer science student at Georgia Tech. In a kitchen, the pass is where finished work goes out. These are my open orders and the ones already served.</p></div>
+    <img src="assets/will.webp" alt="Will Cook">
+  </section>
+
+  <section class="rail">
+    <h2>Cooking now</h2>
+    <div class="bar"></div>
+    <div class="row">
+      <a class="ticket" href="#" style="--n:0"><h3>CookOS</h3><ul><li><b>5</b>native Mac utilities</li><li><b>9</b>workspaces</li><li><b>1</b>setup command</li></ul><p class="mod">Keep the counter clean</p></a>
+      <a class="ticket" href="#" style="--n:1"><h3>Prentis</h3><ul><li><b>1</b>AI teacher</li><li><b>3</b>agent harnesses</li><li><b>1</b>desktop app</li></ul><p class="mod">No chat walls</p></a>
+      <a class="ticket" href="#" style="--n:2"><h3>Agent tooling</h3><ul><li><b>1</b>daily job-board sweep</li><li><b>103</b>validator tests</li><li><b>1</b>usage dashboard</li></ul><p class="mod">Revert failed runs</p></a>
+    </div>
+  </section>
+
+  <section class="rail">
+    <h2>Served</h2>
+    <div class="bar"></div>
+    <div class="row">
+      <a class="ticket" href="#" style="--n:3"><h3>xv6 and e1000 driver</h3><ul><li><b>~20</b>system calls</li><li><b>2,000+</b>lines of C</li><li><b>1</b>network driver</li><li><b>2</b>machines talking</li></ul><p class="mod">From the manual</p></a>
+      <a class="ticket" href="#" style="--n:4"><h3>Pixle</h3><ul><li><b>32×32</b>pixels</li><li><b>5</b>minutes a day</li><li><b>1</b>blind judge</li></ul></a>
+      <a class="ticket" href="#" style="--n:5"><h3>Spread</h3><ul><li><b>1</b>link to RSVP</li><li><b>29</b>dishes</li><li><b>0</b>accounts needed</li></ul><p class="mod">Split the bill</p></a>
+      <a class="ticket" href="#" style="--n:6"><h3>CampusFix</h3><ul><li><b>5</b>people</li><li><b>27</b>pull requests, mine</li><li><b>30+</b>findings fixed</li></ul></a>
+    </div>
+  </section>
+
+  <section class="foot">
+    <div><h2>Latest writing</h2><a href="#"><h3>Welcome to the Kitchen</h3></a><p>Why I’m building a lightweight Mac workflow, an always-on home server, and a quiet place to write in public.</p></div>
+    <div><h2>Say hello</h2><p>I’m in Atlanta until May 2028, working on systems and security.</p><div class="links"><a href="#">Email</a><a href="#">GitHub</a><a href="#">LinkedIn</a><a href="#">RSS</a></div></div>
+  </section>
+</div>
+<script>document.addEventListener('click', (e) => e.target.closest('a[href="#"]') && e.preventDefault());</script>
+</body>
+</html>

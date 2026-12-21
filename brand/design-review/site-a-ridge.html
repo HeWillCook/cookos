@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site option A: Ridge</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --soot: #101215; --carbon: #181b20; --line: #2d343e; --chalk: #f1f3f5; --prose: #d9e0e8; --ash: #8d97a6;
+  --scarlet: #e84438; --steel: #9bb4ce; --cobalt: #4f8dff; --cyan: #68c7e8;
+  --display: 'Space Grotesk', system-ui, sans-serif; --sans: 'Plus Jakarta Sans', system-ui, sans-serif; --serif: 'Newsreader', Georgia, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--soot); color: var(--chalk); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+a:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 4px; border-radius: 3px; }
+.wrap { width: min(1080px, 100% - 48px); margin-inline: auto; }
+
+/* Hero: the vertex where scarlet meets cobalt is always in frame. */
+.hero { position: relative; overflow: hidden; min-height: max(640px, 37vw); background: #0b0d10; }
+.ridge { position: absolute; left: 0; bottom: 0; width: 100%; height: max(640px, 37vw); }
+.ridge .edge { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 900ms cubic-bezier(.3, 0, .1, 1) forwards; }
+.ridge .glow { opacity: 0; animation: light 900ms ease-out 760ms forwards; }
+.ridge .rim { opacity: 0; animation: light 500ms ease-out calc(620ms + var(--i) * 90ms) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes light { to { opacity: 1; } }
+
+header { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 11px; font: 700 18px var(--display); letter-spacing: -.02em; }
+nav { display: flex; gap: 24px; font-weight: 500; font-size: 14.5px; }
+nav a { color: var(--steel); padding: 4px 0; }
+nav a:hover { color: var(--chalk); }
+.hero-text { position: relative; padding: 44px 0 0; max-width: 880px; }
+h1 { margin: 0 0 20px; font: 700 clamp(34px, 5vw, 56px)/1.06 var(--display); letter-spacing: -.035em; text-wrap: balance; }
+.lead { margin: 0; max-width: 62ch; font: 400 20px/1.55 var(--serif); color: var(--prose); }
+
+/* Work: a list you read, with one large picture. */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 56px; padding: 84px 0 96px; align-items: start; }
+.rows { position: relative; list-style: none; margin: 0; padding: 0 0 0 26px; }
+.cuff { position: absolute; left: 0; top: 0; width: 5px; border-radius: 2px; background: linear-gradient(var(--scarlet) 0 72%, transparent 72% 78%, var(--cobalt) 78%); transition: transform 190ms cubic-bezier(.3, 0, .1, 1), height 190ms cubic-bezier(.3, 0, .1, 1); }
+.rows a { display: block; padding: 13px 0; }
+.rows h3 { margin: 0; font: 600 25px/1.2 var(--display); letter-spacing: -.025em; color: var(--ash); transition: color 140ms; }
+.rows p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.5; color: var(--ash); }
+.rows .on h3 { color: var(--chalk); }
+.rows .on p { color: var(--prose); }
+.stage { position: sticky; top: 32px; aspect-ratio: 16 / 11.4; border-radius: 6px; overflow: hidden; background: #0b0d10; }
+.stage > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 180ms; }
+.stage > .on { opacity: 1; }
+.stage img { object-fit: cover; object-position: top left; }
+.stage .fit { object-fit: contain; object-position: center; padding: 22px; }
+
+.band { border-top: 1px solid var(--line); padding: 72px 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; }
+.band > h2 { margin: 6px 0 0; font: 600 17px var(--display); color: var(--steel); }
+.post h3 { margin: 0 0 14px; font: 700 34px/1.15 var(--display); letter-spacing: -.03em; }
+.post p { margin: 0 0 18px; max-width: 60ch; font: 400 21px/1.6 var(--serif); color: var(--prose); }
+.post small { font-size: 14px; color: var(--ash); }
+.underline { background: linear-gradient(var(--scarlet), var(--scarlet)) 0 100% / 0 2px no-repeat; transition: background-size 220ms cubic-bezier(.3, 0, .1, 1); }
+.post:hover .underline, .post:focus-visible .underline { background-size: 100% 2px; }
+.me { display: flex; gap: 24px; align-items: flex-start; }
+.me img { width: 104px; height: 104px; border-radius: 6px; object-fit: cover; }
+.me p { margin: 0 0 14px; max-width: 56ch; color: var(--prose); }
+.links { display: flex; flex-wrap: wrap; gap: 8px 22px; font-weight: 500; font-size: 15px; }
+.links a { color: var(--cobalt); text-decoration: underline; text-decoration-color: rgb(79 141 255 / .4); text-underline-offset: 4px; }
+.links a:hover { color: var(--cyan); }
+
+@media (max-width: 800px) {
+  .hero-text { padding: 26px 0 218px; }
+  .work { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 48px 0 64px; }
+  .stage { position: relative; top: 0; order: -1; }
+  .band { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 48px 0; }
+}
+@media (max-width: 430px) {
+  nav { width: 100%; justify-content: space-between; gap: 10px; }
+  .me { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="hero">
+  <svg class="ridge" viewBox="0 0 1440 640" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="662" cy="540" r="520">
+      <stop offset="0" stop-color="#4f8dff" stop-opacity=".34"/><stop offset=".45" stop-color="#e84438" stop-opacity=".15"/><stop offset="1" stop-color="#101215" stop-opacity="0"/>
+    </radialGradient></defs>
+    <rect class="glow" width="1440" height="640" fill="url(#g)"/>
+    <path d="M0 400L662 560V640H0z" fill="#101318"/>
+    <path d="M662 560L1440 236V640H662z" fill="#18202b"/>
+    <path d="M730 600L1440 304V640H730z" fill="#151c26"/>
+    <path d="M804 640L1440 375V640z" fill="#121821"/>
+    <path d="M978 640L1440 447V640z" fill="#0f141b"/>
+    <path class="rim" style="--i:0" d="M730 600L1440 304" stroke="#9bb4ce" stroke-opacity=".26"/>
+    <path class="rim" style="--i:1" d="M804 640L1440 375" stroke="#9bb4ce" stroke-opacity=".2"/>
+    <path class="rim" style="--i:2" d="M978 640L1440 447" stroke="#68c7e8" stroke-opacity=".26"/>
+    <path class="edge" pathLength="1" d="M0 400L662 560" stroke="#e84438" stroke-width="2"/>
+    <path class="edge" pathLength="1" d="M1440 236L662 560" stroke="#4f8dff" stroke-width="2"/>
+  </svg>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#"><img src="assets/hewillcook-mark.svg" width="34" height="34" alt="">Will Cook</a>
+      <nav aria-label="Primary"><a href="#">Writing</a><a href="#">Projects</a><a href="#">Building</a><a href="#">About</a></nav>
+    </header>
+    <div class="hero-text">
+      <h1>I wrote a network driver from the manual. Then I rebuilt everything I work in.</h1>
+      <p class="lead">I’m Will Cook. I study computer science at Georgia Tech, mostly systems and security, and I write about the software I make here.</p>
+    </div>
+  </div>
+</div>
+
+<main class="wrap">
+  <section class="work" aria-label="Projects">
+    <ul class="rows">
+      <li class="cuff" aria-hidden="true"></li>
+      <li class="on"><a href="#"><h3>xv6 kernel and e1000 driver</h3><p>Copy-on-write fork, lazy memory, threads, and a network card driver.</p></a></li>
+      <li><a href="#"><h3>CookOS</h3><p>My own Mac utilities, terminal and home server, set up by one command.</p></a></li>
+      <li><a href="#"><h3>Prentis</h3><p>A desktop study workspace with a teacher and visual workbenches.</p></a></li>
+      <li><a href="#"><h3>Pixle</h3><p>A daily five-minute pixel-art game, judged blind.</p></a></li>
+      <li><a href="#"><h3>Spread</h3><p>One link for RSVPs, the menu, the shopping list and the bill.</p></a></li>
+      <li><a href="#"><h3>Stackcraft</h3><p>Learn x86 memory safety by breaking a live stack.</p></a></li>
+    </ul>
+    <div class="stage">
+      <svg class="on" viewBox="0 0 560 399" role="img" aria-label="A packet passing from user space through the kernel driver to the network card">
+        <rect width="560" height="399" fill="#0b0d10"/>
+        <g font-family="Space Grotesk, sans-serif" font-size="19" font-weight="600" fill="#f1f3f5">
+          <rect x="36" y="34" width="488" height="74" rx="4" fill="#181b20"/><text x="58" y="78">Your program</text>
+          <rect x="36" y="146" width="488" height="108" rx="4" fill="#18202b"/><text x="58" y="190">xv6 kernel</text>
+          <rect x="36" y="292" width="488" height="74" rx="4" fill="#181b20"/><text x="58" y="336">Intel e1000 card</text>
+        </g>
+        <g font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" fill="#9bb4ce"><text x="58" y="216">about 20 new system calls</text></g>
+        <g fill="#232c39" id="mini"><rect x="306" y="184" width="20" height="32"/><rect x="330" y="184" width="20" height="32"/><rect x="354" y="184" width="20" height="32" fill="#e84438"/><rect x="378" y="184" width="20" height="32" fill="#e84438"/><rect x="402" y="184" width="20" height="32" fill="#e84438"/><rect x="426" y="184" width="20" height="32"/><rect x="450" y="184" width="20" height="32"/><rect x="474" y="184" width="20" height="32"/></g>
+        <path d="M436 108V178" stroke="#e84438" stroke-width="2.5"/><path d="M364 222V292" stroke="#4f8dff" stroke-width="2.5"/>
+        <path d="M430 170l6 9 6-9z" fill="#e84438"/><path d="M358 284l6 9 6-9z" fill="#4f8dff"/>
+      </svg>
+      <img class="fit" src="assets/control-center-now.webp" alt="The CookOS Control Center">
+      <img src="assets/prentis.webp" alt="Prentis showing an operating systems workbench">
+      <img src="assets/pixle.webp" alt="Pixle’s pixel-art porch home screen">
+      <img src="assets/spread.webp" alt="Spread showing a cookout headcount and shopping list">
+      <img src="assets/stackcraft.webp" alt="Stackcraft’s C editor and live stack inspector">
+    </div>
+  </section>
+
+  <section class="band">
+    <h2>Latest writing</h2>
+    <a class="post" href="#">
+      <h3><span class="underline">Welcome to the Kitchen</span></h3>
+      <p>Most modern computing setups drift toward the same failure mode: everything lives on one laptop until the fan runs constantly, the disk fills up, and your public work is scattered across half a dozen platforms you don’t control.</p>
+      <small>December 21, 2026, 1 minute read</small>
+    </a>
+  </section>
+
+  <section class="band">
+    <h2>About me</h2>
+    <div class="me">
+      <img src="assets/will.webp" alt="Will Cook">
+      <div>
+        <p>I’m at Georgia Tech until May 2028, concentrating in systems and architecture and in cybersecurity. I came for machine learning, then assembly and C got hold of me.</p>
+        <div class="links"><a href="#">will@hewillcook.com</a><a href="#">GitHub</a><a href="#">LinkedIn</a><a href="#">RSS</a></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const rows = [...document.querySelectorAll('.rows li:not(.cuff)')], shots = [...document.querySelectorAll('.stage > *')], cuff = document.querySelector('.cuff');
+function pick(i) {
+  rows.forEach((r, n) => r.classList.toggle('on', n === i));
+  shots.forEach((s, n) => s.classList.toggle('on', n === i));
+  cuff.style.height = rows[i].offsetHeight - 26 + 'px';
+  cuff.style.transform = `translateY(${rows[i].offsetTop + 13}px)`;
+}
+let current = 0;
+rows.forEach((r, i) => ['pointerenter', 'focusin'].forEach((e) => r.addEventListener(e, () => pick(current = i))));
+addEventListener('resize', () => pick(current));
+document.fonts.ready.then(() => pick(current));
+document.addEventListener('click', (e) => e.target.closest('a[href="#"]') && e.preventDefault());
+</script>
+</body>
+</html>
