@@ -187,6 +187,7 @@ final class WorkspaceBar: NSObject {
 
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         render()
         let stream = (events.standardOutput as! Pipe).fileHandleForReading
         stream.readabilityHandler = { [weak self] file in
@@ -320,13 +321,21 @@ final class WorkspaceBar: NSObject {
         syncVoiceState()
         model.refreshPass()
         positionPanel()
-        NSApp.activate(ignoringOtherApps: true)
+        // Take the keyboard without becoming the front app. An accessory app left in front
+        // with no window stops receiving clicks on its own menu bar item.
         panel.makeKeyAndOrderFront(nil)
         if clickMonitor == nil {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                self?.closePanel()
+                // The menu bar item closes the panel itself. Closing here too would reopen it.
+                guard let self, !self.isOverItem(NSEvent.mouseLocation) else { return }
+                self.closePanel()
             }
         }
+    }
+
+    private func isOverItem(_ point: NSPoint) -> Bool {
+        guard let button = item.button, let window = button.window else { return false }
+        return window.convertToScreen(button.convert(button.bounds, to: nil)).contains(point)
     }
 
     func positionPanelIfVisible() {

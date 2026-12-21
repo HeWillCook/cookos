@@ -455,7 +455,7 @@ final class ShortcutHUD {
             let size = panel.frame.size
             panel.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2))
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // Takes the keyboard without becoming the front app, so closing returns you to your work.
         panel.makeKeyAndOrderFront(nil)
         if clickMonitor == nil {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
