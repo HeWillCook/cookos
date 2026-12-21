@@ -216,3 +216,9 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 ## Remote prep (The Kitchen and Stove)
 
 Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machine and never enter Git. Use [remote/ssh-config.example](remote/ssh-config.example) as the template for local `~/.ssh/config.d/cookos.conf` and follow [remote/stove-setup.md](remote/stove-setup.md) when bringing Proxmox (`kitchen`) and Ubuntu (`stove`) online over Tailscale.
+
+## Reproducibility and recovery
+
+- **The Counter (macOS):** install the curated CLI tools, apps, and font with `brew bundle --file=counter/Brewfile` using [counter/Brewfile](counter/Brewfile), then run `./bin/cook setup`.
+- **Stove (Ubuntu):** install base packages from [remote/apt-packages.txt](remote/apt-packages.txt), then run `./bin/cook setup`.
+- **Verify anytime:** run `cook setup --check` to see which symlinks and config includes are in sync without modifying any file. Existing differing files are backed up with a `.cookos-backup.<timestamp>` suffix before linking.

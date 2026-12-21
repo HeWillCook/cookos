@@ -38,10 +38,11 @@ Checklist for connecting **The Counter** (MacBook) to **The Kitchen** (Beelink P
 ## 5. Bootstrap CookOS on Stove
 
 ```sh
-sudo apt update && sudo apt install -y git tmux fzf ncdu
-mkdir -p ~/Developer ~/.local/bin
 git clone https://github.com/HeWillCook/cookos.git ~/Developer/cookos
-ln -s ~/Developer/cookos/bin/cook ~/.local/bin/cook
+cd ~/Developer/cookos
+sudo apt update && grep -vE '^\s*(#|$)' remote/apt-packages.txt | xargs sudo apt install -y
+./bin/cook setup
+export PATH="$HOME/.local/bin:$PATH"
 cook doctor
 ```
 

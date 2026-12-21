@@ -1,0 +1,21 @@
+# CookOS · Stove (Ubuntu LTS)
+# Install base packages with:
+#   grep -vE '^\s*(#|$)' remote/apt-packages.txt | xargs sudo apt install -y
+#
+# Optional tools installed separately on Ubuntu (official scripts or Homebrew):
+#   tailscale, starship, yazi, lazygit, neovim
+
+git
+tmux
+fzf
+ncdu
+ripgrep
+fd-find
+bat
+zoxide
+zsh
+curl
+ca-certificates
+openssh-server
+htop
+btop

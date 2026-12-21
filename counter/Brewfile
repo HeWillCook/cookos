@@ -1,0 +1,28 @@
+# CookOS · The Counter (macOS)
+# Restore tools on a fresh Mac with: brew bundle --file=counter/Brewfile
+# T3 Code and AeroSpace v0.22.2-Beta are installed outside Homebrew.
+
+# Core terminal and navigation
+brew "git"
+brew "gh"
+brew "tmux"
+brew "fzf"
+brew "zoxide"
+brew "starship"
+brew "ripgrep"
+brew "fd"
+brew "eza"
+brew "bat"
+
+# Terminal interfaces
+brew "yazi"
+brew "neovim"
+brew "lazygit"
+brew "ncdu"
+
+# Counter apps and font
+cask "ghostty"
+cask "raycast"
+cask "stats"
+cask "tailscale-app"
+cask "font-hack-nerd-font"

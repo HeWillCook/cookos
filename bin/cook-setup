@@ -1,0 +1,176 @@
+#!/bin/sh
+# Idempotently link or verify CookOS configs on The Counter (macOS) or Stove (Linux).
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: cook setup [--check]
+
+Link CookOS commands and terminal configs into your home directory.
+Existing differing files are backed up before replacing.
+
+Options:
+  --check   Report what is linked, missing, or drifted without changing anything
+  -h, --help  Show this help
+EOF
+}
+
+mode=apply
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --check)
+            mode=check
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'Unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+script=$(realpath "$0")
+root=$(dirname "$(dirname "$script")")
+os=$(uname -s)
+host_label=$(hostname -s)
+[ "$os" = Darwin ] && host_label=counter
+stamp=$(date +%Y%m%d-%H%M%S)
+issues=0
+
+sync_link() {
+    src=$1
+    dest=$2
+    label=$3
+
+    if [ -L "$dest" ]; then
+        current=$(readlink "$dest")
+        if [ "$current" = "$src" ]; then
+            printf '  ok       %-22s %s\n' "$label" "$dest"
+            return 0
+        fi
+    fi
+
+    if [ "$mode" = check ]; then
+        if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+            printf '  missing  %-22s %s\n' "$label" "$dest"
+        elif [ -f "$dest" ] && [ -f "$src" ] && cmp -s "$dest" "$src"; then
+            printf '  copy     %-22s %s (identical file, not linked)\n' "$label" "$dest"
+        else
+            printf '  drift    %-22s %s\n' "$label" "$dest"
+        fi
+        issues=1
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$dest")"
+    if [ -L "$dest" ] || [ -e "$dest" ]; then
+        if [ -f "$dest" ] && [ ! -L "$dest" ] && [ -f "$src" ] && cmp -s "$dest" "$src"; then
+            rm -f "$dest"
+        else
+            backup="${dest}.cookos-backup.${stamp}"
+            mv "$dest" "$backup"
+            printf '  backup   %-22s %s\n' "$label" "$backup"
+        fi
+    fi
+    ln -s "$src" "$dest"
+    printf '  linked   %-22s %s -> %s\n' "$label" "$dest" "$src"
+}
+
+sync_line() {
+    file=$1
+    needle=$2
+    line=$3
+    label=$4
+
+    if [ -f "$file" ] && grep -Fq "$needle" "$file"; then
+        printf '  ok       %-22s %s\n' "$label" "$file"
+        return 0
+    fi
+
+    if [ "$mode" = check ]; then
+        printf '  missing  %-22s %s\n' "$label" "$file"
+        issues=1
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$file")"
+    if [ ! -f "$file" ] && [ "$file" = "$HOME/.tmux.conf" ]; then
+        cat <<TMUX_BASE >"$file"
+# CookOS base tmux settings
+set -g default-terminal "tmux-256color"
+set -ga terminal-overrides ",xterm-256color:Tc"
+set -g history-limit 10000
+set -g mouse on
+set -g base-index 1
+setw -g pane-base-index 1
+set -g renumber-windows on
+set -sg escape-time 0
+set -g focus-events on
+set -g @cook_host $host_label
+set-environment -g COOK_HOST $host_label
+TMUX_BASE
+    fi
+    printf '\n%s\n' "$line" >>"$file"
+    printf '  added    %-22s %s\n' "$label" "$file"
+}
+
+printf 'CookOS  /  Setup (%s)  /  %s\n\n' "$mode" "$os"
+
+# Shared CLI and terminal links (The Counter and Stove)
+sync_link "$root/bin/cook" "$HOME/.local/bin/cook" "cook cli"
+sync_link "$root/terminal/ultramarine/starship.toml" "$HOME/.config/starship.toml" "starship"
+sync_link "$root/terminal/yazi/yazi.toml" "$HOME/.config/yazi/yazi.toml" "yazi.toml"
+sync_link "$root/terminal/yazi/keymap.toml" "$HOME/.config/yazi/keymap.toml" "yazi keymap"
+sync_link "$root/terminal/yazi/theme.toml" "$HOME/.config/yazi/theme.toml" "yazi theme"
+
+if [ "$os" = Darwin ]; then
+    lazygit_cfg="$HOME/Library/Application Support/lazygit/config.yml"
+else
+    lazygit_cfg="$HOME/.config/lazygit/config.yml"
+fi
+sync_link "$root/terminal/ultramarine/lazygit.yml" "$lazygit_cfg" "lazygit theme"
+
+# macOS-only links (The Counter)
+if [ "$os" = Darwin ]; then
+    sync_link "$root/terminal/nvim" "$HOME/.config/nvim" "neovim"
+    sync_link "$root/terminal/yazi/plugins/cook-clipboard.yazi" "$HOME/.config/yazi/plugins/cook-clipboard.yazi" "yazi clipboard"
+fi
+
+# tmux includes
+sync_line "$HOME/.tmux.conf" "tmux/navigation.conf" "source-file \"$root/tmux/navigation.conf\"" "tmux navigation"
+sync_line "$HOME/.tmux.conf" "tmux/projects.conf" "source-file \"$root/tmux/projects.conf\"" "tmux projects"
+sync_line "$HOME/.tmux.conf" "terminal/ultramarine/tmux.conf" "source-file \"$root/terminal/ultramarine/tmux.conf\"" "tmux theme"
+sync_line "$HOME/.tmux.conf" "tmux/lazygit.conf" "source-file \"$root/tmux/lazygit.conf\"" "tmux lazygit"
+if [ "$os" = Darwin ]; then
+    sync_line "$HOME/.tmux.conf" "tmux/outline.conf" "source-file \"$root/tmux/outline.conf\"" "tmux outline"
+    sync_line "$HOME/.tmux.conf" "tmux/yazi.conf" "source-file \"$root/tmux/yazi.conf\"" "tmux yazi"
+fi
+
+# Shell includes (always on macOS; on Linux when zsh is present)
+if [ "$os" = Darwin ] || command -v zsh >/dev/null 2>&1 || [ -f "$HOME/.zshrc" ]; then
+    sync_line "$HOME/.zshrc" "terminal/fzf.zsh" "[[ -r \"$root/terminal/fzf.zsh\" ]] && source \"$root/terminal/fzf.zsh\"" "zsh fzf"
+    sync_line "$HOME/.zshrc" "terminal/yazi.zsh" "[[ -r \"$root/terminal/yazi.zsh\" ]] && source \"$root/terminal/yazi.zsh\"" "zsh yazi"
+fi
+
+# Ghostty includes (The Counter only)
+if [ "$os" = Darwin ]; then
+    ghostty_cfg="$HOME/.config/ghostty/config"
+    sync_line "$ghostty_cfg" "terminal/ultramarine/ghostty.conf" "config-file = $root/terminal/ultramarine/ghostty.conf" "ghostty theme"
+    sync_line "$ghostty_cfg" "tmux/ghostty.conf" "config-file = $root/tmux/ghostty.conf" "ghostty keys"
+fi
+
+if [ "$mode" = check ]; then
+    if [ "$issues" -eq 0 ]; then
+        printf '\nAll CookOS links and includes are in sync.\n'
+    else
+        printf '\nRun `cook setup` to sync the items above.\n'
+    fi
+    exit "$issues"
+fi
+
+printf '\nDone. Open a new shell or reload tmux (Ctrl+A then r) to pick up changes.\n'
