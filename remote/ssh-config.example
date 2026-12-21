@@ -1,0 +1,26 @@
+# Copy to ~/.ssh/config.d/cookos.conf and fill in real Tailscale addresses on this Mac.
+# Never commit real usernames, IPs, hostnames, or private keys to CookOS.
+
+# Daily Ubuntu development guest on The Kitchen.
+# Keychain unlocks the passphrase automatically after you log in to macOS.
+# Host stove
+#     HostName stove.your-tailnet.ts.net
+#     User will
+#     IdentityFile ~/.ssh/cook_stove_ed25519
+#     IdentitiesOnly yes
+#     AddKeysToAgent yes
+#     UseKeychain yes
+#     ServerAliveInterval 30
+#     ServerAliveCountMax 3
+
+# Separate Proxmox hypervisor administration login.
+# Deliberately skips Keychain so host admin access prompts for your passphrase.
+# Host kitchen
+#     HostName kitchen.your-tailnet.ts.net
+#     User root
+#     IdentityFile ~/.ssh/cook_kitchen_ed25519
+#     IdentitiesOnly yes
+#     AddKeysToAgent no
+#     UseKeychain no
+#     ServerAliveInterval 30
+#     ServerAliveCountMax 3

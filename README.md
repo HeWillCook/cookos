@@ -212,3 +212,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 
 Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.
+
+## Remote prep (The Kitchen and Stove)
+
+Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machine and never enter Git. Use [remote/ssh-config.example](remote/ssh-config.example) as the template for local `~/.ssh/config.d/cookos.conf` and follow [remote/stove-setup.md](remote/stove-setup.md) when bringing Proxmox (`kitchen`) and Ubuntu (`stove`) online over Tailscale.
