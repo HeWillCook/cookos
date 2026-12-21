@@ -17,4 +17,4 @@ esac
 if [ "$(stat -f %z "$path")" -gt 5242880 ]; then
     echo 'Large file (over 5 MiB)'; exit
 fi
-exec bat --color=always --paging=never --style=numbers --theme=Nord --line-range=1:160 -- "$path"
+exec bat --color=always --paging=never --style=numbers --theme=ansi --line-range=1:160 -- "$path"

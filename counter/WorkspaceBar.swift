@@ -27,31 +27,51 @@ struct Snapshot {
         let appName: String
         let windowId: Int
         let windowLayout: String
+        let rootLayout: String
+        let fullscreen: Bool
+        let pid: Int32
 
         enum CodingKeys: String, CodingKey {
             case workspace
             case appName = "app-name"
             case windowId = "window-id"
             case windowLayout = "window-layout"
+            case rootLayout = "workspace-root-container-layout"
+            case fullscreen = "window-is-fullscreen"
+            case pid = "app-pid"
         }
     }
 
     let current: Int
     var apps = [Int: Set<String>]()
     var tiledWindows = [Int: Set<Int>]()
-    init() throws {
+    var plans = [Int: FloorPlan]()
+
+    /// Pass the previous snapshot so hidden workspaces keep the positions last seen.
+    init(after previous: Snapshot? = nil, screen: CGSize) throws {
         let focused = try read(command("list-workspaces", "--focused"))
         guard let n = Int(String(decoding: focused, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...9).contains(n) else { throw CocoaError(.fileReadCorruptFile) }
         current = n
-        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name} %{window-id} %{window-layout}", "--json"))
+        let data = try read(command("list-windows", "--all", "--format", "%{workspace} %{app-name} %{window-id} %{window-layout} %{workspace-root-container-layout} %{window-is-fullscreen} %{app-pid}", "--json"))
+        let frames = FloorPlan.windowFrames()
+        var windows = [Int: [PlanWindow]](), roots = [Int: String]()
         for row in try JSONDecoder().decode([WindowRow].self, from: data) {
             if let id = Int(row.workspace) {
+                roots[id] = row.rootLayout
+                windows[id, default: []].append(PlanWindow(id: row.windowId, pid: row.pid, app: row.appName,
+                    layout: row.windowLayout, fullscreen: row.fullscreen, frame: frames[row.windowId]))
                 apps[id, default: []].insert(row.appName)
                 if row.windowLayout != "floating" {
                     tiledWindows[id, default: []].insert(row.windowId)
                 }
             }
+        }
+        for (id, list) in windows {
+            let last = previous?.plans[id].flatMap { $0.stacked ? nil : $0 }?.tiles ?? []
+            plans[id] = FloorPlan(windows: list, root: roots[id] ?? "h_tiles", visible: id == n,
+                                  remembered: Dictionary(uniqueKeysWithValues: last.map { ($0.id, $0.rect) }),
+                                  screen: screen)
         }
     }
     func detail(_ n: Int) -> String {
@@ -105,7 +125,7 @@ final class WorkspaceBar: NSObject {
             cookRoot: rootURL
         )
         panel = DropdownPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 376, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 388, height: 420),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -179,10 +199,14 @@ final class WorkspaceBar: NSObject {
         }
     }
 
+    /// The space AeroSpace tiles into, below the menu bar.
+    static var screen: CGSize { NSScreen.main?.visibleFrame.size ?? .zero }
+
     func scheduleRefresh() {
         pending?.cancel()
+        let previous = snapshot, screen = Self.screen
         let work = DispatchWorkItem { [weak self] in
-            guard let value = try? Snapshot() else { return }
+            guard let value = try? Snapshot(after: previous, screen: screen) else { return }
             DispatchQueue.main.async {
                 guard let self else { return }
                 let tiledChanged = value.tiledWindows != self.snapshot.tiledWindows
@@ -288,7 +312,7 @@ final class WorkspaceBar: NSObject {
             closePanel()
             return
         }
-        if let fresh = try? Snapshot() {
+        if let fresh = try? Snapshot(after: snapshot, screen: Self.screen) {
             snapshot = fresh
             model.snapshot = fresh
             render()
@@ -359,7 +383,7 @@ final class WorkspaceBar: NSObject {
 @main
 enum WorkspaceBarApp {
     static func main() throws {
-        let initial = try Snapshot()
+        let initial = try Snapshot(screen: WorkspaceBar.screen)
         if CommandLine.arguments.contains("--check") {
             print(initial.title)
             for n in 1...9 { print(initial.detail(n)) }

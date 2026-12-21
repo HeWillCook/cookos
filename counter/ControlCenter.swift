@@ -17,70 +17,6 @@ enum Forge {
     static let patina  = Color(red: 0.373, green: 0.761, blue: 0.584) // #5FC295 Patina
 }
 
-struct ForgeStripe: View {
-    var body: some View {
-        GeometryReader { geo in
-            HStack(spacing: 0) {
-                Forge.scarlet.frame(width: geo.size.width * 0.24)
-                Forge.steel.frame(width: geo.size.width * 0.34)
-                Forge.cobalt.frame(width: geo.size.width * 0.18)
-                Forge.cyan.frame(width: geo.size.width * 0.13)
-                Forge.violet.frame(width: geo.size.width * 0.11)
-            }
-        }
-        .frame(height: 3)
-    }
-}
-
-struct ForgeMark: View {
-    var size: CGFloat = 24
-    var body: some View {
-        Canvas { ctx, s in
-            let sc = s.width / 64.0
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sc, y: y * sc) }
-            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {
-                Path(roundedRect: CGRect(x: x * sc, y: y * sc, width: w * sc, height: h * sc), cornerRadius: r * sc)
-            }
-            ctx.fill(rect(0, 0, 64, 64, 14), with: .color(Forge.surface))
-
-            // Chef toque dome
-            var dome = Path()
-            dome.addEllipse(in: CGRect(x: 10 * sc, y: 15.5 * sc, width: 17 * sc, height: 17 * sc))
-            dome.addEllipse(in: CGRect(x: 22 * sc, y: 11 * sc, width: 20 * sc, height: 20 * sc))
-            dome.addEllipse(in: CGRect(x: 37 * sc, y: 15.5 * sc, width: 17 * sc, height: 17 * sc))
-            dome.addRect(CGRect(x: 13 * sc, y: 24 * sc, width: 38 * sc, height: 16.2 * sc))
-            ctx.fill(dome, with: .color(Forge.ink))
-
-            // Crown pleat notches
-            var pleats = Path()
-            pleats.move(to: pt(23.2, 15.2)); pleats.addLine(to: pt(24.2, 20.0))
-            pleats.move(to: pt(40.8, 15.2)); pleats.addLine(to: pt(39.8, 20.0))
-            ctx.stroke(pleats, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 2.1 * sc, lineCap: .round))
-
-            // Sharp W cutout
-            var wPath = Path()
-            wPath.move(to: pt(17.2, 24.0))
-            wPath.addLine(to: pt(20.6, 35.8))
-            wPath.addLine(to: pt(24.7, 27.3))
-            wPath.addLine(to: pt(28.8, 35.8))
-            wPath.addLine(to: pt(32.2, 24.0))
-            ctx.stroke(wPath, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 3.3 * sc, lineCap: .square, lineJoin: .bevel))
-
-            // Sharp C cutout
-            var cPath = Path()
-            cPath.addArc(center: pt(42.5, 30.1), radius: 5.8 * sc, startAngle: .degrees(44), endAngle: .degrees(316), clockwise: false)
-            ctx.stroke(cPath, with: .color(Forge.surface), style: StrokeStyle(lineWidth: 3.3 * sc, lineCap: .butt))
-
-            // Layered Steel seam + Split Scarlet & Cobalt cuff
-            ctx.fill(rect(13, 42.8, 38, 2.4, 1.0), with: .color(Forge.steel))
-            ctx.fill(rect(13, 47.2, 27, 5.4, 1.2), with: .color(Forge.scarlet))
-            ctx.fill(rect(42.5, 47.2, 8.5, 5.4, 1.2), with: .color(Forge.cobalt))
-        }
-        .frame(width: size, height: size)
-        .overlay(RoundedRectangle(cornerRadius: size * 0.22).stroke(Forge.border, lineWidth: 0.75))
-    }
-}
-
 struct PeerStatus: Identifiable {
     let id: String
     let name: String
@@ -90,11 +26,10 @@ struct PeerStatus: Identifiable {
 }
 
 struct PassTelemetry {
-    var diskSummary = "Checking…"
     var diskUsedPct: Double = 0
-    var memSummary = "Checking…"
+    var diskFree = ""
+    var memFree = ""
     var peers: [PeerStatus] = []
-    var tmuxCount = 0
     var hasDiskMap = FileManager.default.fileExists(atPath: "/Applications/GrandPerspective.app")
 }
 
@@ -144,8 +79,8 @@ final class ControlCenterModel: ObservableObject {
                 if rows.count >= 2 {
                     let cols = rows[1].split(whereSeparator: { $0.isWhitespace })
                     if cols.count >= 5 {
-                        let size = cols[1], avail = cols[3], cap = cols[4]
-                        next.diskSummary = "\(avail) free of \(size) (\(cap))"
+                        let avail = cols[3], cap = cols[4]
+                        next.diskFree = avail.replacingOccurrences(of: "G", with: " GB").replacingOccurrences(of: "T", with: " TB")
                         next.diskUsedPct = Double(cap.replacingOccurrences(of: "%", with: "")) ?? 0
                     }
                 }
@@ -154,7 +89,7 @@ final class ControlCenterModel: ObservableObject {
             if let mp = Self.shell("/usr/bin/memory_pressure", ["-Q"]),
                let line = mp.split(separator: "\n").first(where: { $0.contains("free percentage") }),
                let pct = line.split(separator: ":").last {
-                next.memSummary = pct.trimmingCharacters(in: .whitespaces) + " free"
+                next.memFree = pct.trimmingCharacters(in: .whitespaces)
             }
 
             let tsPath = FileManager.default.isExecutableFile(atPath: "/usr/local/bin/tailscale")
@@ -176,14 +111,6 @@ final class ControlCenterModel: ObservableObject {
                     else { state = "online" }
                     next.peers.append(PeerStatus(id: host, name: host, os: os, state: state))
                 }
-            }
-
-            let tmuxPath = FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/tmux")
-                ? "/opt/homebrew/bin/tmux"
-                : "/usr/local/bin/tmux"
-            if FileManager.default.isExecutableFile(atPath: tmuxPath),
-               let sessions = Self.shell(tmuxPath, ["list-sessions", "-F", "#{session_name}"]) {
-                next.tmuxCount = sessions.split(separator: "\n").count
             }
 
             DispatchQueue.main.async { [weak self] in
@@ -235,355 +162,218 @@ final class ControlCenterModel: ObservableObject {
 
 struct ControlCenterView: View {
     @ObservedObject var model: ControlCenterModel
+    @State var showOptions = false
+    @State private var hovered: Int?
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 6),
-        GridItem(.flexible(), spacing: 6),
-        GridItem(.flexible(), spacing: 6)
-    ]
+    private let tile = CGSize(width: 112, height: 70)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForgeStripe()
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                passSection
-                workspacesSection
-                voiceSection
-                actionsSection
-                Divider().overlay(Forge.border.opacity(0.6))
-                footerSection
-            }
-            .padding(14)
+        VStack(alignment: .leading, spacing: 14) {
+            workspaces
+            health
+            voice
+            links
+            if showOptions { options }
         }
-        .frame(width: 376)
+        .padding(16)
+        .frame(width: 388)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Forge.bg.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Forge.border, lineWidth: 1))
+        .background(Forge.bg.opacity(0.98), in: RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Forge.border, lineWidth: 1))
         .preferredColorScheme(.dark)
+        .onChange(of: showOptions) { model.onLayoutChange?() }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 9) {
-            ForgeMark(size: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("CookOS")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Forge.ink)
-                Text("The Counter · Workspace \(model.snapshot.current)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Forge.muted)
-            }
-            Spacer()
-            Button {
-                model.onClosePopover?()
-                model.onShowHUD?()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("Keys")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("Hyper /")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Forge.cyan)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
+    private var workspaces: some View {
+        VStack(spacing: 11) {
+            ForEach(0..<3, id: \.self) { row in
+                HStack(spacing: 10) {
+                    ForEach(1...3, id: \.self) { column in workspace(row * 3 + column) }
                 }
-                .foregroundStyle(Forge.ink)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Forge.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Forge.border, lineWidth: 1))
+            }
+        }
+    }
+
+    private func workspace(_ n: Int) -> some View {
+        let current = n == model.snapshot.current
+        let plan = model.snapshot.plans[n] ?? FloorPlan()
+        return Button {
+            model.onSelectWorkspace?(n)
+            model.onClosePopover?()
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                FloorPlanView(plan: plan, current: current, size: tile)
+                    .brightness(hovered == n ? 0.06 : 0)
+                HStack(spacing: 5) {
+                    Text("\(n)")
+                        .monospacedDigit()
+                        .foregroundStyle(current ? Forge.ink : Forge.steel)
+                    Text(names[n - 1])
+                        .foregroundStyle(current || hovered == n ? Forge.ink : Forge.muted)
+                }
+                .font(.system(size: 11.5, weight: current ? .semibold : .regular))
+                .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = n } else if hovered == n { hovered = nil }
+        }
+        .help(plan.isEmpty ? "Empty" : (model.snapshot.apps[n]?.sorted().joined(separator: ", ") ?? ""))
+        .accessibilityLabel("Workspace " + model.snapshot.detail(n))
+    }
+
+    /// One sentence. Color appears only when something needs attention.
+    private var health: some View {
+        let pass = model.pass
+        let away = pass.peers.filter { !$0.online }
+        var line = Text("")
+        if pass.diskFree.isEmpty {
+            line = Text("Checking this Mac…")
+        } else {
+            let disk = Text("Disk \(pass.diskFree) free")
+            line = pass.diskUsedPct >= 85 ? disk.foregroundColor(Forge.scarlet)
+                : pass.diskUsedPct >= 75 ? disk.foregroundColor(Forge.brass) : disk
+            if !pass.memFree.isEmpty { line = Text("\(line), memory \(pass.memFree) free") }
+            if away.count == 1 { line = Text("\(line), \(away[0].name) offline") }
+            if away.count > 1 { line = Text("\(line), \(away.count) machines offline") }
+        }
+        return line
+            .font(.system(size: 12))
+            .foregroundColor(Forge.muted)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(away.isEmpty ? "" : "Offline: " + away.map(\.name).joined(separator: ", "))
+    }
+
+    private var voice: some View {
+        VStack(spacing: 6) {
+            Button { model.onToggleVoice?() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: model.voiceRecording ? "stop.fill" : "mic.fill")
+                        .foregroundStyle(model.voiceRecording ? Color.white : Forge.steel)
+                    Text(model.voiceRecording ? "Stop and copy" : "Record voice note")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(model.voiceRecording ? Color.white : Forge.ink)
+                    Spacer()
+                    Text("Caps Lock V")
+                        .font(.system(size: 11))
+                        .foregroundStyle(model.voiceRecording ? Color.white : Forge.steel)
+                }
+                .font(.system(size: 12.5))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(model.voiceRecording ? Color(red: 0.788, green: 0.216, blue: 0.173) : Forge.raised,
+                            in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-        }
-    }
 
-    private var passSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("THE PASS")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(Forge.steel)
-                Spacer()
-                Text("\(model.pass.tmuxCount) tmux \(model.pass.tmuxCount == 1 ? "session" : "sessions")")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Forge.muted)
-            }
-
-            HStack(spacing: 8) {
-                statPill(
-                    title: "SSD",
-                    value: model.pass.diskSummary,
-                    accent: model.pass.diskUsedPct >= 85 ? Forge.scarlet : (model.pass.diskUsedPct >= 75 ? Forge.brass : Forge.cobalt)
-                )
-                statPill(
-                    title: "RAM",
-                    value: model.pass.memSummary,
-                    accent: Forge.cyan
-                )
-            }
-
-            if !model.pass.peers.isEmpty {
-                VStack(spacing: 4) {
-                    ForEach(model.pass.peers.prefix(4)) { peer in
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(peer.online ? Forge.cyan : Forge.muted.opacity(0.45))
-                                .frame(width: 6, height: 6)
-                            Text(peer.name)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Forge.ink)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(peer.state)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(peer.online ? Forge.cobalt : Forge.muted)
-                        }
-                    }
-                }
-                .padding(.top, 2)
-            }
-        }
-        .padding(10)
-        .background(Forge.surface, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Forge.border, lineWidth: 1))
-    }
-
-    private func statPill(title: String, value: String, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(accent)
-            Text(value)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Forge.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Forge.border.opacity(0.7), lineWidth: 1))
-    }
-
-    private var workspacesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("WORKSPACES")
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(Forge.steel)
-
-            LazyVGrid(columns: gridColumns, spacing: 6) {
-                ForEach(1...9, id: \.self) { n in
-                    let isCurrent = n == model.snapshot.current
-                    let apps = model.snapshot.apps[n]?.sorted() ?? []
-                    Button {
-                        model.onSelectWorkspace?(n)
-                        model.onClosePopover?()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 4) {
-                                Text("\(n)")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(isCurrent ? Color.white : Forge.steel)
-                                    .frame(width: 17, height: 17)
-                                    .background(
-                                        isCurrent ? Forge.scarlet : Forge.raised,
-                                        in: RoundedRectangle(cornerRadius: 4)
-                                    )
-                                Text(names[n - 1])
-                                    .font(.system(size: 10.5, weight: isCurrent ? .semibold : .medium))
-                                    .foregroundStyle(isCurrent ? Forge.ink : Forge.ink.opacity(0.86))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            Text(apps.isEmpty ? "Empty" : apps.joined(separator: ", "))
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(apps.isEmpty ? Forge.muted.opacity(0.6) : Forge.muted)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(7)
-                        .background(
-                            isCurrent ? Forge.scarlet.opacity(0.14) : Forge.surface,
-                            in: RoundedRectangle(cornerRadius: 7)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(isCurrent ? Forge.scarlet : Forge.border, lineWidth: isCurrent ? 1.25 : 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var voiceSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("VOICE")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(Forge.steel)
-                Spacer()
-                Button { model.onToggleVoiceFormat?() } label: {
-                    Text(model.voiceFormat.label)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Forge.cyan)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Forge.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help("Toggle WAV / M4A format")
-
-                Button { model.onToggleVoiceClipboardMode?() } label: {
-                    Text(model.voiceClipboardMode.label)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Forge.ink)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Forge.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help("Copy as Audio File (for T3 Code) or File Path (for CLI)")
-
-                Button { model.onOpenVoiceFolder?() } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Forge.muted)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                }
-                .buttonStyle(.plain)
-                .help("Open Voice2File folder")
-            }
-
-            HStack(spacing: 6) {
-                Button { model.onToggleVoice?() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.voiceRecording ? "stop.circle.fill" : "mic.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(model.voiceRecording ? Forge.scarlet : Forge.cobalt)
-                        Text(model.voiceRecording ? "Stop & Copy" : "Record Voice Note")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Forge.ink)
-                        Spacer()
-                        Text("Hyper V")
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(Forge.cyan)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Forge.bg.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(model.voiceRecording ? Forge.scarlet.opacity(0.14) : Forge.surface, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(model.voiceRecording ? Forge.scarlet : Forge.border, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-
-            if let latest = model.recentVoiceClips.first {
+            if let latest = model.recentVoiceClips.first, !model.voiceRecording {
                 Button { model.onCopyVoiceClip?(latest) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(Forge.muted)
-                        Text(latest.filename)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Forge.muted)
-                            .lineLimit(1)
+                    HStack {
+                        Text("Copy last note again")
                         Spacer()
-                        Text(latest.durationText)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Forge.steel)
+                        Text(latest.durationText).monospacedDigit()
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
-                    .background(Forge.bg.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Forge.border.opacity(0.7), lineWidth: 1))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Forge.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Click to copy latest recording again")
+                .help(latest.filename)
             }
         }
     }
 
-    private var actionsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("QUICK LAUNCH")
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(Forge.steel)
-
-            HStack(spacing: 6) {
-                actionButton("Projects", icon: "terminal") { model.runRaycastScript("cook-project.sh") }
-                actionButton("Files", icon: "folder") { model.runRaycastScript("cook-files.sh") }
-                actionButton("Git", icon: "arrow.triangle.branch") { model.runRaycastScript("cook-git.sh") }
-                actionButton(model.pass.hasDiskMap ? "Disk Map" : "Storage", icon: "internaldrive") { model.openDiskMap() }
+    private var links: some View {
+        HStack {
+            link("Projects") { model.runRaycastScript("cook-project.sh") }
+            Spacer()
+            link("Files") { model.runRaycastScript("cook-files.sh") }
+            Spacer()
+            link("Git") { model.runRaycastScript("cook-git.sh") }
+            Spacer()
+            link(model.pass.hasDiskMap ? "Disk map" : "Storage") { model.openDiskMap() }
+            Spacer()
+            link("Shortcuts") {
+                model.onClosePopover?()
+                model.onShowHUD?()
             }
+            Spacer()
+            link("Options", on: showOptions) { showOptions.toggle() }
         }
     }
 
-    private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func link(_ title: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Forge.cobalt)
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Forge.ink)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(Forge.surface, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Forge.border, lineWidth: 1))
+            Text(title)
+                .font(.system(size: 12, weight: on ? .semibold : .medium))
+                .foregroundStyle(on ? Forge.ink : Forge.steel)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private var footerSection: some View {
-        HStack(spacing: 8) {
-            toggleChip("Compact", active: model.compact) { model.onToggleCompact?() }
-            toggleChip("Mono", active: model.monochrome) { model.onToggleMonochrome?() }
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Rectangle().fill(Forge.border).frame(height: 1)
+            option("Menu bar shows only the current workspace", on: model.compact) { model.onToggleCompact?() }
+            option("Menu bar in one color", on: model.monochrome) { model.onToggleMonochrome?() }
             if model.hasOutline {
-                toggleChip("Outline", active: model.outlineEnabled) { model.onToggleOutline?() }
+                option("Outline the active terminal pane", on: model.outlineEnabled) { model.onToggleOutline?() }
             }
-            Spacer()
-            Button {
-                model.onQuit?()
-            } label: {
-                Text("Quit")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Forge.scarlet)
+            choice("Voice notes save as", model.voiceFormat.label) { model.onToggleVoiceFormat?() }
+                .help("Switch between WAV and M4A")
+            choice("Voice notes copy the", model.voiceClipboardMode.label) { model.onToggleVoiceClipboardMode?() }
+                .help("File for T3 Code, or its path for the terminal")
+            HStack {
+                link("Open recordings") { model.onOpenVoiceFolder?() }
+                Spacer()
+                Button { model.onQuit?() } label: {
+                    Text("Quit")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Forge.scarlet)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
     }
 
-    private func toggleChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(active ? Forge.bg : Forge.muted)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(active ? Forge.cobalt : Forge.surface, in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? Color.clear : Forge.border, lineWidth: 1))
+            HStack {
+                Text(title).foregroundStyle(Forge.ink)
+                Spacer()
+                Capsule()
+                    .fill(on ? Forge.cobalt : Forge.raised)
+                    .frame(width: 28, height: 16)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle().fill(Color.white).padding(2)
+                    }
+            }
+            .font(.system(size: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(on ? "On" : "Off")
+    }
+
+    private func choice(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(Forge.ink)
+                Spacer()
+                Text(value).fontWeight(.medium).foregroundStyle(Forge.steel)
+            }
+            .font(.system(size: 12))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

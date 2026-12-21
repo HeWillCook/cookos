@@ -12,8 +12,18 @@ projects() {
 }
 
 if [ "$#" -eq 0 ]; then
+    # Read the current colors. tmux popups inherit whatever the server started with.
+    export FZF_DEFAULT_OPTS_FILE="$root/terminal/forge/fzfrc"
+    unset FZF_DEFAULT_OPTS
+    set -- --no-multi --prompt='Project › '
+    if [ "${COOK_POPUP:-}" = 1 ]; then
+        # The popup already draws a frame and a title.
+        set -- "$@" --border=none --height=100%
+    else
+        set -- "$@" --header="On $(hostname -s)"
+    fi
     choice=$(projects | awk 'NF && !seen[$0]++' |
-        fzf --no-multi --reverse --prompt='Project > ' --header="On $(hostname -s)") ||
+        fzf "$@") ||
         case $? in 1|130) exit 0 ;; *) exit 1 ;; esac
     set -- "$choice"
 fi

@@ -60,7 +60,7 @@ The launcher expects one extracted AeroSpace release under `local/tiling.*/AeroS
 | A | Bring a floating window into the layout, or toggle between tiles and a stack |
 | Tab | Cycle through windows on this workspace |
 | V | Start recording a voice note (tap `Esc` or `Caps Lock` to save & copy to clipboard) |
-| / | Toggle the floating CookOS Shortcut HUD |
+| / | Show the shortcut keyboard |
 
 New windows get a home when AeroSpace detects them. Move any individual window to another workspace for the session. For example, send a browser window to 1 with Caps Lock + Shift + 1, then press Caps Lock + 1 to see it beside T3. Exit macOS native fullscreen first if a window stays in its own Space.
 
@@ -80,7 +80,7 @@ Workspace 9 starts in accordion layout so only one stacked window takes most of 
 
 ### Workspace Bar & CookOS Control Center
 
-With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift), [VoiceRecorder.swift](counter/VoiceRecorder.swift)). Click the menu bar indicator to open the **CookOS Control Center** popover with live **The Pass** telemetry (SSD, memory, Tailscale peers, tmux sessions), a clickable 3×3 workspace grid, **Voice** controls (`WAV`/`M4A`, `File`/`Path`, one-click re-copy of the latest clip), quick launchers (Projects, Files, Git, GrandPerspective Disk Map), and display toggles (**Compact**, **Mono**, **Outline**, **Quit**). Press **Caps Lock + V** anywhere to start recording a raw voice message, then tap **Esc** (or quick-tap **Caps Lock** / **Caps Lock + V**) to finish — the audio file is saved to `~/Documents/Voice2File/` and copied to your clipboard ready to `⌘V` directly into T3 Code. Press **Caps Lock + /** anywhere to toggle the floating **Shortcut HUD** (`Esc` or click outside to dismiss). It does not launch at login.
+With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift), [VoiceRecorder.swift](counter/VoiceRecorder.swift)). Click the menu bar indicator to open the **CookOS Control Center**. It draws all nine workspaces as small floor plans ([FloorPlan.swift](counter/FloorPlan.swift)), with each window where it sits on screen. A small arrow marks an expanded window, and floating windows sit in the corner. Hidden workspaces use their real window sizes and the positions from your last visit. Below are one line of health (disk, memory, and any machine that is offline), voice notes, and quick launchers. **Options** holds the menu bar styles, the pane outline, voice formats, recordings, and Quit. Press **Caps Lock + V** anywhere to start recording a raw voice message, then tap **Esc** (or quick-tap **Caps Lock** / **Caps Lock + V**) to finish — the audio file is saved to `~/Documents/Voice2File/` and copied to your clipboard ready to `⌘V` directly into T3 Code. Press **Caps Lock + /** anywhere to open the shortcut keyboard, a US MacBook Air layout with the keys you can press lit up. Hold Caps Lock, Option or Control, or press Control + A or Space, to switch layers. Press or point at a key to read what it does (`Esc` or click outside to dismiss). It does not launch at login.
 
 The [Stepped Steel wallpaper](counter/Stepped-Steel.png) (4K vector master at [brand/wallpapers/stepped-steel-terraces.svg](brand/wallpapers/stepped-steel-terraces.svg)) keeps the top edge dark soot behind the transparent menu bar to match the **Precision Forge** theme. ([Mocha Hills](counter/Mocha-Hills.png) remains in the folder as an archived wallpaper.) To switch back to stock macOS, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
 
@@ -122,7 +122,7 @@ At an empty shell prompt, Ctrl + D exits the shell. The pane closes, and the tmu
 
 ### Active pane outline
 
-On The Counter, Workspace Bar draws a click-through Electric Cobalt outline around the active pane in a split Ghostty window. Toggle **Outline** in the Control Center footer. Zooming, opening the Lazygit or project popup, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
+On The Counter, Workspace Bar draws a click-through Electric Cobalt outline around the active pane in a split Ghostty window. Turn it off under **Options** in the Control Center. Zooming, opening the Lazygit or project popup, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
 
 The Mac loads [outline.conf](tmux/outline.conf) after the theme. These local tmux hooks notify [PaneOutline.swift](counter/PaneOutline.swift) when the layout or focus changes. It uses the current single-display Ghostty layout with 18 pt horizontal and 14 pt vertical padding, a hidden title bar and one bottom status row. It skips incompatible grid sizes. This outline does not follow a remote tmux server over SSH.
 
