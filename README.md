@@ -59,6 +59,7 @@ The launcher expects one extracted AeroSpace release under `local/tiling.*/AeroS
 | F | Expand the window or restore the split |
 | A | Bring a floating window into the layout, or toggle between tiles and a stack |
 | Tab | Cycle through windows on this workspace |
+| V | Start recording a voice note (tap `Esc` or `Caps Lock` to save & copy to clipboard) |
 | / | Toggle the floating CookOS Shortcut HUD |
 
 New windows get a home when AeroSpace detects them. Move any individual window to another workspace for the session. For example, send a browser window to 1 with Caps Lock + Shift + 1, then press Caps Lock + 1 to see it beside T3. Exit macOS native fullscreen first if a window stays in its own Space.
@@ -79,7 +80,7 @@ Workspace 9 starts in accordion layout so only one stacked window takes most of 
 
 ### Workspace Bar & CookOS Control Center
 
-With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift)). Click the menu bar indicator to open the **CookOS Control Center** popover with live **The Pass** telemetry (SSD, memory, Tailscale peers, tmux sessions), a clickable 3×3 workspace grid, quick launchers (Projects, Files, Git, GrandPerspective Disk Map), and display toggles (**Compact**, **Mono**, **Outline**, **Quit**). Press **Caps Lock + /** anywhere to toggle the floating **Shortcut HUD** (`Esc` or click outside to dismiss). It does not launch at login.
+With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift), [VoiceRecorder.swift](counter/VoiceRecorder.swift)). Click the menu bar indicator to open the **CookOS Control Center** popover with live **The Pass** telemetry (SSD, memory, Tailscale peers, tmux sessions), a clickable 3×3 workspace grid, **Voice** controls (`WAV`/`M4A`, `File`/`Path`, one-click re-copy of the latest clip), quick launchers (Projects, Files, Git, GrandPerspective Disk Map), and display toggles (**Compact**, **Mono**, **Outline**, **Quit**). Press **Caps Lock + V** anywhere to start recording a raw voice message, then tap **Esc** (or quick-tap **Caps Lock** / **Caps Lock + V**) to finish — the audio file is saved to `~/Documents/Voice2File/` and copied to your clipboard ready to `⌘V` directly into T3 Code. Press **Caps Lock + /** anywhere to toggle the floating **Shortcut HUD** (`Esc` or click outside to dismiss). It does not launch at login.
 
 The [Mocha Hills wallpaper](counter/Mocha-Hills.png) keeps the top edge dark behind the transparent menu bar. To switch back, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
 
@@ -210,6 +211,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Git | Open Lazygit for the active Ghostty pane's repository |
 | Cook: Storage `[folder]` | Open `cook storage` in Ghostty (defaults to `~`) |
 | Cook: Workspaces | Start or reload AeroSpace and Workspace Bar |
+| Cook: Voice | Start or stop a voice note and copy the audio file to clipboard |
 | Cook: Keys | Show `cook keys` shortcuts inside Raycast |
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 

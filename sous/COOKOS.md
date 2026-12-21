@@ -30,6 +30,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
+- `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
 ## Hygiene and safety rules
 

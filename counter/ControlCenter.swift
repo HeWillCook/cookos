@@ -38,6 +38,10 @@ final class ControlCenterModel: ObservableObject {
     @Published var compact: Bool
     @Published var monochrome: Bool
     @Published var outlineEnabled: Bool
+    @Published var voiceRecording = false
+    @Published var voiceFormat: VoiceFormat = .wav
+    @Published var voiceClipboardMode: VoiceClipboardMode = .audioFile
+    @Published var recentVoiceClips: [VoiceClip] = []
     let hasOutline: Bool
     let cookRoot: URL
 
@@ -46,6 +50,11 @@ final class ControlCenterModel: ObservableObject {
     var onToggleMonochrome: (() -> Void)?
     var onToggleOutline: (() -> Void)?
     var onShowHUD: (() -> Void)?
+    var onToggleVoice: (() -> Void)?
+    var onCopyVoiceClip: ((VoiceClip) -> Void)?
+    var onToggleVoiceFormat: (() -> Void)?
+    var onToggleVoiceClipboardMode: (() -> Void)?
+    var onOpenVoiceFolder: (() -> Void)?
     var onClosePopover: (() -> Void)?
     var onLayoutChange: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -172,6 +181,7 @@ struct ControlCenterView: View {
             header
             passSection
             workspacesSection
+            voiceSection
             actionsSection
             Divider().overlay(Ultra.border.opacity(0.35))
             footerSection
@@ -337,6 +347,100 @@ struct ControlCenterView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
+
+    private var voiceSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("VOICE")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Ultra.lavender)
+                Spacer()
+                Button { model.onToggleVoiceFormat?() } label: {
+                    Text(model.voiceFormat.label)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Ultra.cyan)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Ultra.bg.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                }
+                .buttonStyle(.plain)
+                .help("Toggle WAV / M4A format")
+
+                Button { model.onToggleVoiceClipboardMode?() } label: {
+                    Text(model.voiceClipboardMode.label)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Ultra.ink)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Ultra.bg.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                }
+                .buttonStyle(.plain)
+                .help("Copy as Audio File (for T3 Code) or File Path (for CLI)")
+
+                Button { model.onOpenVoiceFolder?() } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Ultra.muted)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                .help("Open Voice2File folder")
+            }
+
+            HStack(spacing: 6) {
+                Button { model.onToggleVoice?() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.voiceRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(model.voiceRecording ? Ultra.alert : Ultra.cyan)
+                        Text(model.voiceRecording ? "Stop & Copy" : "Record Voice Note")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Ultra.ink)
+                        Spacer()
+                        Text("Hyper V")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(Ultra.cyan)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Ultra.bg.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .background(model.voiceRecording ? Ultra.raised : Ultra.surface, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke(model.voiceRecording ? Ultra.alert.opacity(0.7) : Ultra.border.opacity(0.4), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let latest = model.recentVoiceClips.first {
+                Button { model.onCopyVoiceClip?(latest) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Ultra.muted)
+                        Text(latest.filename)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Ultra.muted)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(latest.durationText)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Ultra.lavender)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(Ultra.bg.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .help("Click to copy latest recording again")
             }
         }
     }

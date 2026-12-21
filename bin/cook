@@ -3,12 +3,16 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook voice [last|folder]  Toggle voice note recording, print last path, or open folder' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
 }
 
 keys() {
     cat <<'KEYS'
 CookOS  /  Keyboard shortcuts
+
+  Counter    Hyper + 1–9   Visit workspace 1–9
+             Hyper + V     Record voice note → clipboard (tap Esc to copy)
+             Hyper + /     Toggle floating Shortcut HUD
 
   tmux       Option + 1–9  Jump to window 1–9
              Option + G    Review this repository
@@ -65,10 +69,11 @@ workspaces() {
             bundle="$root/local/WorkspaceBar.app"
             binary="$bundle/Contents/MacOS/WorkspaceBar"
             rebuilt=0
-            if [ ! -x "$binary" ] || [ "$root/counter/WorkspaceBar.swift" -nt "$binary" ] || [ "$root/counter/PaneOutline.swift" -nt "$binary" ] || [ "$root/counter/ControlCenter.swift" -nt "$binary" ] || [ "$root/counter/ShortcutHUD.swift" -nt "$binary" ] || [ "$root/counter/WorkspaceBar.plist" -nt "$binary" ]; then
+            if [ ! -x "$binary" ] || [ "$root/counter/WorkspaceBar.swift" -nt "$binary" ] || [ "$root/counter/PaneOutline.swift" -nt "$binary" ] || [ "$root/counter/ControlCenter.swift" -nt "$binary" ] || [ "$root/counter/ShortcutHUD.swift" -nt "$binary" ] || [ "$root/counter/VoiceRecorder.swift" -nt "$binary" ] || [ "$root/counter/WorkspaceBar.plist" -nt "$binary" ]; then
                 mkdir -p "$bundle/Contents/MacOS"
                 cp "$root/counter/WorkspaceBar.plist" "$bundle/Contents/Info.plist"
-                swiftc "$root/counter/WorkspaceBar.swift" "$root/counter/PaneOutline.swift" "$root/counter/ControlCenter.swift" "$root/counter/ShortcutHUD.swift" -o "$binary"
+                swiftc "$root/counter/WorkspaceBar.swift" "$root/counter/PaneOutline.swift" "$root/counter/ControlCenter.swift" "$root/counter/ShortcutHUD.swift" "$root/counter/VoiceRecorder.swift" -o "$binary"
+                codesign --force --deep --sign - "$bundle" >/dev/null 2>&1 || true
                 rebuilt=1
             fi
             "$binary" "$cli" --check
@@ -139,6 +144,37 @@ fi
 if [ "${1:-}" = grid ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-grid" "$@"
+fi
+
+if [ "${1:-}" = voice ]; then
+    shift
+    voice_dir="$HOME/Documents/Voice2File"
+    case "${1:-toggle}" in
+        toggle)
+            if ! pgrep -x WorkspaceBar >/dev/null 2>&1; then
+                echo "Run cook bar first (Workspace Bar handles Hyper + V voice recording)." >&2
+                exit 1
+            fi
+            exec /usr/bin/notifyutil -p local.cookos.voice
+            ;;
+        folder)
+            mkdir -p "$voice_dir"
+            exec open "$voice_dir"
+            ;;
+        last)
+            latest=$(ls -t "$voice_dir"/*.wav "$voice_dir"/*.m4a 2>/dev/null | head -n 1 || true)
+            if [ -z "$latest" ]; then
+                echo "No recordings found in $voice_dir" >&2
+                exit 1
+            fi
+            printf '%s\n' "$latest"
+            exit 0
+            ;;
+        *)
+            printf 'Usage: cook voice [toggle|last|folder]\n' >&2
+            exit 2
+            ;;
+    esac
 fi
 
 if [ "$#" -gt 1 ]; then

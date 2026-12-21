@@ -80,6 +80,7 @@ final class WorkspaceBar: NSObject {
     let panel: DropdownPanel
     let host: NSHostingController<ControlCenterView>
     let hud = ShortcutHUD()
+    let voice = VoiceRecorder()
     let model: ControlCenterModel
     let outline: PaneOutline?
     let events: Process
@@ -135,9 +136,34 @@ final class WorkspaceBar: NSObject {
         model.onToggleMonochrome = { [weak self] in self?.toggleStyle() }
         model.onToggleOutline = { [weak self] in self?.toggleOutline() }
         model.onShowHUD = { [weak self] in self?.hud.toggle() }
+        model.onToggleVoice = { [weak self] in
+            self?.closePanel()
+            self?.voice.toggleFromCommand()
+        }
+        model.onCopyVoiceClip = { [weak self] clip in
+            self?.closePanel()
+            self?.voice.copyClip(clip)
+        }
+        model.onToggleVoiceFormat = { [weak self] in
+            guard let self else { return }
+            self.voice.format = (self.voice.format == .wav) ? .m4a : .wav
+        }
+        model.onToggleVoiceClipboardMode = { [weak self] in
+            guard let self else { return }
+            self.voice.clipboardMode = (self.voice.clipboardMode == .audioFile) ? .filePath : .audioFile
+        }
+        model.onOpenVoiceFolder = { [weak self] in
+            self?.closePanel()
+            self?.voice.openFolder()
+        }
         model.onClosePopover = { [weak self] in self?.closePanel() }
         model.onLayoutChange = { [weak self] in self?.positionPanelIfVisible() }
         model.onQuit = { [weak self] in self?.stop() }
+
+        voice.onStateChange = { [weak self] in
+            self?.syncVoiceState()
+        }
+        syncVoiceState()
 
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
@@ -188,20 +214,35 @@ final class WorkspaceBar: NSObject {
         }
     }
 
+    func syncVoiceState() {
+        model.voiceRecording = voice.isRecording
+        model.voiceFormat = voice.format
+        model.voiceClipboardMode = voice.clipboardMode
+        model.recentVoiceClips = voice.recentClips(limit: 3)
+        render()
+        positionPanelIfVisible()
+    }
+
     // Keep each number in a fixed slot so the bar stays still as focus moves.
     func indicator() -> NSImage {
         let state = snapshot
+        let recording = voice.isRecording
         let slots = compact ? [state.current] : Array(1...9)
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let labels = names.map { NSAttributedString(string: $0, attributes: [
             .font: font, .foregroundColor: NSColor(srgbRed: 0.8, green: 0.84, blue: 0.96, alpha: 1)
         ]) }
         let label = labels[state.current - 1]
-        let offset: CGFloat = compact ? 0 : ceil(labels.map { $0.size().width }.max() ?? 0) + 12
+        let dotWidth: CGFloat = recording ? 14 : 0
+        let offset: CGFloat = dotWidth + (compact ? 0 : ceil(labels.map { $0.size().width }.max() ?? 0) + 12)
         let size = NSSize(width: offset + CGFloat(20 + 14 * (slots.count - 1)), height: 20)
         return NSImage(size: size, flipped: false) { _ in
-            if offset > 0 {
-                label.draw(at: NSPoint(x: 0, y: (20 - label.size().height)/2))
+            if recording {
+                NSColor(srgbRed: 1.0, green: 0.573, blue: 0.459, alpha: 1).setFill()
+                NSBezierPath(ovalIn: NSRect(x: 2, y: 6, width: 8, height: 8)).fill()
+            }
+            if offset > dotWidth {
+                label.draw(at: NSPoint(x: dotWidth, y: (20 - label.size().height)/2))
             }
             for (index, n) in slots.enumerated() {
                 let x = offset + CGFloat(10 + 14 * index)
@@ -252,6 +293,7 @@ final class WorkspaceBar: NSObject {
             model.snapshot = fresh
             render()
         }
+        syncVoiceState()
         model.refreshPass()
         positionPanel()
         NSApp.activate(ignoringOtherApps: true)
