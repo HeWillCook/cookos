@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site option F: Ridge, finished</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/v2/base.css">
+<style>
+body { overflow-x: hidden; }
+.wrap { width: min(1160px, 100% - 48px); margin-inline: auto; }
+
+/* Hero: the ridge, with real screens standing on the steel. */
+.hero { position: relative; overflow: hidden; min-height: max(820px, 57vw); background: #0b0d10; }
+.scene { position: absolute; left: 0; bottom: 0; width: 100%; max-width: none; height: max(820px, 57vw); }
+.edge { stroke-dasharray: 1; animation: draw 900ms var(--ease) backwards; }
+.glow { animation: light 900ms ease-out 700ms backwards; }
+.stand { animation: stand 620ms var(--ease) calc(700ms + var(--i) * 110ms) backwards; }
+.screen { cursor: pointer; transition: transform 260ms var(--ease); }
+.screen:hover, .screen:focus-visible { transform: translateY(-14px); }
+.screen .rim { transition: stroke 160ms; }
+.screen:hover .rim, .screen:focus-visible .rim { stroke: var(--cobalt); stroke-opacity: 1; }
+.screen:focus-visible { outline: none; }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+@keyframes light { from { opacity: 0; } }
+@keyframes stand { from { opacity: 0; transform: translateY(26px); } }
+header { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 22px 0; }
+nav { display: flex; gap: 24px; font-weight: 500; font-size: 14.5px; }
+nav a { color: var(--steel); padding: 4px 0; }
+nav a:hover { color: var(--chalk); }
+.hero-text { position: relative; padding-top: 64px; max-width: 640px; pointer-events: none; }
+h1 { font-weight: 700; font-size: clamp(54px, 8vw, 112px); line-height: .92; letter-spacing: -.055em; margin-left: -.04em; }
+.hero-text p { margin-top: 26px; max-width: 40ch; font: 400 21px/1.5 var(--serif); color: var(--prose); }
+
+/* Terraces: each section is a step down, with the same slope as the hero. */
+.step { position: relative; padding: calc(4vw + 88px) 0 104px; margin-top: -4vw; }
+.step::before, .step > .lip { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--bg); clip-path: polygon(0 4vw, 100% 0, 100% 100%, 0 100%); }
+.step > .lip { bottom: auto; height: calc(4vw + 2px); background: linear-gradient(90deg, transparent 8%, var(--rim)); clip-path: polygon(0 4vw, 100% 0, 100% 2px, 0 calc(4vw + 2px)); z-index: 0; }
+main { isolation: isolate; }
+h2 { font-weight: 700; font-size: clamp(32px, 4vw, 52px); line-height: 1.02; letter-spacing: -.04em; }
+.step p { color: var(--prose); max-width: 56ch; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 72px; align-items: center; }
+.two h2 { margin-bottom: 20px; }
+.two .say { margin-top: 16px; min-height: 3.2em; color: var(--ash); font-size: 15px; }
+.btn { display: inline-block; margin-top: 24px; padding: 11px 20px; border-radius: 5px; background: #d33a2e; color: #fff; font-weight: 600; }
+.btn:hover { background: var(--scarlet); }
+.did { margin-top: 26px; display: grid; gap: 10px; color: var(--ash); font-size: 15px; }
+.did li { padding-left: 18px; position: relative; }
+.did li::before { content: ''; position: absolute; left: 0; top: .78em; width: 9px; height: 2px; background: var(--steel); }
+.shot { border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px rgb(155 180 206 / .16), 0 40px 70px -30px #000; }
+.shot img { width: 100%; }
+.go { display: flex; gap: 20px; margin-top: 18px; font-size: 15px; }
+
+.os { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 32px; align-items: end; }
+.os > :nth-child(1) { grid-column: 1 / 8; }
+.os > :nth-child(1) h2 { margin-bottom: 18px; }
+.os > :nth-child(2) { grid-column: 8 / 13; grid-row: 1 / 3; align-self: start; }
+.os > :nth-child(3) { grid-column: 1 / 8; }
+
+/* Three apps climbing the same slope. */
+.apps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+.apps article:nth-child(1) { margin-top: 96px; }
+.apps article:nth-child(2) { margin-top: 48px; }
+.apps h3 { margin: 18px 0 6px; font-weight: 600; font-size: 25px; line-height: 1.2; }
+.apps p { font-size: 15px; color: var(--ash); }
+.apps a .shot { transition: transform 200ms var(--ease); }
+.apps a:hover .shot { transform: translateY(-6px); }
+.apps-head { max-width: 560px; margin-bottom: -40px; }
+.apps-head p { margin-top: 14px; }
+
+.write { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 88px; }
+.post h2 { margin-bottom: 22px; }
+.post p { font: 400 22px/1.6 var(--serif); }
+.post small { display: block; margin-top: 20px; font-size: 14px; color: var(--steel); }
+.build h3, .foot h3 { font-weight: 600; font-size: 19px; margin-bottom: 6px; letter-spacing: -.02em; }
+.build p { font-size: 15px; color: var(--ash); }
+.plot { display: flex; align-items: flex-end; gap: 5px; height: 150px; margin: 26px 0 14px; }
+.plot i { flex: 1; height: var(--v); border-radius: 2px 2px 0 0; background: var(--c); }
+
+.foot { position: relative; overflow: hidden; background: #0b0d10; }
+.foot svg { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; }
+.foot .wrap { position: relative; display: flex; align-items: center; gap: 40px; padding: 110px 0 120px; }
+.foot img { width: 168px; height: 168px; border-radius: 6px; object-fit: cover; }
+.foot p { max-width: 56ch; font: 400 20px/1.5 var(--serif); color: var(--prose); margin-bottom: 18px; }
+.links { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 15px; }
+
+@media (max-width: 860px) {
+  .hero { min-height: 920px; }
+  .scene { left: auto; right: 0; width: 1180px; height: 672px; }
+  .hero-text { padding-top: 30px; }
+  .two, .write, .apps { grid-template-columns: minmax(0, 1fr); gap: 44px; }
+  .apps article { margin-top: 0 !important; }
+  .apps-head { margin-bottom: 36px; }
+  .os > * { grid-column: 1 / -1 !important; grid-row: auto !important; }
+  .step { padding: calc(4vw + 56px) 0 72px; }
+}
+@media (max-width: 560px) {
+  .hero { min-height: 800px; }
+  .scene { right: auto; left: -312px; width: 808px; height: 460px; }
+  nav { width: 100%; justify-content: space-between; gap: 10px; }
+  .foot .wrap { flex-direction: column; align-items: flex-start; gap: 24px; padding: 72px 0 90px; }
+}
+</style>
+</head>
+<body>
+<div class="hero">
+  <svg class="scene" id="scene" viewBox="0 0 1440 820" preserveAspectRatio="xMaxYMax slice" role="group" aria-label="Screens from my projects standing on steel steps"></svg>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#"><img src="assets/hewillcook-mark.svg" width="34" height="34" alt="">Will Cook</a>
+      <nav aria-label="Primary"><a href="#">Writing</a><a href="#">Projects</a><a href="#">Building</a><a href="#">About</a></nav>
+    </header>
+    <div class="hero-text"><h1>He will cook.</h1><p>Yes, Will Cook is my real name. I study computer science at Georgia Tech, mostly systems and security, and I write about the software I make here.</p></div>
+  </div>
+</div>
+
+<main>
+  <section class="step" id="xv6" style="--bg: #101215; --rim: #2d343e" data-ring-box><span class="lip"></span>
+    <div class="wrap two">
+      <div>
+        <h2>I wrote a network driver from the manual</h2>
+        <p>xv6 is a small teaching kernel. Mine can talk to a network: the driver and Intel’s e1000 card share this ring, the driver adding packets at the tail and the card sending them from the head.</p>
+        <button class="btn" data-send>Send a packet</button>
+        <p class="say" data-say aria-live="polite">Four packets are waiting in slots 13 to 0.</p>
+        <ul class="did"><li>Copy-on-write fork, lazy memory and a shared zero page</li><li>Kernel threads with spinlocks and mutexes</li><li>About 20 system calls and 2,000 lines of C, debugged with GDB on QEMU</li></ul>
+      </div>
+      <div data-ring></div>
+    </div>
+  </section>
+
+  <section class="step" id="cookos" style="--bg: #141921; --rim: #4f8dff"><span class="lip"></span>
+    <div class="wrap os">
+      <div><h2>Then I rebuilt everything I work in</h2><p>CookOS is my Mac: nine workspaces, a native Swift menu bar app that draws each one as a floor plan, and one key that runs most of it. A single command sets it all up.</p><div class="go"><a class="text-link" href="#">Read how it works</a></div></div>
+      <div class="shot"><img src="assets/v2/cookos-panel.webp" alt="The CookOS Control Center showing nine workspaces"></div>
+      <div class="shot"><img src="assets/v2/keyboard.webp" alt="A MacBook keyboard with the Caps Lock shortcuts lit"></div>
+    </div>
+  </section>
+
+  <section class="step" id="prentis" style="--bg: #18202b; --rim: #9bb4ce"><span class="lip"></span>
+    <div class="wrap two" style="grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr)">
+      <div class="shot"><img src="assets/v2/prentis.webp" alt="Prentis showing an operating systems lesson"></div>
+      <div><h2>Prentis</h2><p>A study workspace for the Mac. You plan a path with an AI teacher, then work through it on diagrams you can step, replay and redraw.</p><ul class="did"><li>Every subject is a folder on your own disk</li><li>Switch models without losing your place</li><li>Built with Tauri, React and Rust</li></ul></div>
+    </div>
+  </section>
+
+  <section class="step" id="apps" style="--bg: #121821; --rim: #68c7e8"><span class="lip"></span>
+    <div class="wrap">
+      <div class="apps-head"><h2>Made to be played with</h2><p>Three that run in the browser.</p></div>
+      <div class="apps">
+        <article><a href="#"><div class="shot"><img src="assets/v2/spread.webp" alt="Spread’s landing page"></div><h3>Spread</h3><p>One link for RSVPs, the menu, the shopping list and the bill. Guests never make an account.</p></a></article>
+        <article><a href="#"><div class="shot"><img src="assets/v2/stackcraft.webp" alt="A Stackcraft mission"></div><h3>Stackcraft</h3><p>Twelve missions on x86 memory safety. Break the stack, then fix the bug.</p></a></article>
+        <article><a href="#"><div class="shot"><img src="assets/v2/pixle.webp" alt="Pixle’s pixel-art porch"></div><h3>Pixle</h3><p>A daily five-minute pixel-art game, judged blind by Claude Haiku.</p></a></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="step" id="writing" style="--bg: #101215; --rim: #e84438"><span class="lip"></span>
+    <div class="wrap write">
+      <a class="post" href="#"><h2>Welcome to the Kitchen</h2><p>Left alone, everything ends up on one laptop. The disk fills up, the battery drains, and your public work gets scattered across half a dozen platforms you don’t control.</p><small>Latest writing, December 25, 2026</small></a>
+      <div class="build"><h3>What I’m building</h3><p>My laptop publishes my AI usage by project and model, on its own.</p><div class="plot" id="plot" role="img" aria-label="Sample weekly activity bars"></div><p>Sample numbers, last 13 weeks</p><div class="go"><a class="text-link" href="#">See the Building page</a></div></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <svg viewBox="0 0 1440 400" preserveAspectRatio="none" aria-hidden="true"><path d="M0 230L980 392L1440 200V400H0z" fill="#121821"/><path d="M0 230L980 392" stroke="#e84438" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="M980 392L1440 200" stroke="#4f8dff" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+  <div class="wrap">
+    <img src="assets/v2/will.webp" alt="Will Cook">
+    <div><p>I’m at Georgia Tech until May 2028, concentrating in systems and architecture and in cybersecurity. I came for machine learning, then assembly and C got hold of me.</p><div class="links"><a class="text-link" href="#">will@hewillcook.com</a><a class="text-link" href="#">GitHub</a><a class="text-link" href="#">LinkedIn</a><a class="text-link" href="#">RSS</a></div></div>
+  </div>
+</footer>
+
+<script src="assets/v2/ring.js"></script>
+<script>
+// The hero keeps the live site's geometry: scarlet falls to a vertex, cobalt climbs away from it.
+const V = [600, 724], K = -.4165, on = (x, drop = 0) => V[1] + drop + (x - V[0]) * K;
+// x, width, picture, section it opens. Each screen is a little nearer than the last.
+const SCREENS = [[676, 176, 'spread', 'apps'], [872, 214, 'cookos-top', 'cookos'], [1108, 262, 'prentis', 'prentis'], [1394, 330, 'pixle', 'apps']];
+let s = `<defs>
+  <radialGradient id="g" gradientUnits="userSpaceOnUse" cx="${V[0]}" cy="${V[1] - 20}" r="620"><stop stop-color="#4f8dff" stop-opacity=".36"/><stop offset=".45" stop-color="#e84438" stop-opacity=".17"/><stop offset="1" stop-color="#101215" stop-opacity="0"/></radialGradient>
+  <linearGradient id="steel" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#1a2430"/><stop offset=".55" stop-color="#223042"/><stop offset="1" stop-color="#1a2430"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".42"/><stop offset=".62" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#101215" stop-opacity="0"/><stop offset="1" stop-color="#101215"/></linearGradient>
+  <mask id="m" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#fade)"/></mask>
+  <clipPath id="face"><path d="M${V[0]} ${V[1]}L1440 ${on(1440)}V820H${V[0]}z"/></clipPath></defs>
+  <rect class="glow" width="1440" height="820" fill="url(#g)"/>
+  <path d="M0 ${V[1] - 145}L${V[0]} ${V[1]}V820H0z" fill="#101215"/>
+  <path d="M${V[0]} ${V[1]}L1440 ${on(1440)}V820H${V[0]}z" fill="url(#steel)"/><g clip-path="url(#face)">`;
+// Brushed grain, running along the slope.
+for (let i = 0; i < 46; i++) { const d = 4 + i * 5.1, a = V[0] + ((i * 137) % 420); s += `<path d="M${a} ${on(a, d)}L1440 ${on(1440, d)}" stroke="#9bb4ce" stroke-opacity="${(.02 + ((i * 7) % 5) * .011).toFixed(3)}"/>`; }
+SCREENS.forEach(([x, w, f]) => { const h = w * .625; s += `<g transform="matrix(1 ${K} 0 1 ${x} ${on(x, 7)})"><g mask="url(#m)"><g transform="matrix(1 0 0 -1 0 ${h})"><image href="assets/v2/${f}.webp" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"/></g></g></g>`; });
+s += '</g>';
+[[96, '#141b25', '#9bb4ce'], [152, '#111821', '#9bb4ce'], [214, '#0f141b', '#68c7e8'], [282, '#101215', '#9bb4ce']].forEach(([d, fill, c], i) => {
+  const a = V[0] + d * .9; s += `<path d="M${a} 820V${Math.min(820, on(a, d))}L1440 ${on(1440, d)}V820z" fill="${fill}"/><path d="M${a} ${on(a, d)}L1440 ${on(1440, d)}" stroke="${c}" stroke-opacity="${.4 - i * .06}"/>`;
+});
+s += `<path class="edge" pathLength="1" d="M0 ${V[1] - 145}L${V[0]} ${V[1]}" stroke="#e84438" stroke-width="2.5"/><path class="edge" pathLength="1" d="M1440 ${on(1440)}L${V[0]} ${V[1]}" stroke="#4f8dff" stroke-width="2.5"/>`;
+SCREENS.forEach(([x, w, f, to], i) => {
+  const h = w * .625, t = 9;
+  s += `<a class="screen" href="#${to}" aria-label="${{ spread: 'Spread', 'cookos-top': 'CookOS', prentis: 'Prentis', pixle: 'Pixle' }[f]}"><g class="stand" style="--i:${i}"><g transform="matrix(1 ${K} 0 1 ${x} ${on(x) - 3})">
+    <path d="M0 0L${-t} ${-t * .1}V${-h - t * .1}L0 ${-h}z" fill="#3a4656"/><image href="assets/v2/${f}.webp" y="${-h}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"/><rect class="rim" y="${-h}" width="${w}" height="${h}" fill="none" stroke="#9bb4ce" stroke-opacity=".45" stroke-width="1.5"/></g></g></a>`;
+});
+s += `<rect y="740" width="1440" height="80" fill="url(#floor)" pointer-events="none"/>`;
+document.getElementById('scene').innerHTML = s;
+document.getElementById('plot').innerHTML = [22, 30, 26, 44, 38, 52, 47, 61, 56, 74, 68, 92, 84].map((v, i) => `<i style="--v:${v}%;--c:${i > 10 ? '#e84438' : '#35465a'}"></i>`).join('');
+</script>
+</body>
+</html>

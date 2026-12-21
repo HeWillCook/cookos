@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site option D: Cutaway</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/v2/base.css">
+<style>
+.wrap { width: min(1240px, 100% - 48px); margin-inline: auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 22px 0; }
+nav { display: flex; gap: 24px; font-weight: 500; font-size: 14.5px; }
+nav a { color: var(--steel); padding: 4px 0; }
+nav a:hover { color: var(--chalk); }
+
+/* Hero: the whole body of work as one exploded drawing. */
+.top { background: radial-gradient(900px 620px at 72% 34%, rgb(232 68 56 / .13), transparent 70%), radial-gradient(900px 620px at 72% 92%, rgb(79 141 255 / .17), transparent 70%), var(--deep); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr); gap: 24px; align-items: center; padding: 8px 0 72px; }
+h1 { font-weight: 700; font-size: clamp(52px, 7.2vw, 104px); line-height: .94; letter-spacing: -.05em; }
+.lead { margin-top: 28px; max-width: 42ch; font: 400 21px/1.5 var(--serif); color: var(--prose); }
+.lead + .lead { margin-top: 14px; }
+.stack { width: 100%; height: auto; overflow: visible; }
+.plate { cursor: pointer; transition: transform 420ms var(--ease), opacity 260ms; }
+.plate .rise { animation: part 1100ms var(--ease) backwards; }
+@keyframes part { from { transform: translateY(var(--from)); } }
+.plate .edge { transition: stroke 160ms, stroke-width 160ms; stroke: rgb(155 180 206 / .5); fill: none; }
+.plate:hover .edge, .plate:focus-visible .edge { stroke: var(--c); stroke-width: 2; }
+.plate:focus-visible { outline: none; }
+.plate .name { font: 600 20px var(--display); letter-spacing: -.02em; fill: var(--chalk); }
+.plate .what { font: 500 14.5px var(--sans); fill: var(--ash); }
+.plate:hover .what { fill: var(--prose); }
+.plate .lead-line { stroke: var(--line); }
+.plate:hover .lead-line { stroke: var(--c); }
+.guide { stroke-dasharray: 3 5; stroke: var(--steel); opacity: .35; }
+.drop { stroke-width: 2.5; stroke-dasharray: 1; animation: drop 1000ms var(--ease) 700ms backwards; }
+@keyframes drop { from { stroke-dashoffset: 1; } }
+
+/* Levels */
+.body { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 64px; }
+.rail { position: sticky; top: 0; height: 100vh; display: flex; align-items: center; }
+.rail svg { width: 112px; overflow: visible; }
+.rail path { fill: var(--carbon); stroke: var(--line); transition: fill 240ms, stroke 240ms; }
+.rail a:hover path { stroke: var(--steel); }
+.rail a.on path { fill: var(--c); stroke: var(--c); }
+.level { padding: 104px 0; scroll-margin-top: 0; }
+.level + .level { border-top: 1px solid var(--line); }
+.head { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 56px; align-items: end; margin-bottom: 44px; }
+h2 { font-weight: 700; font-size: clamp(34px, 4.4vw, 58px); line-height: 1; letter-spacing: -.04em; }
+.head p, .copy p { color: var(--prose); max-width: 58ch; }
+h3 { font-weight: 600; font-size: 25px; line-height: 1.2; }
+.shot { border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px rgb(155 180 206 / .16), 0 40px 80px -30px #000; }
+.shot img { width: 100%; }
+.with { margin-top: 10px; font-size: 14px; color: var(--ash); }
+.browser { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 40px 32px; }
+.browser > :nth-child(1) { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: end; }
+.browser > :nth-child(1) .shot { grid-column: span 8; }
+.browser > :nth-child(1) .copy { grid-column: span 4; }
+.browser > :nth-child(2) { grid-column: span 6; }
+.browser > :nth-child(3) { grid-column: span 6; margin-top: 72px; }
+.copy h3 { margin-bottom: 8px; }
+.browser > :nth-child(n+2) .copy { margin-top: 20px; }
+.go { display: flex; gap: 20px; margin-top: 14px; font-size: 15px; }
+.desk { position: relative; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-top: 32px; }
+.facts p { color: var(--ash); font-size: 15px; }
+.facts b { display: block; margin-bottom: 4px; font: 600 18px var(--display); letter-spacing: -.02em; color: var(--chalk); }
+.system { position: relative; padding-bottom: 150px; }
+.system .kb { width: 82%; }
+.system .cc { position: absolute; right: 0; bottom: 0; width: 41%; }
+.term { font: 400 14.5px/1.9 var(--mono); color: var(--ash); }
+.term b { font-weight: 500; color: var(--chalk); }
+.term i { font-style: normal; color: var(--scarlet); }
+.system-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; margin-top: 48px; }
+
+.kernel { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+.cow text { font: 600 15px var(--display); fill: var(--prose); }
+.cow .cap { fill: var(--ash); font: 500 14px var(--sans); }
+.cow .page { cursor: pointer; }
+.cow .page rect { fill: var(--raised); stroke: var(--line); transition: fill 160ms, stroke 160ms; }
+.cow .page:hover rect, .cow .page:focus-visible rect { stroke: var(--cobalt); }
+.cow .page:focus-visible { outline: none; }
+.cow .still rect { fill: var(--raised); stroke: var(--line); }
+.cow .frame { fill: #2b3a4c; }
+.cow .wire { fill: none; stroke: var(--steel); stroke-opacity: .5; stroke-width: 1.5; transition: opacity 200ms; }
+.cow .new { opacity: 0; transform: translateX(-104px); transition: transform 360ms var(--ease), opacity 160ms; }
+.cow .new rect { fill: var(--scarlet); }
+.cow .own { opacity: 0; stroke: var(--scarlet); stroke-opacity: 1; stroke-width: 2; }
+.cow .wrote .new { opacity: 1; transform: none; }
+.cow .wrote .own { opacity: 1; }
+.cow .wrote .shared { opacity: 0; }
+.cow .wrote .page rect { fill: #4a2224; stroke: var(--scarlet); }
+.btn { display: inline-block; margin-top: 22px; padding: 11px 20px; border-radius: 5px; background: #d33a2e; color: #fff; font-weight: 600; transition: background 140ms; }
+.btn:hover { background: var(--scarlet); }
+.btn.quiet { background: var(--raised); }
+.btn.quiet:hover { background: var(--line); }
+.say { margin-top: 18px; min-height: 3.2em; color: var(--ash) !important; }
+
+.metal { background: linear-gradient(180deg, var(--soot), var(--deep) 30%); }
+.hw { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 64px; align-items: center; }
+
+/* Ground floor */
+.ground { background: var(--step); border-top: 2px solid var(--cobalt); }
+.ground .wrap { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 88px; padding: 96px 0; }
+.post h2 { font-size: 44px; line-height: 1.05; margin-bottom: 20px; }
+.post p { font: 400 21px/1.6 var(--serif); color: var(--prose); max-width: 58ch; }
+.post p + p { margin-top: 16px; }
+.post small { display: block; margin-top: 18px; font-size: 14px; color: var(--steel); }
+.me img { width: 132px; height: 132px; object-fit: cover; border-radius: 6px; margin-bottom: 22px; }
+.me p { color: var(--prose); margin-bottom: 16px; }
+.links { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 15px; }
+
+@media (max-width: 960px) {
+  .hero, .head, .kernel, .hw, .ground .wrap, .system-foot { grid-template-columns: minmax(0, 1fr); }
+  .hero { padding-top: 28px; }
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .rail { display: none; }
+  .level { padding: 68px 0; }
+  .browser > * { grid-column: 1 / -1 !important; margin-top: 0 !important; }
+  .browser > :nth-child(1) > * { grid-column: 1 / -1 !important; }
+  .browser > :nth-child(1) { row-gap: 20px; }
+  .ground .wrap { gap: 56px; padding: 64px 0; }
+}
+@media (max-width: 560px) {
+  nav { width: 100%; justify-content: space-between; gap: 10px; }
+  .plate .what { display: none; }
+  .plate .name { font-size: 25px; }
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .system { padding-bottom: 0; }
+  .system .kb { width: 100%; }
+  .system .cc { position: static; width: 100%; margin-top: 16px; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#"><img src="assets/hewillcook-mark.svg" width="34" height="34" alt="">Will Cook</a>
+      <nav aria-label="Primary"><a href="#">Writing</a><a href="#">Projects</a><a href="#">Building</a><a href="#">About</a></nav>
+    </header>
+    <div class="hero">
+      <div>
+        <h1>He will cook.</h1>
+        <p class="lead">Yes, Will Cook is my real name. I study computer science at Georgia Tech, mostly systems and security.</p>
+        <p class="lead">I like knowing what happens underneath, so I have built something at every level, from a game in the browser to the driver that puts bytes on the wire.</p>
+      </div>
+      <svg class="stack" id="stack" viewBox="0 0 740 768" role="group" aria-label="My projects as five layers of a computer"></svg>
+    </div>
+  </div>
+</div>
+
+<div class="wrap body">
+  <aside class="rail" aria-label="Levels"><svg id="rail" viewBox="0 0 112 210"></svg></aside>
+  <main>
+    <section class="level" id="l0">
+      <div class="head"><h2>In the browser</h2><p>The top layer, and the part other people see. Pixle and Spread are live. Stackcraft teaches what goes on further down this page.</p></div>
+      <div class="browser">
+        <article>
+          <div class="shot"><img src="assets/v2/pixle.webp" alt="Pixle’s home screen, a pixel-art porch at sunset with an easel"></div>
+          <div class="copy"><h3>Pixle</h3><p>A daily five-minute pixel-art game on a 32 by 32 canvas. Claude Haiku judges every drawing blind, and in Party mode friends paint one canvas together while it guesses.</p><div class="go"><a class="text-link" href="#">Play Pixle</a><a class="text-link" href="#">Source</a></div></div>
+        </article>
+        <article>
+          <div class="shot"><img src="assets/v2/spread.webp" alt="Spread’s landing page with an example cookout"></div>
+          <div class="copy"><h3>Spread</h3><p>One link for a get-together. Guests RSVP without an account, and the headcount sets the menu, the shopping list and the split.</p><div class="go"><a class="text-link" href="#">Open Spread</a><a class="text-link" href="#">Source</a></div></div>
+        </article>
+        <article>
+          <div class="shot"><img src="assets/v2/stackcraft.webp" alt="A Stackcraft mission with a C editor and stack inspector"></div>
+          <div class="copy"><h3>Stackcraft</h3><p>Twelve missions on x86 memory safety. You write the overflow, watch the saved return address change, then fix the bug.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="level" id="l1">
+      <div class="head"><h2>On the desktop</h2><p>Prentis is a study workspace. You plan a path with an AI teacher, then work through it on diagrams you can step, replay and redraw.</p></div>
+      <div class="shot"><img src="assets/v2/prentis.webp" alt="Prentis showing an operating systems lesson beside a worker timeline"></div>
+      <div class="facts">
+        <p><b>Workbenches</b>Systems diagrams, live math plots, guided checks and timed mock interviews.</p>
+        <p><b>Your files</b>Every subject is a folder on your own disk.</p>
+        <p><b>Any model</b>Switch between Claude Code, Codex and Antigravity without losing your place.</p>
+      </div>
+    </section>
+
+    <section class="level" id="l2">
+      <div class="head"><h2>Around the system</h2><p>CookOS is the Mac I work on every day: nine workspaces, a menu bar app that maps them, and one key that runs most of it.</p></div>
+      <div class="system">
+        <div class="shot kb"><img src="assets/v2/keyboard.webp" alt="A MacBook keyboard with the Caps Lock shortcuts lit"></div>
+        <div class="shot cc"><img src="assets/v2/cookos-panel.webp" alt="The CookOS Control Center showing nine workspaces as floor plans"></div>
+      </div>
+      <div class="system-foot">
+        <p class="term"><i>$</i> <b>cook setup</b> links my configuration on a new Mac<br><i>$</i> <b>cook status</b> says if anything needs attention<br><i>$</i> <b>cook publish</b> puts this site online</p>
+        <div class="copy"><p>The utilities are native Swift. The terminal, editor, file browser and notes all share one palette, which is the one you are looking at.</p><div class="go"><a class="text-link" href="#">Read how it works</a></div></div>
+      </div>
+    </section>
+
+    <section class="level" id="l3">
+      <div class="head"><h2>In the kernel</h2><p>About 20 system calls and 2,000 lines of C added to xv6, a small teaching kernel: scheduling, threads, lazy memory, and the copy-on-write fork below.</p></div>
+      <div class="kernel">
+        <svg class="cow" id="cow" viewBox="0 0 640 404" role="group" aria-label="Copy-on-write fork"></svg>
+        <div class="copy">
+          <h3>Fork without copying</h3>
+          <p>After a fork, parent and child share every page of memory. The kernel only makes a copy when one of them writes. The number on each page is how many processes still use it.</p>
+          <button class="btn quiet" id="cow-btn">Write to a page in the child</button>
+          <p class="say" id="cow-say" aria-live="polite">All six pages are shared. Nothing has been copied.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="level" id="l4" data-ring-box>
+      <div class="hw">
+        <div class="copy">
+          <h2>On the wire</h2>
+          <p style="margin-top:20px">The bottom. I wrote a driver for Intel’s e1000 network card from the hardware manual. My driver and the card share a ring of 16 slots: the driver adds packets at the tail, and the card sends them from the head.</p>
+          <button class="btn" data-send>Send a packet</button>
+          <p class="say" data-say aria-live="polite">Four packets are waiting in slots 13 to 0.</p>
+        </div>
+        <div data-ring></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer class="ground">
+  <div class="wrap">
+    <a class="post" href="#">
+      <h2>Welcome to the Kitchen</h2>
+      <p>Left alone, everything ends up on one laptop. The disk fills up, the battery drains, and your public work gets scattered across half a dozen platforms you don’t control.</p>
+      <p>CookOS is my answer to that.</p>
+      <small>Latest writing, December 25, 2026</small>
+    </a>
+    <div class="me">
+      <img src="assets/v2/will.webp" alt="Will Cook">
+      <p>I’m at Georgia Tech until May 2028, concentrating in systems and architecture and in cybersecurity. I came for machine learning, then assembly and C got hold of me.</p>
+      <div class="links"><a class="text-link" href="#">will@hewillcook.com</a><a class="text-link" href="#">GitHub</a><a class="text-link" href="#">LinkedIn</a><a class="text-link" href="#">RSS</a></div>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/v2/ring.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const LEVELS = [
+  ['In the browser', 'Pixle, Spread, Stackcraft', '#e84438'],
+  ['On the desktop', 'Prentis', '#c4577a'],
+  ['Around the system', 'CookOS', '#9b6fc0'],
+  ['In the kernel', 'xv6 in C', '#7580e6'],
+  ['On the wire', 'Intel e1000 driver', '#4f8dff'],
+];
+// Isometric plane: x runs up and right, y runs down and right.
+const W = 400, H = 250, GAP = 118, X0 = 8, Y0 = 170, T = 9;
+const iso = (x, y) => [(x + y) * .7071, (y - x) * .405];
+const p = (x, y, dz = 0) => { const [a, b] = iso(x, y); return `${a.toFixed(1)} ${(b + dz).toFixed(1)}`; };
+
+// Kernel plate: page frames, some shared, some just written.
+let kernel = `<rect width="400" height="250" fill="#131a24"/>`;
+const hot = new Set([13, 14, 27, 40, 41, 42]), cool = new Set([4, 5, 18, 31, 32, 45, 46, 58, 59]);
+for (let i = 0; i < 60; i++) kernel += `<rect x="${16 + (i % 10) * 37.2}" y="${16 + ((i / 10) | 0) * 37}" width="33" height="33" rx="2" fill="${hot.has(i) ? '#e84438' : cool.has(i) ? '#4f8dff' : '#253244'}"/>`;
+// Hardware plate: a card with its ring, chips and edge contacts.
+let card = `<rect width="400" height="250" fill="#0f1a2c"/><g fill="none" stroke="#2f5188" stroke-width="2.5">`;
+for (let i = 0; i < 9; i++) card += `<path d="M${196 + i * 9} 125 V${60 - i * 4} H${300 + i * 4}"/><path d="M${196 + i * 9} 140 V${200 + i * 3} H${285}"/>`;
+card += `</g><rect x="286" y="28" width="82" height="62" rx="3" fill="#0b0d10" stroke="#4f8dff"/><rect x="286" y="168" width="82" height="50" rx="3" fill="#0b0d10" stroke="#2f5188"/><circle cx="140" cy="125" r="92" fill="#0b0d10"/>`;
+for (let i = 0; i < 16; i++) {
+  const q = (r, d) => { const t = ((d - 90) * Math.PI) / 180; return `${(140 + r * Math.cos(t)).toFixed(1)} ${(125 + r * Math.sin(t)).toFixed(1)}`; }, a = i * 22.5 - 9.5, b = i * 22.5 + 9.5;
+  card += `<path d="M${q(82, a)}A82 82 0 0 1 ${q(82, b)}L${q(52, b)}A52 52 0 0 0 ${q(52, a)}z" fill="${[13, 14, 15, 0].includes(i) ? '#e84438' : i === 12 ? '#4f8dff' : '#26364c'}"/>`;
+}
+for (let i = 0; i < 14; i++) card += `<rect x="${20 + i * 13}" y="236" width="8" height="14" fill="#9bb4ce"/>`;
+const pic = (f) => `<image href="assets/v2/${f}.webp" width="400" height="250" preserveAspectRatio="xMidYMid slice"/>`;
+const faces = [pic('pixle'), pic('prentis'), pic('cookos-plate'), kernel, card];
+
+const [bx, by] = iso(0, H), [tx, ty] = iso(W, 0), [rx, ry] = iso(W, H);
+let art = `<defs><linearGradient id="fall" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${Y0 + by}" y2="${Y0 + by + GAP * 4}"><stop stop-color="#e84438"/><stop offset="1" stop-color="#4f8dff"/></linearGradient></defs>`;
+art += `<path class="guide" d="M${X0} ${Y0}v${GAP * 4}M${X0 + rx} ${Y0 + ry}v${GAP * 4}"/>`;
+for (let i = 4; i >= 0; i--) {
+  const [name, what, c] = LEVELS[i], ly = ry + 6;
+  art += `<a class="plate" href="#l${i}" data-i="${i}" style="--c:${c};--from:${(2 - i) * GAP * .55}px" aria-label="${name}: ${what}"><g class="rise"><g transform="translate(${X0} ${Y0 + i * GAP})">
+    <path d="M${p(0, 0)}L${p(0, H)}L${p(0, H, T)}L${p(0, 0, T)}z" fill="#2c3643"/><path d="M${p(0, H)}L${p(W, H)}L${p(W, H, T)}L${p(0, H, T)}z" fill="#1c232d"/>
+    <g transform="matrix(.7071 -.405 .7071 .405 0 0)">${faces[i]}</g>
+    <path class="edge" d="M${p(0, 0)}L${p(W, 0)}L${p(W, H)}L${p(0, H)}z"/>
+    <path class="lead-line" d="M${rx + 8} ${ly - 4}h34"/>
+    <text class="name" x="${rx + 54}" y="${ly}">${name}</text><text class="what" x="${rx + 54}" y="${ly + 23}">${what}</text>
+  </g></g></a>`;
+}
+art += `<path class="drop" pathLength="1" d="M${X0 + bx} ${Y0 + by + T}V${Y0 + by + GAP * 4}" stroke="url(#fall)" pointer-events="none"/>`;
+$('stack').innerHTML = art;
+// Pointing at a layer lifts the ones above it out of the way.
+const plates = [...document.querySelectorAll('.plate')];
+const lift = (n) => plates.forEach((el) => {
+  const above = n !== null && +el.dataset.i < n;
+  el.style.transform = above ? 'translateY(-46px)' : ''; el.style.opacity = above ? .16 : 1;
+});
+plates.forEach((el) => {
+  ['pointerenter', 'focus'].forEach((e) => el.addEventListener(e, () => lift(+el.dataset.i)));
+});
+$('stack').addEventListener('pointerleave', () => lift(null));
+$('stack').addEventListener('focusout', () => lift(null));
+
+$('rail').innerHTML = LEVELS.map(([name, , c], i) => i).reverse().map((i) => `<a href="#l${i}" aria-label="${LEVELS[i][0]}" style="--c:${LEVELS[i][2]}"><path d="M2 ${30 + i * 36}L64 ${6 + i * 36}L110 ${32 + i * 36}L48 ${56 + i * 36}z"/></a>`).join('');
+const marks = Object.fromEntries([...$('rail').children].map((a) => [a.getAttribute('href').slice(1), a]));
+const spy = new IntersectionObserver((es) => es.forEach((e) => marks[e.target.id].classList.toggle('on', e.isIntersecting)), { rootMargin: '-50% 0px -50% 0px' });
+document.querySelectorAll('.level').forEach((s) => spy.observe(s));
+
+// Copy-on-write
+let cow = `<text x="20" y="22">Parent</text><text class="cap" x="226" y="22">Memory</text><text x="510" y="22">Child</text>`;
+for (let i = 0; i < 6; i++) {
+  const y = 40 + i * 61, m = y + 23;
+  cow += `<g class="row"><path class="wire" d="M130 ${m}H226"/><path class="wire shared" d="M510 ${m}H306"/><path class="wire own" d="M510 ${m}H416"/>
+    <g class="still"><rect x="20" y="${y}" width="110" height="46" rx="3"/><text x="36" y="${m + 5}">Page ${i}</text></g>
+    <g class="new"><rect x="336" y="${y}" width="80" height="46" rx="3"/><text x="376" y="${m + 5}" text-anchor="middle" style="fill:#fff">1</text></g>
+    <rect class="frame" x="226" y="${y}" width="80" height="46" rx="3"/><text class="count" x="266" y="${m + 5}" text-anchor="middle">2</text>
+    <g class="page" tabindex="0" role="button" aria-label="Write to page ${i} in the child"><rect x="510" y="${y}" width="110" height="46" rx="3"/><text x="526" y="${m + 5}">Page ${i}</text></g></g>`;
+}
+$('cow').innerHTML = cow;
+const rowsC = [...document.querySelectorAll('.cow .row')];
+function write(i) {
+  const r = rowsC[i]; if (r.classList.contains('wrote')) return;
+  r.classList.add('wrote'); r.querySelector('.count').textContent = 1;
+  const n = rowsC.filter((x) => x.classList.contains('wrote')).length;
+  $('cow-say').textContent = `The child wrote to page ${i}, so the kernel copied that one page. ${6 - n ? `${6 - n} still shared.` : 'Nothing is shared now.'}`;
+  $('cow-btn').textContent = n === 6 ? 'Fork again' : 'Write to a page in the child';
+}
+rowsC.forEach((r, i) => { const g = r.querySelector('.page'); g.addEventListener('click', () => write(i)); g.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), write(i))); });
+$('cow-btn').addEventListener('click', () => {
+  const next = [2, 4, 0, 5, 1, 3].find((i) => !rowsC[i].classList.contains('wrote'));
+  if (next !== undefined) return write(next);
+  rowsC.forEach((r) => { r.classList.remove('wrote'); r.querySelector('.count').textContent = 2; });
+  $('cow-say').textContent = 'All six pages are shared. Nothing has been copied.'; $('cow-btn').textContent = 'Write to a page in the child';
+});
+</script>
+</body>
+</html>
