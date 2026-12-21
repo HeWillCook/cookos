@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook workspaces  Open the Counter workspace setup' '  cook bar         Start the optional workspace indicator' '  cook project [folder]  Pick or resume a project here' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook help      Show this guide'
 }
 
 check_tool() {
@@ -25,12 +25,84 @@ doctor() {
     return "$missing"
 }
 
+workspaces() {
+    action=$1
+    # Resolve the installed cook symlink before locating the checkout.
+    script=$(realpath "$0")
+    root=$(dirname "$(dirname "$script")")
+    config="$root/counter/aerospace.toml"
+    set -- "$root"/local/tiling.*/AeroSpace-v*/AeroSpace.app
+    if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+        echo "Expected one AeroSpace app under $root/local/tiling.*/AeroSpace-v*/" >&2
+        return 1
+    fi
+    cli="${1%/*}/bin/aerospace"
+    if active=$("$cli" config --config-path 2>/dev/null); then
+        if [ "$active" != "$config" ]; then
+            echo "Quit AeroSpace first. It is using $active" >&2
+            return 1
+        fi
+        if [ "$action" = bar ]; then
+            bundle="$root/local/WorkspaceBar.app"
+            binary="$bundle/Contents/MacOS/WorkspaceBar"
+            if [ ! -x "$binary" ] || [ "$root/counter/WorkspaceBar.swift" -nt "$binary" ] || [ "$root/counter/PaneOutline.swift" -nt "$binary" ] || [ "$root/counter/WorkspaceBar.plist" -nt "$binary" ]; then
+                mkdir -p "$bundle/Contents/MacOS"
+                cp "$root/counter/WorkspaceBar.plist" "$bundle/Contents/Info.plist"
+                swiftc "$root/counter/WorkspaceBar.swift" "$root/counter/PaneOutline.swift" -o "$binary"
+            fi
+            "$binary" "$cli" --check
+            open -g "$bundle" --args "$cli" "$(command -v tmux)"
+            return
+        fi
+        "$cli" reload-config --no-gui
+        echo "Reloaded $config"
+    elif [ "$action" = bar ]; then
+        echo "Run cook workspaces first, then cook bar." >&2
+        return 1
+    else
+        # This AeroSpace build exits if macOS suppresses its status item.
+        if [ "$(defaults read bobko.aerospace 'NSStatusItem VisibleCC Item-0' 2>/dev/null || true)" = 0 ]; then
+            defaults write bobko.aerospace 'NSStatusItem VisibleCC Item-0' -bool true
+            echo "Restored AeroSpace menu item visibility for startup."
+        fi
+        open "$1" --args --config-path "$config"
+        for attempt in 1 2 3 4 5; do
+            sleep 1
+            if [ "$("$cli" config --config-path 2>/dev/null || true)" = "$config" ]; then
+                echo "AeroSpace is running with $config"
+                return
+            fi
+        done
+        echo "AeroSpace did not start with CookOS. Check Menu Bar and Accessibility settings." >&2
+        return 1
+    fi
+}
+
+if [ "${1:-}" = clipboard ]; then
+    shift
+    root=$(dirname "$(dirname "$(realpath "$0")")")
+    binary="$root/local/cook-clipboard"
+    source_file="$root/counter/Clipboard.swift"
+    if [ ! -x "$binary" ] || [ "$source_file" -nt "$binary" ]; then
+        mkdir -p "$root/local"
+        swiftc "$source_file" -o "$binary"
+    fi
+    exec "$binary" "$@"
+fi
+
+if [ "${1:-}" = project ] && [ "$#" -le 2 ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-project" "$@"
+fi
+
 if [ "$#" -gt 1 ]; then
     usage >&2
     exit 2
 fi
 case "${1:-help}" in
     help|-h|--help) usage ;;
+    intro) exec "$(dirname "$(realpath "$0")")/../terminal/afterglow/welcome" ;;
     doctor) doctor ;;
+    workspaces|bar) workspaces "$1" ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 esac

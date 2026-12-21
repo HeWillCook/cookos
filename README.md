@@ -42,3 +42,138 @@ These names describe roles. We have not renamed any computer. Brain stays indepe
 Once Stove exists, verify its SSH host key from the guest console and test `ssh stove` directly. Only then add `cook dev` as a shortcut. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
 Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. Updating a checkout is an explicit operation on each machine.
+
+## The Counter workspaces
+
+Run `cook workspaces` on this Mac to start AeroSpace with [the CookOS configuration](counter/aerospace.toml) or reload it in place. Launching AeroSpace directly can load the old home configuration and intercept ordinary Command shortcuts. Login startup stays off. Quit from the AeroSpace menu to stop managing windows.
+
+The launcher expects one extracted AeroSpace release under `local/tiling.*/AeroSpace-v*/` with the app and its matching CLI. The local trial uses v0.22.2-Beta. The release is outside Git. In Raycast, set Caps Lock to Hyper with Include Shift off and Quick Press set to Escape.
+
+| Hold Caps Lock and press | Action |
+| --- | --- |
+| 1–9 | Visit a workspace |
+| Shift + 1–9 | Send the focused window there |
+| Space | Return to the previous workspace |
+| H, J, K, L | Focus left, down, up, right |
+| Shift + H, J, K, L | Move the window in that direction |
+| F | Expand the window or restore the split |
+| A | Bring a floating window into the layout, or toggle between tiles and a stack |
+| Tab | Cycle through windows on this workspace |
+
+New windows get a home when AeroSpace detects them. Move any individual window to another workspace for the session. For example, send a browser window to 1 with Caps Lock + Shift + 1, then press Caps Lock + 1 to see it beside T3. Exit macOS native fullscreen first if a window stays in its own Space.
+
+| Number | Purpose | Default apps |
+| --- | --- | --- |
+| 1 | Development | T3 |
+| 2 | Web | Zen, Chrome |
+| 3 | Terminal | Ghostty, Terminal |
+| 4 | Knowledge | Obsidian, Notes |
+| 5 | School | Pages, Numbers, Excel |
+| 6 | Communication | Mail, Outlook, Calendar, Messages, Slack, Zoom |
+| 7 | Research | ChatGPT |
+| 8 | Media | Spotify, Music, Steam |
+| 9 | Miscellaneous | Activity Monitor and restored Finder, Preview and TextEdit windows |
+
+Workspace 9 starts in accordion layout so only one stacked window takes most of the screen. New Finder, Preview and TextEdit windows stay where you open them. Empty workspaces are available without launching any apps.
+
+### Workspace Bar
+
+With AeroSpace running, use `cook bar` to compile and open the optional macOS menu bar indicator. The first build needs Swift command line tools. The name sits alongside the numbered strip on the right of the notch. The lavender highlight marks the current workspace, ordinary numbers have windows, and dots are empty. Click the indicator to see apps or switch workspaces. Choose **Monochrome** for the original circled digits, **Show Current Only** to save menu bar space, or **Quit Workspace Bar** to remove the indicator without stopping tiling. It does not launch at login.
+
+The [Mocha Hills wallpaper](counter/Mocha-Hills.png) keeps the top edge dark behind the transparent menu bar. To switch back, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
+
+
+If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressing AeroSpace’s own menu item caused it to quit on launch. The launcher restores its visibility flag when needed and checks for a live connection. Leave the AeroSpace switch alone in Menu Bar settings. Stats shows CPU, memory and disk usage percentages in three mini widgets.
+
+## Project sessions
+
+Run `cook project` in Ghostty to search the folders directly under `~/Developer` and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
+
+For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name. Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
+
+### When Stove is available
+
+Keep coursework and native Mac work on The Counter. For remote work, open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
+
+## Terminal navigation
+
+| Shortcut | Inside tmux |
+| --- | --- |
+| Option + P | Pick a project |
+| Option + T | New tmux window in the current directory |
+| Option + Left / Right | Previous / next tmux window |
+| Option + D | Split left and right |
+| Option + Shift + D | Split top and bottom |
+| Option + F | Zoom the active pane or restore the layout |
+| Ctrl + H / J / K / L | Move left / down / up / right |
+| Ctrl + A, then D | Detach and leave the session running |
+| Ctrl + A twice | Pass Ctrl + A to the shell |
+
+In Neovim normal mode, movement goes through editor splits first, then tmux. At the outer edge it stops. In a single shell pane, the four Ctrl shortcuts retain their usual shell behavior. Option + D and Option + F take precedence over shell word editing inside tmux. Ghostty sends distinct modified arrows so Option + Right cannot be confused with Option + F.
+
+On another machine, source [navigation.conf](tmux/navigation.conf) and [projects.conf](tmux/projects.conf) from the tmux config. Link [cook-navigation.lua](tmux/cook-navigation.lua) into the host's Neovim `after/plugin` directory. The [Ghostty include](tmux/ghostty.conf) lives on the Mac and requires Option as Alt. Reload Ghostty with Command + Shift + comma after changing it.
+
+### Closing panes and windows
+
+At an empty shell prompt, Ctrl + D exits the shell. The pane closes, and the tmux window closes if that was its last pane. Ctrl + A then X asks to kill the current pane. Ctrl + A then & asks to kill the entire window with all its panes. Save work before confirming either kill. Ctrl + A then D detaches and leaves the session running.
+
+### Active pane outline
+
+On The Counter, Workspace Bar draws a click-through Ultramarine outline around the active pane in a split Ghostty window. Toggle **Outline Active Pane** in the workspace menu. Zooming, returning to a single pane or leaving Ghostty hides the outline. Run `cook bar` if Workspace Bar is closed.
+
+The Mac loads [outline.conf](tmux/outline.conf) after the theme. These local tmux hooks notify [PaneOutline.swift](counter/PaneOutline.swift) when the layout or focus changes. It uses the current single-display Ghostty layout with 18 pt horizontal and 14 pt vertical padding, a hidden title bar and one bottom status row. It skips incompatible grid sizes. This outline does not follow a remote tmux server over SSH.
+
+## Yazi on The Counter
+
+Run `y` in a new zsh shell, or give it a folder or file such as `y ~/Downloads`. The left column shows the parent, the center shows the current folder and the right previews the highlighted item.
+
+| Keys | Action |
+| --- | --- |
+| h / j / k / l | Parent / down / up / enter directory |
+| Enter | Open the selected file. Text files use Neovim. |
+| f / s / S | Filter here / search filenames below here / search contents |
+| . | Toggle hidden files |
+| g p / g o / g d | Go to Developer / CookOS / Downloads |
+| q / Q | Return to the shell in the browsed folder / keep the starting folder |
+| ~ | Show help |
+
+The [zsh function](terminal/yazi.zsh) uses a temporary file for the final directory. The [Yazi settings](terminal/yazi) are linked into the Mac's config directory. The [tmux include](tmux/yazi.conf) enables graphics passthrough for visible panes and allows sequences up to 100 MiB. Leave it on The Counter unless remote previews are needed.
+
+### Files and the Mac clipboard
+
+Inside Yazi, use Space to select several items or simply hover over one. Press `y` to copy or `x` to cut, navigate to the destination, then press `p`. Use `Y` to cancel the pending operation. Use `a` to create a file (end the name with `/` for a directory), `r` to rename and `d` to move to Trash. Uppercase `D` deletes permanently and uppercase `P` forces overwrite.
+
+Press `c` to see clipboard actions. Type the two keys in sequence.
+
+| Keys | Result |
+| --- | --- |
+| c c / c f | Copy the full path / just the filename as text |
+| c y | Copy file references for Finder |
+| c i | Copy one image as pixels for pasting into chat |
+| c p | Copy Mac files into the open directory or save clipboard pixels as a timestamped PNG |
+
+The last three actions run locally on macOS. Link [the plugin](terminal/yazi/plugins/cook-clipboard.yazi) into `~/.config/yazi/plugins/` under the same name. Keep `cook` on PATH. On first use, `cook clipboard` builds [the Swift helper](counter/Clipboard.swift) with swiftc under `local/`. Paste leaves originals in place and refuses existing names. In a remote shell, use Yazi's own operations on that host.
+
+## Shell search and Neovim
+
+New zsh shells load [fzf](terminal/fzf.zsh) once. Ctrl+R recalls a command, Ctrl+T inserts a path and Option+C jumps into a directory. Ctrl+/ toggles the [preview](bin/cook-preview) in the file and folder pickers. Text previews show up to 160 lines, folders show entries, and binary files show metadata. Use Yazi for image previews. Use `z cookos` or `zi` for familiar destinations. Option+N and Option+J are retired.
+
+The Mac links its Neovim config to [terminal/nvim](terminal/nvim). Start `nvim` at a project root. Press Space and pause to see the menu. Each sequence below starts in normal mode.
+
+| Task | Keys |
+| --- | --- |
+| Reveal the current file in Neo-tree or close the focused tree | Space j |
+| Search files, project text, or the word under the cursor | Space sf / sg / sw |
+| List open buffers or diagnostics | Space Space / Space sd |
+| Pin a file, manage pins, jump to a pin | Space a / e / 1–4 |
+| Review changed files, preview a hunk, diff against HEAD | Space gs / gp / gd |
+| Next or previous unstaged change | ]h / [h |
+| Definition, rename, code action | gd / Space cr / Space ca |
+| Format explicitly, build C# | Space cf / cb |
+| Breakpoint, run, step over, stop | Space b / dc / do / dq |
+
+When focus returns, the editor checks for changes on disk and skips modified buffers. Save edits before giving T3 the same file. Formatting is manual. The [editor setup](terminal/nvim/init.lua) uses existing lazy.nvim plugins, Mason executables, installed parsers and an optional dotnet Roslyn server. On another machine provision those dependencies first. Missing plugins are not installed on startup. The [key mappings](terminal/nvim/lua/cookkeys.lua) use Telescope with the native fzf extension, Harpoon, Gitsigns and DAP. Keep [the split navigation link](terminal/nvim/after/plugin/cook-navigation.lua) relative to the checkout.
+
+## Git review
+
+Press **Option+G** in tmux to open Lazygit for the focused pane's working directory. Press `q` to return. Outside a repository the shortcut shows a message. In tmux this replaces zsh's Meta-g binding. The [popup](tmux/lazygit.conf) is loaded by the Mac's tmux config. The default Lazygit config links to the [Ultramarine theme](terminal/ultramarine/lazygit.yml). The popup and standalone launches share that theme.
