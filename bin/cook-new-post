@@ -10,7 +10,7 @@ fi
 title="$1"
 tag="${2:-Writing}"
 site_dir="${HEWILLCOOK_DIR:-$HOME/Developer/hewillcook}"
-writing_dir="$site_dir/src/content/writing"
+writing_dir="$site_dir/writing/posts"
 
 if [ ! -d "$writing_dir" ]; then
     echo "Writing directory not found: $writing_dir" >&2
