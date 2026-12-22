@@ -14,7 +14,7 @@ Open [bin/cook](bin/cook) alongside the output. Read from the bottom up.
 
 ## Install on a new Mac
 
-Clone this private repo using your own GitHub access. Run the following from the checkout after reviewing the script. The link command will fail if the name is taken.
+Clone this repo, then run the following from the checkout after reviewing the script. The link command will fail if the name is taken.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
