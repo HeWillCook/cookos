@@ -17,6 +17,8 @@ namespace CookOS
         public ImageSource Icon;
         public double Cpu, Read, Write;                // Percent of the whole PC, then bytes a second. Windows counts cached files too.
         public long Memory;
+        public double Gpu;                             // Percent of the busiest part of the card this app uses.
+        public long GpuMemory;
     }
 
     /// <summary>The slower readings, taken only while a breakdown is open.</summary>
@@ -26,7 +28,8 @@ namespace CookOS
         public double Clock;                           // GHz
         public long Total, Used, Apps, Compressed, Cached, Free, Committed, CommitLimit, PageFile, PageFileUsed;
         public bool Rates;                             // Per-app speeds need two readings.
-        public List<AppUse> TopCpu, TopMemory, TopDisk;
+        public bool GpuRates;
+        public List<AppUse> TopCpu, TopMemory, TopDisk, TopGpu;
         /// <summary>Windows, its drivers and cache, and memory that apps share.</summary>
         public long System { get { return Math.Max(0, Used - Apps - Compressed); } }
     }
@@ -46,10 +49,13 @@ namespace CookOS
         public const int Keep = 900;                   // Fifteen minutes, one reading a second.
 
         public readonly List<double> Cpu = new List<double>(), Memory = new List<double>(),
-                                     Read = new List<double>(), Write = new List<double>();
+                                     Read = new List<double>(), Write = new List<double>(),
+                                     Gpu = new List<double>(), GpuMemory = new List<double>();
+        public readonly Graphics Card = new Graphics();
         public double User, Kernel, Busy;              // Percent
         public double[] Cores = new double[0];
         public long TotalRead, TotalWritten;
+        public bool HasCard;
 
         long[] lastCores;
         long lastRead, lastWritten, lastIdle, lastQuery;
@@ -63,13 +69,15 @@ namespace CookOS
             ReadCores();
             ReadDisk();
             Add(Memory, Machine.Memory());
+            if (Card.Read()) { Add(Gpu, Card.Load); Add(GpuMemory, 100.0 * Card.Used / Card.Total); HasCard = true; }
+            else HasCard = false;
         }
 
         /// <summary>Average of the last few seconds, or null before there are that many.</summary>
-        public double? Average(int seconds)
+        public static double? Average(List<double> of, int seconds)
         {
-            if (Cpu.Count < seconds) return null;
-            return Cpu.Skip(Cpu.Count - seconds).Average();
+            if (of.Count < seconds) return null;
+            return of.Skip(of.Count - seconds).Average();
         }
 
         static void Add(List<double> to, double value)
@@ -136,7 +144,8 @@ namespace CookOS
         IntPtr query, speed, unused, paging;
         double baseClock;
 
-        public Detail Look()
+        /// <summary>Asks about the graphics card only when its panel is open, because that part is slower.</summary>
+        public Detail Look(bool card)
         {
             var d = new Detail();
             var m = Machine.Status();
@@ -146,7 +155,8 @@ namespace CookOS
             d.Committed = d.CommitLimit - (long)m.ullAvailPageFile;
             d.PageFile = Math.Max(0, d.CommitLimit - d.Total);
             ReadCounters(d, (long)m.ullAvailPhys);
-            ReadProcesses(d);
+            if (card) Card.ReadMore();
+            ReadProcesses(d, card);
             return d;
         }
 
@@ -175,7 +185,7 @@ namespace CookOS
         }
 
         /// <summary>One call lists every process with its totals. No process is opened.</summary>
-        void ReadProcesses(Detail d)
+        void ReadProcesses(Detail d, bool card)
         {
             int size = 1 << 20, need;
             IntPtr b = Marshal.AllocHGlobal(size);
@@ -189,7 +199,7 @@ namespace CookOS
                     size = need + (1 << 17);
                     b = Marshal.AllocHGlobal(size);
                 }
-                if (answer != 0) { d.TopCpu = d.TopMemory = d.TopDisk = new List<AppUse>(); return; }
+                if (answer != 0) { d.TopCpu = d.TopMemory = d.TopDisk = d.TopGpu = new List<AppUse>(); return; }
 
                 double seconds = since.Elapsed.TotalSeconds;
                 Dictionary<string, Past> old = before != null && seconds < 5 ? before : null;     // Not since the last time it was open.
@@ -198,6 +208,7 @@ namespace CookOS
                 d.Rates = old != null && seconds > 0;
                 var apps = new Dictionary<string, AppUse>(StringComparer.OrdinalIgnoreCase);
                 var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var owners = new Dictionary<int, AppUse>();
 
                 for (IntPtr p = b; ; p = new IntPtr(p.ToInt64() + Marshal.ReadInt32(p)))
                 {
@@ -217,6 +228,7 @@ namespace CookOS
                             before[key] = now;
                             AppUse a;
                             if (!apps.TryGetValue(file, out a)) { apps[file] = a = new AppUse { Name = file }; ids[file] = pid; }
+                            owners[pid] = a;
                             a.Memory += memory;
                             d.Apps += memory;
                             Past then;
@@ -235,11 +247,86 @@ namespace CookOS
                 d.TopCpu = apps.Values.Where(a => a.Cpu >= 0.05).OrderByDescending(a => a.Cpu).Take(5).ToList();
                 d.TopMemory = apps.Values.OrderByDescending(a => a.Memory).Take(5).ToList();
                 d.TopDisk = apps.Values.Where(a => a.Read + a.Write >= 1000).OrderByDescending(a => a.Read + a.Write).Take(5).ToList();
-                foreach (AppUse a in d.TopCpu.Concat(d.TopMemory).Concat(d.TopDisk).Distinct().ToList())
+                d.TopGpu = new List<AppUse>();
+                if (card)
+                {
+                    d.GpuRates = ReadCard(owners);
+                    d.TopGpu = apps.Values.Where(a => a.Gpu >= 0.05 || a.GpuMemory > 0).OrderByDescending(a => Math.Round(a.Gpu)).ThenByDescending(a => a.GpuMemory).Take(5).ToList();
+                }
+                foreach (AppUse a in d.TopCpu.Concat(d.TopMemory).Concat(d.TopDisk).Concat(d.TopGpu).Distinct().ToList())
                 {
                     string file = a.Name;
                     Programs.Describe(file, ids[file], a);
                 }
+            }
+            finally { Marshal.FreeHGlobal(b); }
+        }
+
+        IntPtr cardQuery, cardLoad, cardMemory;
+        readonly Stopwatch cardSince = new Stopwatch();
+
+        /// <summary>
+        /// Splits the card between apps. Windows counts each engine of the card apart, such as 3D, copy and video,
+        /// so an app's load is its busiest engine, like in Task Manager. False until there are two readings.
+        /// </summary>
+        bool ReadCard(Dictionary<int, AppUse> owners)
+        {
+            if (cardQuery == IntPtr.Zero)
+            {
+                PdhOpenQuery(null, IntPtr.Zero, out cardQuery);
+                PdhAddEnglishCounter(cardQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out cardLoad);
+                PdhAddEnglishCounter(cardQuery, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out cardMemory);
+            }
+            bool fresh = cardSince.IsRunning && cardSince.Elapsed.TotalSeconds < 5;
+            cardSince.Restart();
+            PdhCollectQueryData(cardQuery);
+            var engines = new Dictionary<AppUse, Dictionary<string, double>>();
+            foreach (var c in Counters(cardLoad))
+            {
+                AppUse a = Owner(c.Key, owners);
+                if (a == null || c.Value <= 0) continue;
+                Dictionary<string, double> mine;
+                if (!engines.TryGetValue(a, out mine)) engines[a] = mine = new Dictionary<string, double>();
+                string engine = c.Key.Substring(c.Key.IndexOf("_luid_", StringComparison.Ordinal) + 1);
+                double sum;
+                mine.TryGetValue(engine, out sum);
+                mine[engine] = sum + c.Value;
+            }
+            if (fresh) foreach (var e in engines) e.Key.Gpu = Math.Min(100, e.Value.Values.Max());
+            foreach (var c in Counters(cardMemory))
+            {
+                AppUse a = Owner(c.Key, owners);
+                if (a != null) a.GpuMemory += (long)c.Value;
+            }
+            return fresh;
+        }
+
+        /// <summary>Counter names start like pid_5468_luid_0x00000000_0x0000E6CE.</summary>
+        static AppUse Owner(string counter, Dictionary<int, AppUse> owners)
+        {
+            string[] parts = counter.Split('_');
+            int pid;
+            AppUse a;
+            return parts.Length > 2 && int.TryParse(parts[1], out pid) && owners.TryGetValue(pid, out a) ? a : null;
+        }
+
+        static List<KeyValuePair<string, double>> Counters(IntPtr counter)
+        {
+            const int Each = 24;                       // Name, status, value
+            var all = new List<KeyValuePair<string, double>>();
+            uint size = 0, count;
+            if (PdhGetFormattedCounterArray(counter, 0x8200, ref size, out count, IntPtr.Zero) != 0x800007D2) return all;   // Says how much room it needs.
+            IntPtr b = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (PdhGetFormattedCounterArray(counter, 0x8200, ref size, out count, b) != 0) return all;
+                for (int i = 0; i < count; i++)
+                {
+                    var p = new IntPtr(b.ToInt64() + i * Each);
+                    if (Marshal.ReadInt32(p, 8) <= 1)  // 0 and 1 are good readings.
+                        all.Add(new KeyValuePair<string, double>(Marshal.PtrToStringUni(Marshal.ReadIntPtr(p)), BitConverter.Int64BitsToDouble(Marshal.ReadInt64(p, 16))));
+                }
+                return all;
             }
             finally { Marshal.FreeHGlobal(b); }
         }
@@ -292,6 +379,8 @@ namespace CookOS
         [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhOpenQuery(string source, IntPtr user, out IntPtr query);
         [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhAddEnglishCounter(IntPtr query, string path, IntPtr user, out IntPtr counter);
         [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr query);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+        static extern uint PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint size, out uint count, IntPtr into);
         [DllImport("pdh.dll")] static extern uint PdhGetFormattedCounterValue(IntPtr counter, uint format, IntPtr type, out PDHVALUE value);
     }
 

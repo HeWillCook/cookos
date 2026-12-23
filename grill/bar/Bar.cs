@@ -85,7 +85,8 @@ namespace CookOS
         readonly System.Drawing.Rectangle screen;
         readonly TextBlock app = Forge.Text("", 12.5, Forge.Ink, true);
         readonly TextBlock clock = Forge.Text("", 12.5, Forge.Ink, false);
-        readonly TextBlock[] stats = new TextBlock[3];
+        readonly TextBlock[] stats = new TextBlock[4];
+        Border card;
         IntPtr handle;
         bool docked;
 
@@ -115,8 +116,8 @@ namespace CookOS
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             Border spaces = Forge.Button(Indicator, delegate { if (Clicked != null) Clicked(this); });
             right.Children.Add(spaces);
-            string[] names = { "CPU", "MEM", "SSD" };
-            for (int i = 0; i < 3; i++)
+            string[] names = { "CPU", "GPU", "MEM", "SSD" };
+            for (int i = 0; i < stats.Length; i++)
             {
                 stats[i] = Forge.Text("–", 11, Forge.Ink, false);
                 stats[i].HorizontalAlignment = HorizontalAlignment.Center;
@@ -133,6 +134,7 @@ namespace CookOS
                 button.CornerRadius = new CornerRadius(5);
                 button.MouseEnter += delegate { button.Background = Forge.Raised; };
                 button.MouseLeave += delegate { button.Background = Forge.Clear; };
+                if (i == 1) card = button;
                 right.Children.Add(button);
             }
             clock.Margin = new Thickness(12, 0, 14, 1);
@@ -148,11 +150,13 @@ namespace CookOS
 
         public void Tick(DateTime now) { clock.Text = now.ToString("ddd MMM d   h:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture); }
         public void ShowApp(string name, bool active) { app.Text = name; app.Foreground = active ? Forge.Ink : Forge.Muted; }
-        public void ShowStats(int cpu, int memory, int disk)
+        /// <summary>No card means no GPU number.</summary>
+        public void ShowStats(int cpu, int? gpu, int memory, int disk)
         {
-            int[] all = { cpu, memory, disk };
-            int[] warn = { 101, 85, 75 }, bad = { 101, 95, 85 };
-            for (int i = 0; i < 3; i++)
+            int[] all = { cpu, gpu ?? 0, memory, disk };
+            int[] warn = { 101, 101, 85, 75 }, bad = { 101, 101, 95, 85 };
+            card.Visibility = gpu == null ? Visibility.Collapsed : Visibility.Visible;
+            for (int i = 0; i < all.Length; i++)
             {
                 stats[i].Text = all[i] + "%";
                 stats[i].Foreground = all[i] >= bad[i] ? Forge.Scarlet : all[i] >= warn[i] ? Forge.Brass : Forge.Ink;

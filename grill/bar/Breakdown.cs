@@ -179,7 +179,7 @@ namespace CookOS
         }
     }
 
-    /// <summary>What Stats shows on the Counter: a panel under CPU, MEM or SSD with the full story behind the number.</summary>
+    /// <summary>What Stats shows on the Counter: a panel under CPU, GPU, MEM or SSD with the full story behind the number.</summary>
     sealed class Breakdown : Window
     {
         public Action<string> Open;                    // "tasks" or "disk"
@@ -208,7 +208,7 @@ namespace CookOS
 
         public void Dismiss() { if (IsVisible) { Hide(); hidden = DateTime.UtcNow; } }
 
-        /// <summary>Opens under one of the three numbers. Clicking another number moves it there.</summary>
+        /// <summary>Opens under one of the four numbers. Clicking another number moves it there.</summary>
         public void Toggle(FrameworkElement under, System.Drawing.Rectangle screen, int which)
         {
             // The click that closes the panel can also land on the bar. Do not reopen it.
@@ -232,7 +232,7 @@ namespace CookOS
             await Look();
             await Task.Delay(400);
             await Look();
-            if (kind != 2 || drive != null) return;
+            if (kind != 3 || drive != null) return;
             drive = await Task.Run(() => meter.LookAtDrive());
             Update();
         }
@@ -244,7 +244,7 @@ namespace CookOS
         {
             if (looking || !IsVisible) return;
             looking = true;
-            try { detail = await Task.Run(() => meter.Look()); }
+            try { detail = await Task.Run(() => meter.Look(kind == 1)); }
             finally { looking = false; }
             Update();
         }
@@ -261,7 +261,8 @@ namespace CookOS
             stack = new StackPanel { Width = 288 };
             Typography.SetNumeralAlignment(stack, FontNumeralAlignment.Tabular);
             if (kind == 0) Processor();
-            else if (kind == 1) Memory();
+            else if (kind == 1) Card();
+            else if (kind == 2) Memory();
             else Disk();
             Update();
             return new Border
@@ -299,12 +300,41 @@ namespace CookOS
 
             Caption("Details");
             Row("Clock speed", () => detail == null ? "–" : detail.Clock.ToString("0.00") + " GHz");
-            Row("Average over 1, 5, 15 min", () => string.Join("  ", new[] { 60, 300, 900 }.Select(n => meter.Average(n)).Select(a => a == null ? "–" : Percent(a.Value))));
+            Row("Average over 1, 5, 15 min", () => string.Join("  ", new[] { 60, 300, 900 }.Select(n => Meter.Average(meter.Cpu, n)).Select(a => a == null ? "–" : Percent(a.Value))));
             Row("Processes, threads", () => detail == null ? "–" : detail.Processes.ToString("N0") + ", " + detail.Threads.ToString("N0"));
             Row("Up for", () => Span(TimeSpan.FromMilliseconds(Native.GetTickCount64())));
 
             Caption("Top apps");
             TopApps(() => detail == null || !detail.Rates ? null : detail.TopCpu, a => Tenth(a.Cpu), null);
+        }
+
+        void Card()
+        {
+            Graphics g = meter.Card;
+            Heading("GPU", () => g.Name, "Task Manager", "tasks");
+
+            var ring = new Ring();
+            live.Add(delegate { ring.Show(Percent(Last(meter.Gpu)), new[] { Last(meter.Gpu) / 100 }, Forge.Cobalt); });
+            Func<Func<string>, Func<string>> read = say => () => g.Heat == 0 ? "–" : say();    // Nothing read yet.
+            Beside(ring,
+                Part("Temperature", null, read(() => g.Heat + " °C")),
+                Part("Power", null, read(() => g.Watts.ToString("0") + " of " + g.WattLimit.ToString("0") + " W")),
+                Part("Fan", null, read(() => g.Fan + "%")),
+                Part("Clock speed", null, read(() => g.Clock.ToString("0.00") + " GHz")));
+
+            var chart = new History(100, meter.Gpu, Forge.Cobalt, null, null);
+            Section("Load, last 3 minutes", chart, ago => ago < 0 ? "Peak " + Percent(History.Peak(meter.Gpu)) : Ago(ago) + Percent(Back(meter.Gpu, ago)));
+            var memory = new History(100, meter.GpuMemory, Forge.Violet, null, null);
+            Section("Video memory", memory, ago => ago < 0 ? Size(g.Used) + " of " + Size(g.Total)
+                                                 : Ago(ago) + Size((long)(Back(meter.GpuMemory, ago) / 100 * g.Total)));
+
+            Caption("Details");
+            Row("Video encode, decode", read(() => g.Encode + "%, " + g.Decode + "%"));
+            Row("Average over 1, 5, 15 min", () => string.Join("  ", new[] { 60, 300, 900 }.Select(n => Meter.Average(meter.Gpu, n)).Select(a => a == null ? "–" : Percent(a.Value))));
+            Row("Driver", () => g.Driver);
+
+            Caption("Top apps").Text = "Load / memory";
+            TopApps(() => detail == null || !detail.GpuRates ? null : detail.TopGpu, a => Percent(a.Gpu) + " / " + Size(a.GpuMemory), null);
         }
 
         void Memory()

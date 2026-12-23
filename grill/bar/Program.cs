@@ -111,9 +111,11 @@ namespace CookOS
                 breakdown.Tick();
                 // The bar moves every three seconds, or along with an open breakdown so the two agree.
                 if (ticks++ % 3 != 0 && !breakdown.IsVisible) return;
-                int cpu = (int)Math.Round(meter.Average(breakdown.IsVisible ? 1 : 3) ?? meter.Average(1) ?? 0);
+                Func<List<double>, int> now = of => (int)Math.Round(Meter.Average(of, breakdown.IsVisible ? 1 : 3) ?? Meter.Average(of, 1) ?? 0);
+                int cpu = now(meter.Cpu);
+                int? gpu = meter.HasCard ? now(meter.Gpu) : (int?)null;
                 int memory = Machine.Memory(), disk = Machine.Disk();
-                foreach (Bar b in bars) b.ShowStats(cpu, memory, disk);
+                foreach (Bar b in bars) b.ShowStats(cpu, gpu, memory, disk);
             };
             clock.Start();
 
@@ -337,7 +339,7 @@ namespace CookOS
                 bar.Indicator.BeginAnimation(Indicator.BlockProperty, null);
                 bar.Indicator.SetValue(Indicator.BlockProperty, s.On(i) - 1.0);
                 bar.ShowApp(Apps.Name(s.Front(s.On(i))), i == 0);
-                bar.ShowStats(7, 61, 78);
+                bar.ShowStats(7, 42, 61, 78);
                 body = (FrameworkElement)bar.Content;
                 bar.Content = null;
                 Save(body, 1920, Path.Combine(folder, i == 0 ? "bar.png" : "bar-right.png"));
@@ -361,19 +363,23 @@ namespace CookOS
             {
                 meter.Cpu.Add(14 + 9 * Math.Sin(i / 9.0) + (i % 47 == 0 ? 40 : 0) + i % 5);
                 meter.Memory.Add(58 + 4 * Math.Sin(i / 60.0));
+                meter.Gpu.Add(i < 300 ? 4 + i % 3 : 92 + i % 7);
+                meter.GpuMemory.Add(i < 300 ? 11 : 38);
                 meter.Read.Add(i % 31 < 4 ? 9e7 : 1e6);
                 meter.Write.Add(i % 23 < 3 ? 5e7 : 3e6);
             }
             meter.Cpu.Add(13);
+            Graphics g = meter.Card;
+            g.Name = "Sample card"; g.Driver = "600.00"; g.Heat = 57; g.Fan = 83; g.Watts = 126; g.WattLimit = 170; g.Clock = 1.96; g.Total = 12L << 30; g.Used = 9L << 29;
             const long G = 1L << 30;
             var top = new[] { "T3 Code", "Zen", "Spotify", "Discord", "Windows services" }
-                .Select((n, i) => new AppUse { Name = n, Cpu = 5.2 / (i + 1), Memory = G * 3 / (i + 2), Read = 4e6 / (i + 1), Write = 9e6 / (i + 1) }).ToList();
+                .Select((n, i) => new AppUse { Name = n, Cpu = 5.2 / (i + 1), Memory = G * 3 / (i + 2), Read = 4e6 / (i + 1), Write = 9e6 / (i + 1), Gpu = 90 / (i * 6 + 1), GpuMemory = G * 3 / (i + 1) }).ToList();
             var panel = new Breakdown(meter);
             panel.Pretend(new Detail { Processes = 312, Threads = 4812, Clock = 4.66, Total = 16 * G, Used = 10 * G, Apps = 6 * G, Compressed = G, Cached = 4 * G, Free = 2 * G,
-                                       Committed = 19 * G, CommitLimit = 24 * G, PageFile = 8 * G, PageFileUsed = G / 4, Rates = true, TopCpu = top, TopMemory = top, TopDisk = top },
+                                       Committed = 19 * G, CommitLimit = 24 * G, PageFile = 8 * G, PageFileUsed = G / 4, Rates = true, TopCpu = top, TopMemory = top, TopDisk = top, TopGpu = top, GpuRates = true },
                           new Drive { Model = "Sample SSD", Health = "Good" });
-            string[] names = { "cpu.png", "memory.png", "ssd.png" };
-            for (int i = 0; i < 3; i++) Save(panel.Build(i), 0, Path.Combine(folder, names[i]));
+            string[] names = { "cpu.png", "gpu.png", "memory.png", "ssd.png" };
+            for (int i = 0; i < names.Length; i++) Save(panel.Build(i), 0, Path.Combine(folder, names[i]));
         }
 
         static void Save(FrameworkElement e, double width, string path)
