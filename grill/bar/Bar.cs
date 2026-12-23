@@ -90,6 +90,7 @@ namespace CookOS
         bool docked;
 
         public event Action<Bar> Clicked;
+        public event Action<Bar, FrameworkElement, int> StatClicked;
 
         public Bar(System.Drawing.Rectangle where)
         {
@@ -122,10 +123,17 @@ namespace CookOS
                 stats[i].Margin = new Thickness(0, -2, 0, 0);
                 TextBlock name = Forge.Text(names[i], 7.5, Forge.Muted, true);
                 name.HorizontalAlignment = HorizontalAlignment.Center;
-                var pair = new StackPanel { Width = 34, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(i == 0 ? 14 : 0, 0, 0, 0) };
+                var pair = new StackPanel { Width = 34, VerticalAlignment = VerticalAlignment.Center };
                 pair.Children.Add(name);
                 pair.Children.Add(stats[i]);
-                right.Children.Add(pair);
+                int which = i;
+                Border button = null;
+                button = Forge.Button(pair, delegate { if (StatClicked != null) StatClicked(this, button, which); });
+                button.Margin = new Thickness(i == 0 ? 14 : 0, 2, 0, 2);
+                button.CornerRadius = new CornerRadius(5);
+                button.MouseEnter += delegate { button.Background = Forge.Raised; };
+                button.MouseLeave += delegate { button.Background = Forge.Clear; };
+                right.Children.Add(button);
             }
             clock.Margin = new Thickness(12, 0, 14, 1);
             right.Children.Add(clock);
