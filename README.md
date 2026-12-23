@@ -90,6 +90,27 @@ The wallpaper is [Chip City](counter/Chip-City.png), a circuit-board city with t
 
 If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressing AeroSpace’s own menu item caused it to quit on launch. The launcher restores its visibility flag when needed and checks for a live connection. Leave the AeroSpace switch alone in Menu Bar settings. Stats shows CPU, memory and disk usage percentages in three mini widgets.
 
+## The Pass
+
+`cook pass` opens a Mac window with every job and machine in it. The first run builds the app into `~/Applications`, so Raycast and Spotlight find it too. It is also in the Control Center.
+
+The window is the kitchen at night. Each `cook grill run` hangs a ticket on the rail: how far along it is, when it should be ready, and the newest frame of a render. The heat lamps are on while something cooks, and a finished ticket is stamped. When a failed one is out of sight, a red button names it. Click a ticket to read what the job printed, open its folder or stop it. Work on the Grill that did not come through `cook grill run` gets a plain ticket without progress.
+
+The lit strip on the counter has one reading for each machine. Click one to go to its station:
+
+| Station | Shows |
+| --- | --- |
+| The Grill | GPU use for the last ten minutes, video memory, heat, power, CPU, memory, disk and what is running. The coals glow and spark with the GPU |
+| The Kitchen | Each Proxmox VM, running tasks, failed tasks, the last good backup and storage. Unlit until it is set up |
+| The Counter | Disk, memory, load, battery, terminal sessions and projects that are saved only on this Mac |
+| Sous | How much of each AI limit is used, from [usage-dash](https://github.com/HeWillCook/ai-usage-dashboard), and open pull requests |
+
+While a job runs, its progress is in the menu bar (Command-drag it to the right of `«` if it is folded away), and a notification says when it ends. Both need the app open, but its window can be closed. With the window hidden it asks no machine anything, and while the Grill looks like it is running a game it asks only once a minute.
+
+To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
+
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). Its backdrop is a Blender scene of its own, [scene.py](counter/pass/art/scene.py), and the station pictures are close-ups of [the kitchen wallpaper](brand/wallpapers/gallery/01-the-kitchen.webp) after dark. Both are rendered on the Grill. Job records and logs are in `~/.local/state/cookos/jobs`, newest 40 only.
+
 ## The Grill
 
 The Windows PC runs the same theme, keys and commands. Its files are in [grill](grill), and it reuses the Mac's Neovim, Yazi, Starship, Lazygit, eza and btop settings.

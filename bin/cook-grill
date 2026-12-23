@@ -4,11 +4,13 @@
 `cook grill run` sends the current folder over SSH, runs a command there and brings back
 whatever the command made or changed. The Grill keeps nothing you need: it is only sometimes on.
 """
-import base64, hashlib, os, re, subprocess, sys
+import base64, fcntl, hashlib, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
 SSH = ['ssh', 'grill']                  # The connection lives in ~/.ssh/config.d, never in Git.
 SKIP = ['.git', 'node_modules', '.venv', '__pycache__', '.DS_Store', '.cook-start']
+JOBS = Path.home() / '.local/state/cookos/jobs'      # One record and one log per job, for The Pass.
+KEEP = 40
 BUSY = 4096                             # MiB of video memory. A game uses more than the desktop.
 USAGE = """Usage: cook grill                     Show the GPU and whether it is free
        cook grill run <command>       Send this folder, run the command, bring the results back
@@ -24,6 +26,49 @@ Run one job at a time from a folder. The Grill runs Windows. Blender, ffmpeg and
 
 class Stop(Exception):
     pass
+
+
+class Ticket:
+    """What The Pass knows about a job: <id>.json says where it is, <id>.log is what it printed.
+
+    The log stays locked while this process lives, so a job that died without a word still shows.
+    A full disk or a missing folder must never stop a render, so nothing here raises."""
+
+    def __init__(self, folder, there, command):
+        now = time.time()
+        self.about = {'id': f'{time.strftime("%Y%m%d-%H%M%S", time.localtime(now))}-{int(now * 1e6) % 1000000:06}-{os.getpid()}',
+                      'name': folder.name, 'folder': str(folder), 'there': there, 'command': command,
+                      'pid': os.getpid(), 'started': now}
+        self.log = None
+        try:
+            JOBS.mkdir(parents=True, exist_ok=True)
+            for old in sorted(JOBS.glob('*.json'))[:-KEEP]:
+                for part in JOBS.glob(f'{old.stem}.*'):
+                    part.unlink()
+            self.log = open(JOBS / f'{self.about["id"]}.log', 'ab', buffering=0)
+            fcntl.flock(self.log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            pass
+        self.now('sending')
+
+    def now(self, stage, **more):
+        self.about.update(more, stage=stage)
+        file = JOBS / f'{self.about["id"]}.json'
+        try:
+            file.with_suffix('.new').write_text(json.dumps(self.about))
+            file.with_suffix('.new').replace(file)
+        except OSError:
+            pass
+        if 'ended' in self.about and self.log:
+            self.log.close()
+            self.log = None
+
+    def heard(self, data):
+        try:
+            if self.log:
+                self.log.write(data)
+        except OSError:
+            self.log = None
 
 
 def remote(command, **how):
@@ -84,8 +129,8 @@ def quote(part):
     return f'"{text}"' if text == part and re.search(r'[&|<>^()]', part) else text
 
 
-def start(there, command):
-    """Run the command and pass its output through. Returns its exit code.
+def start(there, command, ticket):
+    """Run the command, pass its output through and keep a copy. Returns its exit code.
 
     Windows lets a program run on after its SSH session is gone. So a small script there holds
     the job in a Windows job object, which ends everything in it when the script exits, and
@@ -126,7 +171,29 @@ exit $job.ExitCode"""
     code = base64.b64encode(script.encode('utf-16-le')).decode()
     if len(code) > 8000:
         raise Stop('That command is too long for Windows. Put it in a script in this folder and run that.')
-    return remote(f'powershell -NoProfile -NonInteractive -EncodedCommand {code}', stdin=subprocess.DEVNULL).returncode
+    job = subprocess.Popen([*SSH, f'powershell -NoProfile -NonInteractive -EncodedCommand {code}'],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    copies = [threading.Thread(target=copy, args=(job.stdout, sys.stdout, ticket), daemon=True),
+              threading.Thread(target=copy, args=(job.stderr, sys.stderr, ticket), daemon=True)]
+    try:
+        for thread in copies:
+            thread.start()
+        for thread in copies:
+            thread.join()
+        return job.wait()
+    finally:
+        if job.poll() is None:
+            job.terminate()                 # The Grill ends the job when its connection goes.
+
+
+def copy(source, screen, ticket):
+    while data := os.read(source.fileno(), 65536):
+        ticket.heard(data)
+        try:
+            screen.buffer.write(data)
+            screen.buffer.flush()
+        except (OSError, ValueError):
+            pass                            # Nobody is reading here any more. The Pass still is.
 
 
 def run(command, force=False):
@@ -136,15 +203,31 @@ def run(command, force=False):
     if not force and used > BUSY:
         raise Stop(f'{name} is busy: {used} of {total} MiB in use, maybe a game. Add --force to run anyway.')
     print(f'Sending {folder.name}…', file=sys.stderr, flush=True)
-    send(folder, there)
-    code = start(there, command)
-    back = fetch(folder, there)
+    ticket = Ticket(folder, there, command)
+    try:
+        send(folder, there)
+        ticket.now('running', ran=time.time())
+        code = start(there, command, ticket)
+        ticket.now('returning', code=code)
+        back = fetch(folder, there)
+    except BaseException as error:
+        stopped = isinstance(error, KeyboardInterrupt)
+        ticket.now('stopped' if stopped else 'failed', ended=time.time(), error='' if stopped else str(error))
+        raise
+    ticket.now('failed' if code else 'done', ended=time.time(), files=back[:500], count=len(back))
     print(f'{len(back)} file{"" if len(back) == 1 else "s"} came back' + (f': {", ".join(back[:5])}' if back else '')
           + (' …' if len(back) > 5 else ''), file=sys.stderr)
     return code
 
 
+def stop(*_):
+    raise KeyboardInterrupt
+
+
 def main(args):
+    for sign in (signal.SIGTERM, signal.SIGHUP):          # The Pass stops a job with SIGTERM.
+        if signal.getsignal(sign) == signal.SIG_DFL:      # Leave nohup alone.
+            signal.signal(sign, stop)
     try:
         if not args or args == ['status']:
             name, used, total, busy = gpu()
