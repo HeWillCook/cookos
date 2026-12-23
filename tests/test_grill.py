@@ -1,5 +1,5 @@
 """Run: python3 tests/test_grill.py   Talks to no machine."""
-import importlib.machinery, importlib.util, io, json, os, sys, tempfile, unittest
+import base64, importlib.machinery, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +7,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True          # Keep bin/ clean.
+PIXEL = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4n2ULAAQSAacoiX74AAAAAElFTkSuQmCC')   # A 1 by 1 PNG.
 
 
 class Grill(unittest.TestCase):
@@ -17,6 +18,7 @@ class Grill(unittest.TestCase):
         state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
         self.grill.JOBS = Path(state.name) / 'jobs'
+        self.hand = self.patch(self.grill, 'by_hand', return_value=True)
 
     def tickets(self):
         return [json.loads(file.read_text()) for file in sorted(self.grill.JOBS.glob('*.json'))]
@@ -34,6 +36,20 @@ class Grill(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             return self.grill.main(list(args)), out.getvalue()
+
+    def test_same_job_means_same_scripts(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / 'run.bat').write_text('blender -b -P tools\\board.py -- out/board.jpg\n')
+            (folder / 'tools').mkdir()
+            (folder / 'tools/board.py').write_text('size = 1')
+            first = self.grill.recipe(folder, ['run.bat', '1'])
+            (folder / 'out').mkdir()
+            (folder / 'out/board.jpg').write_bytes(b'made')         # What it makes does not make it another job.
+            self.assertEqual(self.grill.recipe(folder, ['run.bat', '1']), first)
+            self.assertNotEqual(self.grill.recipe(folder, ['run.bat', '2']), first)
+            (folder / 'tools/board.py').write_text('size = 2')
+            self.assertNotEqual(self.grill.recipe(folder, ['run.bat', '1']), first)
 
     def test_status(self):
         self.answer()
@@ -137,6 +153,14 @@ class Grill(unittest.TestCase):
         [ticket] = self.tickets()
         self.assertEqual((ticket['stage'], ticket['code'], ticket['files']), ('failed', 3, ['./log.txt']))
 
+    def test_files_that_came_back_stay_known_when_the_end_is_not(self):
+        calls = self.reserved()
+        calls.fetch.return_value = ['./film.mp4']
+        calls.stream_job.side_effect = lambda *_: setattr(self.grill, 'tell', mock.Mock(side_effect=self.grill.Stop('No signal')))
+        self.assertEqual(self.main('run', 'train')[0], 1)
+        [ticket] = self.tickets()
+        self.assertEqual((ticket['stage'], ticket['during'], ticket['files'], ticket['count']), ('failed', 'returning', ['./film.mp4'], 1))
+
     def test_ticket_says_how_a_job_ended(self):
         calls = self.reserved()
         self.assertEqual(self.main('run', 'train')[0], 0)
@@ -146,6 +170,135 @@ class Grill(unittest.TestCase):
         self.assertEqual(self.main('run', 'train')[0], 1)
         self.assertEqual([(t['stage'], t.get('error')) for t in self.tickets()],
                          [('done', None), ('stopped', ''), ('failed', 'no room')])
+
+    @unittest.skipUnless(shutil.which('sips'), 'sips is part of macOS')
+    def test_ticket_keeps_the_newest_picture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for at, name in enumerate(['old.png', 'new.png', 'broken.txt']):
+                Path(folder, name).write_bytes(PIXEL)
+                os.utime(Path(folder, name), (at, at))
+            ticket = self.grill.Ticket(Path(folder), 'there', ['blender'])
+            ticket.picture(['./old.png', './new.png', './broken.txt', './gone.png'])
+            ticket.now('done', ended=1)
+            [about] = self.tickets()
+            self.assertEqual(about['picture'], 'new.png')
+            self.assertTrue((self.grill.JOBS / f'{about["id"]}.jpg').read_bytes().startswith(b'\xff\xd8'))
+
+    def test_dark_formats_are_brightened(self):
+        self.assertEqual(self.grill.small('a.png'), 'scale=960:-2')
+        self.assertIn('pow(', self.grill.small('a.EXR'))
+
+    def test_a_bad_picture_does_not_stop_a_job(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'a.png').write_text('not a picture')
+            ticket = self.grill.Ticket(Path(folder), 'there', ['blender'])
+            ticket.picture(['./a.png'])
+            with mock.patch.object(self.grill.subprocess, 'run', side_effect=subprocess.TimeoutExpired('sips', 20)):
+                ticket.picture(['./a.png'])
+            ticket.now('done', ended=1)
+        self.assertNotIn('picture', self.tickets()[0])
+
+    def test_agents_must_name_a_job(self):
+        self.hand.return_value = False
+        send = self.patch(self.grill, 'run_job', return_value=0)
+        self.patch(self.grill, 'check')
+        self.patch(self.grill, 'job', return_value='there')
+        code, text = self.main('run', 'blender')
+        self.assertEqual(code, 1)
+        self.assertIn('--name "Chip City loop, full quality"', text)
+        for bad in ['machine', '', 'Run full.bat now', 'out/film again', '12 34', 'word ' * 9, 'x' * 30 + ' ' + 'y' * 30, Path.cwd().name.replace('-', ' ') + ' ']:
+            self.assertEqual(self.main('run', '--name', bad, 'blender')[0], 1, bad)
+        send.assert_not_called()
+        self.assertEqual(self.main('run', '--wait', '--name', ' Egg in a pan loop,  180 frames ', 'blender', '-a')[0], 0)
+        self.assertEqual((send.call_args[0][2], send.call_args[0][6]), (['blender', '-a'], 'Egg in a pan loop, 180 frames'))
+
+    def test_waiting_jobs_go_in_order_and_leave_no_trace(self):
+        seen = []
+        first = self.grill.Ticket(Path('/x/film'), 'there', ['blender'], 'Egg in a pan loop', 'waiting')
+
+        def pause(_):
+            seen.append([(t['name'], t['stage']) for t in self.tickets()])
+            if len(seen) == 1:
+                first.now('done', ended=1)          # Its turn came and went.
+            elif len(seen) == 2:
+                raise KeyboardInterrupt
+        self.patch(self.grill.time, 'sleep', side_effect=pause)
+        self.patch(self.grill, 'job', return_value='there')
+        self.patch(self.grill, 'check', side_effect=self.grill.Busy('The Grill is busy (running film).'))
+        code, text = self.main('run', '--wait', '--name', 'Chip City loop', 'blender')
+        self.assertEqual(code, 130)
+        self.assertEqual(seen[0], [('Egg in a pan loop', 'waiting'), ('Chip City loop', 'waiting')])
+        self.assertIn('The Grill is busy (running film). Waiting', text)
+        self.assertIn('Egg in a pan loop', [t['name'] for t in self.tickets()])
+        self.assertEqual(len(self.tickets()), 1)
+
+    def test_a_job_leaves_the_line_only_while_it_waits(self):
+        self.grill.Ticket.inline = None
+        self.grill.leave()
+        ticket = self.grill.Ticket(Path('/x/a'), 'there', ['true'], 'Job one', 'waiting')
+        with self.assertRaises(KeyboardInterrupt):
+            self.grill.leave()
+        ticket.now('sending')
+        self.grill.leave()
+        ticket.drop()
+
+    def test_the_first_to_ask_goes_first(self):
+        old = self.grill.Ticket(Path('/x/a'), 'there', ['true'], 'Job one', 'waiting')
+        new = self.grill.Ticket(Path('/x/b'), 'there', ['true'], 'Job two', 'waiting')
+        self.assertEqual((self.grill.ahead(old), self.grill.ahead(new)), ('', 'Job one'))
+        old.log.close()                             # Killed without a word.
+        self.assertEqual(self.grill.ahead(new), '')
+        self.patch(self.grill, 'job', return_value='there')
+        self.patch(self.grill, 'check')
+        self.grill.run_job = mock.Mock(return_value=0)
+        code, text = self.main('run', '--name', 'Chip City loop', 'blender')       # The Grill may be free, but Job two was first.
+        self.assertEqual((code, 'Job two waits for the Grill already' in text), (1, True))
+        self.grill.run_job.assert_not_called()
+        self.assertEqual(self.main('run', '--force', '--name', 'Chip City loop', 'blender')[0], 0)
+        new.log.close()
+
+    def test_old_jobs_are_forgotten(self):
+        self.grill.KEEP = 3
+        def add(n, old, stage='done'):
+            ticket = self.grill.Ticket(Path('/x/a'), 'there', ['true'], f'Job {n}', 'waiting')
+            if stage == 'done':
+                ticket.now('done', ended=1)
+            if old:
+                os.utime(self.grill.JOBS / f'{ticket.about["id"]}.json', (1, 1))
+            return ticket
+        waits = add(0, True, 'waiting')
+        for n in range(1, 8):
+            add(n, n < 6)
+        # The newest three from before Job 7 came, Job 7, the one that still waits, and nothing else. A log goes with its job.
+        self.assertEqual(sorted(t['name'] for t in self.tickets()), ['Job 0', 'Job 4', 'Job 5', 'Job 6', 'Job 7'])
+        self.assertEqual(len(list(self.grill.JOBS.glob('*.log'))), 5)
+        waits.log.close()
+
+    def test_the_picture_is_of_what_it_made(self):
+        made = self.patch(self.grill.subprocess, 'run', return_value=SimpleNamespace(returncode=1))
+        with tempfile.TemporaryDirectory() as home:
+            for i, name in enumerate(['full/f_001.png', 'full/f_002.png', 'check/histogram.png']):
+                file = Path(home, name)
+                file.parent.mkdir(exist_ok=True)
+                file.write_text('x')
+                os.utime(file, (i + 1, i + 1))
+            ticket = self.grill.Ticket(Path(home), 'there', ['true'], 'Job one', 'waiting')
+            ticket.picture(['full/f_001.png', 'full/f_002.png', 'check/histogram.png'])
+            self.assertIn(f'{home}/full/f_002.png', made.call_args[0][0])
+            ticket.log.close()
+
+    def test_a_job_that_waited_keeps_its_ticket(self):
+        self.reserved()
+        self.patch(self.grill.time, 'sleep')
+        self.patch(self.grill, 'check', side_effect=[self.grill.Busy('busy'), None, None])
+        self.assertEqual(self.main('run', '--wait', 'train')[0], 0)
+        [ticket] = self.tickets()
+        self.assertEqual(ticket['stage'], 'done')
+        self.assertLessEqual(ticket['asked'], ticket['started'])
+
+    def test_ticket_carries_the_name(self):
+        self.grill.Ticket(Path('/x/machine'), 'there', ['true'], 'Egg in a pan loop').now('done', ended=1)
+        self.assertEqual(self.tickets()[0]['name'], 'Egg in a pan loop')
 
     def test_unwritable_state_does_not_stop_a_job(self):
         self.reserved()

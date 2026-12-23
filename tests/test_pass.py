@@ -1,5 +1,5 @@
 """Run: python3 tests/test_pass.py   Talks to no machine but this one."""
-import fcntl, importlib.machinery, importlib.util, io, json, ssl, subprocess, sys, tempfile, threading, time, unittest
+import fcntl, importlib.machinery, importlib.util, io, json, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -33,6 +33,8 @@ class Base(unittest.TestCase):
         self.app.grill.JOBS = self.home / 'jobs'
         self.app.grill.JOBS.mkdir()
         self.app.KITCHEN = self.home / 'kitchen.json'
+        self.app.CLAUDE = self.home / 'claude.json'
+        self.app.LEFT = self.home / 'left.json'
 
     def main(self, *args):
         out = io.StringIO()
@@ -83,6 +85,40 @@ class Jobs(Base):
         job = self.one()
         self.assertEqual((job['label'], job['detail'], job['fraction']), ('0:30 of 2:00', '2.5× real time', .25))
 
+    def test_video_shows_the_moment_it_got_to(self):
+        self.held(['ffmpeg', '-i', './clips/in.mov', 'out.mp4'], 'frame=9 time=00:00:37.00 speed=2x\r')
+        self.assertEqual(self.one()['image'], 'in.mov at 30 s')
+        self.app.remote = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=b'\xff\xd8x'))
+        self.assertEqual(self.main('preview', '20261223-010203-000001-1')[0], 0)
+        self.assertIn(r'-ss 30 -i "%USERPROFILE%\jobs\film-abc123\clips\in.mov"', self.app.remote.call_args[0][0])
+        self.assertTrue(self.one()['preview'].endswith('.jpg'))
+
+    def test_video_from_outside_the_job_has_no_picture(self):
+        job = {'there': r'jobs\film-abc123'}
+        for source in [r'C:\secret.mov', '../other/in.mov', 'frame_%04d.png', 'https://x.test/a.mp4', r'\\nas\in.mov']:
+            self.assertEqual(self.app.newest(job, {'source': source, 'at': 30}), (None, None, ''), source)
+
+    def test_blender_inside_a_script_is_a_render(self):
+        self.held(['cmd', '/c', 'film.bat'], BLENDER)
+        job = self.one()
+        self.assertEqual((job['kind'], job['label'], job['image']), ('render', 'Frame 2 of 4', 'f_0001.png'))
+
+    def test_finished_job_keeps_its_own_picture(self):
+        (self.home / 'out').mkdir()
+        (self.home / 'out/f_0001.png').write_text('made again by a later job')
+        self.job(['blender', '-a'], BLENDER, stage='done', ended=1, picture='f_0004.png')
+        shot = self.app.grill.JOBS / '20261223-010203-000001-1.jpg'
+        shot.write_text('jpeg')
+        job = self.one()
+        self.assertEqual((job['image'], job['preview']), ('f_0004.png', str(shot)))
+        self.assertNotIn('picture', job)
+
+    def test_finished_exr_is_not_a_picture(self):
+        (self.home / 'out').mkdir()
+        (self.home / 'out/f_0001.exr').write_text('x')
+        self.job(['blender', '-a'], BLENDER.replace('.png', '.exr'), stage='done', ended=1)
+        self.assertEqual(self.one()['preview'], '')
+
     def test_training(self):
         self.held(['uv', 'run', 'train.py'], 'Epoch 3/10\n 50%|#####     | 5/10 [00:05<00:05, 1.0it/s]')
         job = self.one()
@@ -93,6 +129,152 @@ class Jobs(Base):
         self.held(['blender', '--python', 'r.py'], "x | Saved: 'C:\\Users\\cook\\jobs\\film-abc123\\a.png'\nx | Saved: 'C:\\Users\\cook\\jobs\\film-abc123\\b.png'\n")
         job = self.one()
         self.assertEqual((job['label'], job['image']), ('2 pictures so far', 'b.png'))
+
+    def saved(self, *names, each=10):
+        return ''.join(f"0{at * each // 60}:{at * each % 60:02}.000  render | Saved: 'C:\\Users\\cook\\jobs\\film-abc123\\{name}.exr'\n"
+                       for at, name in enumerate(names))
+
+    def test_script_that_names_its_frames_has_an_estimate(self):
+        self.held(['cmd', '/c', 'full.bat'], 'C:\\jobs>blender -b -P r.py -- 0-179 1 140 full\n' + self.saved('0000', '0001', '0002', '0003', each=20))
+        job = self.one()
+        self.assertEqual((job['label'], job['detail']), ('4 of 180 frames', '20 s a frame'))
+        self.assertAlmostEqual(job['fraction'], 4 / 180)
+        self.assertAlmostEqual(job['left'], 20 * 176)
+
+    def test_script_range_with_a_step(self):
+        self.held(['film.bat'], 'C:\\jobs>blender -b b.blend -P b.py -- render 0-285-1 1 100 film\n' + self.saved('0000', '0001', '0002', each=10))
+        out = self.app.frames(['blender', '-b', '--', '0-285-5'], '', self.saved('0000', '0005', '0010'))
+        self.assertEqual(out['steps'], [3, 58])
+        self.assertEqual(self.app.frames(['blender', '-b', '--', '0-285-5'], '', self.saved('0000', '0001')), {})
+
+    def test_script_that_skips_frames(self):
+        out = self.app.frames(['blender', '-b', '--', '10-50'], '', self.saved('f10', 'f20', 'f30'))
+        self.assertEqual((out['label'], out['left']), ('3 of 5 frames', 20))
+
+    def test_frames_that_do_not_fit_the_range_have_no_estimate(self):
+        for range, names in [('0-100', ['a', 'b']), ('0-2', ['0002', '0003']), ('0-9 0-20', ['1', '2']), ('0-9', ['3', '2']),
+                             ('0-9', ['1', '2', '5']), ('2026-12-23', ['1', '2']), ('0-9', ['1'])]:
+            self.assertEqual(self.app.frames(['blender', '-b', '--', *range.split()], '', self.saved(*names)), {}, (range, names))
+
+    def test_same_job_probably_takes_as_long_as_last_time(self):
+        self.job(['make'], '', stage='done', id='20261222-010203-000001-1', ran=1000, ended=1060)
+        self.held(['make'], 'building')
+        job = next(job for job in self.app.jobs()['jobs'] if job['stage'] == 'running')
+        self.assertEqual(job['detail'], 'Took 60 s last time')
+        self.assertAlmostEqual(job['left'], 45, delta=2)
+        self.assertEqual(job['basis'], 'last')
+        self.assertNotIn('fraction', job)               # A guess is not progress.
+
+    def test_changed_script_is_another_job(self):
+        self.job(['film.bat'], '', stage='done', id='20261222-010203-000001-1', ran=1000, ended=1060, same='a')
+        self.held(['film.bat'], 'building', same='b')
+        self.assertNotIn('left', next(job for job in self.app.jobs()['jobs'] if job['stage'] == 'running'))
+
+    def test_what_a_job_made(self):
+        for files, want in [(['./boom.blend', './s7/0170.exr', './s7/0285.exr'], '2 frames in s7/'), (['./boom.blend', './live/cube.glb'], 'cube.glb'),
+                            (['./out/a.json', './out/rack3.jpg'], 'rack3.jpg'), (['./out/a.jpg', './out/b.jpg', './x.log'], '2 pictures in out/'),
+                            (['out.mp4', 'f/0001.png', 'f/0002.png'], 'out.mp4'), (['./s/0120.exr'], 'Frame 0120.exr'), (['../../x.mp4'], ''), ([], '')]:
+            self.assertEqual(self.app.made({'folder': str(self.home), 'files': files, 'count': len(files)})[0], want)
+        many = [f'./full/{n:04}.exr' for n in range(500)]
+        self.assertEqual(self.app.made({'folder': '/x', 'files': many, 'count': 900}), ('900 frames in full/', '/x/full', many))
+
+    def test_result_that_is_gone(self):
+        self.job(['x'], '', stage='done', ended=1, files=['./a.glb'], count=1)
+        self.assertNotIn('result', self.one())
+        (self.home / 'a.glb').touch()
+        self.assertEqual(self.one()['result'], str(self.home / 'a.glb'))
+
+    def test_why_a_job_failed(self):
+        log = "Blender quit\nTraceback (most recent call last):\n  File \"x.py\", line 4\nRuntimeError: Unable to open 'C:\\Users\\cook\\jobs\\a-1\\out\\b.exr' for read\n\n"
+        self.job(['x'], log, stage='failed', ended=1, code=1)
+        self.assertEqual(self.one()['error'], "RuntimeError: Unable to open 'out\\b.exr' for read")
+        self.assertEqual(self.app.reason(['all good', 'bye']), ('', ''))
+        self.assertNotIn('began', self.one())
+
+    def test_first_error_is_kept_and_warnings_are_not_errors(self):
+        self.assertEqual(self.app.reason(['WARNING: HIPEW initialization failed: Error opening it', "KeyError: 'Roof'", 'at line 3', 'Error: script failed, file: x.py']),
+                         ('Error: script failed, file: x.py', "KeyError: 'Roof'"))
+        self.assertEqual(self.app.reason(['WARNING: HIPEW initialization failed: Error opening it']), ('', ''))
+
+    def test_long_logs_are_read_whole(self):
+        pad = 'x' * 99 + '\n'
+        self.held(['x'], ''.join(f'loss: {n}.0\n' + pad * 20 for n in range(200, 0, -1)))
+        self.assertGreater(self.one()['curve'][0], 190)
+        self.assertNotIn('partial', self.one())
+
+    def test_pictures_are_counted_over_the_whole_log(self):
+        pad = 'x' * 99 + '\n'
+        self.held(['blender', '-P', 'a.py'], ''.join(f"Saved: 'C:\\Users\\cook\\jobs\\film-abc123\\{n}a.png'\n" + pad * 30 for n in range(150)))
+        self.assertEqual(self.one()['label'], '150 pictures so far')
+
+    def test_length_of_a_video(self):
+        for command, long, whole in [('ffmpeg -i a.mp4 b.mp4', 60, 60), ('ffmpeg -i a.mp4 -t 10 b.mp4', 60, 10), ('ffmpeg -ss 50 -i a.mp4 -t 30 b.mp4', 60, 10),
+                                     ('ffmpeg -ss 5 -to 0:20 -i a.mp4 b.mp4', 60, 15), ('ffmpeg -ss 5 -i a.mp4 -to 20 b.mp4', 60, 0), ('ffmpeg -i a.mp4 -i b.mp3 c.mp4', 60, 0),
+                                     ('ffmpeg -i a.mp4 -vf setpts=2*PTS b.mp4', 60, 0), ('ffmpeg -loop 1 -i a.png b.mp4', 1, 0), ('ffmpeg -i a.mp4 -frames:v 9 b.mp4', 60, 0)]:
+            self.assertEqual(self.app.lasts(command.split(), long), whole, command)
+
+    def test_job_past_its_last_time_has_no_estimate(self):
+        self.job(['make'], '', stage='done', id='20261222-010203-000001-1', ran=1000, ended=1005)
+        self.job(['make'], '', stage='failed', id='20261222-020203-000001-1', ran=1000, ended=1500)
+        self.held(['make'], 'building')
+        job = next(job for job in self.app.jobs()['jobs'] if job['stage'] == 'running')
+        self.assertEqual(job['detail'], 'Slower than last time (5 s)')
+        self.assertNotIn('left', job)
+
+    def test_trainers_and_builds(self):
+        for log, label, detail in [(" 45%|####      | 900/2000 [12:00<14:40,  1.25it/s]{'loss': 1.2345, 'epoch': 0.45}", '900 of 2,000', 'Loss 1.23'),
+                                   ('step 40/200 loss: 2.5', '40 of 200', 'Loss 2.5'), ('[12/80] CXX a.o\n[13/80] CXX b.o', '13 of 80', None)]:
+            out = self.app.script(['x'], '', log)
+            self.assertEqual((out['label'], out.get('detail')), (label, detail))
+        self.assertEqual(self.app.script(['x'], '', 'fetched 3/4 of https://x.test/1/2'), {})
+
+    def test_frames_can_be_counted(self):
+        self.held(['blender', '-b', 'film.blend', '-a'], BLENDER)
+        self.assertEqual(self.one()['steps'], [1, 4])
+        self.assertEqual(self.app.frames(['blender', '-b', '--', '10-50'], '', self.saved('f10', 'f20', 'f30'))['steps'], [3, 5])
+
+    def test_loss_so_far(self):
+        log = ''.join(f'step {n}/1000 loss: {1000 - n}.0\n' for n in range(1, 801))
+        curve = self.app.script(['x'], '', log)['curve']
+        self.assertEqual((len(curve), curve[0] > curve[-1]), (160, True))
+        self.assertNotIn('curve', self.app.script(['x'], '', 'loss: 2.5'))
+
+    def test_files_that_changed_since(self):
+        for name in ('a.glb', 'b.glb', *(f'f_{n:04}.png' for n in range(5))):
+            (self.home / name).write_text('x')
+        names = ['./a.glb', './b.glb', './gone.txt', *(f'./f_{n:04}.png' for n in range(5))]
+        self.job(['x'], '', stage='done', ended=time.time(), files=names, count=8, stamps=self.app.grill.stamps(self.home, names))
+        self.assertNotIn('changed', self.one())
+        (self.home / 'f_0002.png').write_text('another')
+        job = self.one()
+        self.assertEqual((job['made'], job['changed']), ('5 frames', 1))
+        said = self.app.files(job['id'])
+        self.assertEqual([(row['name'], row['count'], row['state'], row['touched']) for row in said['files']],
+                         [('a.glb', 1, 'same', 0), ('b.glb', 1, 'same', 0), ('gone.txt', 1, 'gone', 1), ('f_0000.png to f_0004.png', 5, 'changed', 1)])
+
+    def test_files_of_jobs_from_before_the_marks(self):
+        (self.home / 'a.glb').touch()
+        self.job(['x'], '', stage='done', ended=time.time() - 100, files=['./a.glb'], count=1)
+        self.assertEqual(self.one()['changed'], 1)
+
+    def test_only_a_waiting_job_leaves_the_line(self):
+        self.held(['make'], '')
+        code, said = self.main('leave', '20261223-010203-000001-1')
+        self.assertEqual(code, 1)
+        self.assertIn('has started since', said)
+
+    def test_how_long_files_take_to_come_back(self):
+        self.job(['make'], '', stage='done', id='20261222-010203-000001-1', ran=1000, ended=1060, computed=1048)
+        self.held(['make'], '')
+        self.assertEqual(self.app.jobs()['jobs'][0]['back'], 12)
+
+    def test_waiting_jobs(self):
+        self.job(['make'], '', stage='done', id='20261222-010203-000001-1', ran=1000, ended=1060)
+        self.job(['make'], '', stage='waiting', id='20261223-010204-000001-1')      # It gave up.
+        self.held(['make'], '', stage='waiting')
+        rows = self.app.jobs()['jobs']
+        self.assertEqual([(job['id'], job['stage'], job.get('usual')) for job in rows],
+                         [('20261223-010203-000001-1', 'waiting', 60), ('20261222-010203-000001-1', 'done', None)])
 
     def test_silent_script(self):
         self.held(['python', 'x.py'], '')
@@ -128,7 +310,7 @@ loader = importlib.machinery.SourceFileLoader('g', {str(ROOT / 'bin/cook-grill')
 g = importlib.util.module_from_spec(importlib.util.spec_from_loader('g', loader)); loader.exec_module(g)
 g.JOBS = pathlib.Path({str(self.app.grill.JOBS)!r}); g.BATCH_SSH = ['sh', '-c', 'printf R; echo 40%\\\\|; exec sleep 30', 'sh']
 g.check = g.send = g.tell = lambda *a, **k: None
-sys.exit(g.main(['run', 'python', 'x.py']))"""
+sys.exit(g.main(['run', '--name', 'Count to ten', 'python', 'x.py']))"""
         proc = subprocess.Popen([sys.executable, '-B', '-c', script], cwd=self.home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(proc.kill)
         end = time.time() + 10
@@ -148,13 +330,22 @@ class Grill(Base):
         self.app.remote.assert_not_called()
 
     def test_reading(self):
-        said = {'gpu': 'NVIDIA GeForce RTX 3060, 9000, 12288, 97, 71, 164.2, 170.00, [N/A]\n', 'apps': 'C:\\Program Files\\Blender 5.3\\blender.exe\n[Insufficient Permissions]\n', 'cpu': .1, 'memory': [1, 2], 'disk': [1, 2], 'up': 5}
+        said = {'held': 'film-abc123', 'gpu': 'NVIDIA GeForce RTX 3060, 9000, 12288, 97, 71, 164.2, 170.00, [N/A]\n', 'apps': 'C:\\Program Files\\Blender 5.3\\blender.exe\n[Insufficient Permissions]\n', 'cpu': .1, 'memory': [1, 2], 'disk': [1, 2], 'up': 5}
         self.app.tailnet = lambda: None
         self.app.remote = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=json.dumps(said), stderr=''))
         out = self.app.the_grill()
-        self.assertEqual((out['state'], out['gpu']['name'], out['gpu']['busy'], out['gpu']['free'], out['gpu']['fan']),
-                         ('on', 'RTX 3060', .97, False, None))
-        self.assertEqual(out['apps'], ['blender'])
+        self.assertEqual((out['state'], out['gpu']['name'], out['gpu']['busy'], out['gpu']['fan']), ('on', 'RTX 3060', .97, None))
+        self.assertEqual((out['apps'], out['free'], out['why']), (['blender'], False, 'reserved'))
+
+    def test_free_is_what_cook_grill_run_would_say(self):
+        self.app.tailnet = lambda: None
+        for held, used, apps, want in [('', '500', '', (True, '')), ('?', '500', '', (False, 'reserved')), ('', '9000', '', (False, 'game')),
+                                       ('', '500', '[Insufficient Permissions]', (False, 'apps')), (None, '500', '', (None, 'Its reservation could not be read')),
+                                       ('', '[N/A]', '', (None, 'The GPU did not answer')), ('', '500', None, (None, 'What runs on its GPU could not be read'))]:
+            said = {'held': held, 'gpu': f'NVIDIA GeForce RTX 3060, {used}, 12288, 1, 40, 20, 170, 30', 'apps': apps}
+            self.app.remote = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=json.dumps(said), stderr=''))
+            out = self.app.the_grill()
+            self.assertEqual((out['free'], out['why']), want)
 
     def test_no_answer(self):
         self.app.tailnet = lambda: {'grill': True}
@@ -221,7 +412,7 @@ class Kitchen(Base):
         out = self.app.the_kitchen()
         self.assertEqual(out['state'], 'on')
         self.assertEqual([(g['name'], g['state'], g['memory']) for g in out['guests']], [('stove', 'running', [9, 16]), ('oven', 'stopped', [0, 4])])
-        self.assertEqual([(t['name'], t['state']) for t in out['tasks']], [('Backup stove', 'running'), ('Backup oven', 'failed')])
+        self.assertEqual([(t['name'], t['state']) for t in out['tasks']], [('Backup of oven', 'failed'), ('Backup of stove', 'running')])     # Trouble first.
         self.assertEqual(out['stores'], [{'name': 'local-lvm', 'disk': [10, 100]}])
 
     def test_token_is_never_sent_to_a_stranger(self):
@@ -239,7 +430,7 @@ class Kitchen(Base):
         self.known()
         about = json.loads(self.app.KITCHEN.read_text())
         self.app.KITCHEN.write_text(json.dumps({**about, 'port': 1}))
-        self.assertEqual(self.app.the_kitchen(), {'state': 'silent', 'note': 'It did not answer'})
+        self.assertEqual({**self.app.the_kitchen(), 'link': ''}, {'state': 'silent', 'note': 'It did not answer', 'link': ''})
         self.app.tailnet = lambda: {'127': False}
         self.assertEqual(self.app.the_kitchen()['state'], 'off')
 
@@ -278,25 +469,195 @@ class Here(Base):
             self.assertEqual(got and (got['percent'], got['plugged'], got['left']), want)
 
     def test_last_good_backup(self):
-        tasks = [{'type': 'vzdump', 'endtime': 5, 'status': 'OK'}, {'type': 'vzdump', 'endtime': 9, 'status': 'no space'},
-                 {'type': 'qmstart', 'endtime': 8, 'status': 'OK'}, {'type': 'vzdump', 'starttime': 9}]
-        self.assertEqual(self.app.backup(tasks), 5)
-        self.assertIsNone(self.app.backup([]))
+        tasks = [{'type': 'vzdump', 'id': '100', 'endtime': 5, 'status': 'OK'}, {'type': 'vzdump', 'id': '100', 'endtime': 9, 'status': 'no space'},
+                 {'type': 'qmstart', 'id': '100', 'starttime': 7, 'endtime': 8, 'status': 'OK'}, {'type': 'vzdump', 'id': '', 'endtime': 7, 'status': 'OK'}, {'type': 'vzdump', 'id': '100', 'starttime': 9}]
+        self.assertEqual((self.app.backup(tasks, '100'), self.app.backup(tasks, '102')), (5, None))
+        self.assertEqual(self.app.latest(tasks, [{'vmid': 100, 'name': 'stove'}]), {'name': 'Start stove', 'at': 8, 'took': 1})
+        self.assertIsNone(self.app.latest([], []))
+
+    def test_memory_in_use(self):
+        said = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages wired down: 3.\nPages purgeable: 1.\nAnonymous pages: 10.\nPages occupied by compressor: 2.\n'
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(stdout=said)):
+            self.assertEqual(self.app.ram()[0], 14 * 16384)
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(stdout='')):
+            self.assertIsNone(self.app.ram())
 
     def test_unsaved_leaves_out_what_is_safe(self):
         items = [{'path': '~/Developer/a', 'safe': True, 'state': 'on GitHub', 'used': 3},
                  {'path': '~/Developer/b', 'safe': False, 'state': '1 uncommitted file', 'used': 1},
-                 {'path': '~/Developer/c', 'safe': False, 'state': 'only here', 'used': 2}]
+                 {'path': '~/Developer/c', 'safe': False, 'state': 'only here', 'used': 2},
+                 {'path': '~/Developer/d', 'safe': False, 'state': '2 uncommitted files, 1 unpushed commit', 'used': 1}]
         with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps({'items': items}))):
-            self.assertEqual([item['name'] for item in self.app.unsaved()['items']], ['c', 'b'])
+            out = self.app.unsaved()
+        self.assertEqual(([item['name'] for item in out['items']], out['checked']), (['c', 'd', 'b'], 4))
+
+    def test_history(self):
+        for at in (1000, 9000, 9005, 9020):
+            with mock.patch.object(self.app.time, 'time', return_value=at):
+                self.app.remember('grill', .51234, None, 118)
+        with open(self.app.past() / 'grill.jsonl', 'a') as file:
+            file.write('[90\n')
+        self.assertEqual(self.app.history(9030), {'grill': [[9000, .512, None, 118], [9020, .512, None, 118]], 'counter': []})
+
+    def test_history_does_not_grow_for_ever(self):
+        self.app.past().mkdir()
+        file = self.app.past() / 'grill.jsonl'
+        file.write_text('[1, 0.5, 40, 20.0]\n' * 30000)
+        self.app.remember('grill', 1)
+        self.assertEqual(len(file.read_text().splitlines()), 3000)
+        self.app.grill.JOBS = Path('/dev/null/jobs')
+        self.app.remember('grill', 1)
+
+    def test_agents(self):
+        self.app.T3 = self.home / 'none.sqlite'
+        self.assertEqual(self.app.agents(), {'working': None, 'unread': [], 'recent': []})
+        self.app.T3 = self.home / 't3.sqlite'
+        now = time.time()
+        when = lambda ago: self.app.datetime.fromtimestamp(now - ago, self.app.timezone.utc).isoformat().replace('+00:00', 'Z')
+        with self.app.contextlib.closing(sqlite3.connect(self.app.T3)) as book:
+            book.executescript('''CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, archived_at, deleted_at, payload_json);
+                CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, completed_at, payload_json);
+                CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status, runtime_request_id);
+                CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, updated_at, payload_json);
+                CREATE TABLE projection_projects (project_id, title); INSERT INTO projection_projects VALUES ('p', 'CookOS');
+                INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('asks', 'resolved', 'r1'), ('asks', 'pending', 'r2'), ('asks', 'resolved', 'r3'), ('works', 'resolved', 'r4')''')
+            for id, status, seen, by in [('works', 'running', 5, 'user'), ('asks', 'running', 5, 'user'), ('unread', 'completed', 90, 'user'),
+                                         ('read', 'completed', 5, 'user'), ('helper', 'completed', 900, 'agent'), ('stopped', 'interrupted', 900, 'user'), ('broke', 'failed', 5, 'user')]:
+                book.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, "p", ?, ?, NULL, NULL, ?)',
+                             (id, id.title(), when(1), json.dumps({'createdBy': by, 'lastVisitedAt': when(seen), 'modelSelection': {'model': 'gpt-6.2-sol'},
+                                                                         **({'group': {'id': 'g', 'name': 'CookOS', 'icon': {'kind': 'lucide', 'name': 'chef-hat', 'color': 'orange'}}} if id == 'works' else {})})))
+                book.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 1, "completed", ?, ?, "{}")', (id + '1', id, when(800), when(700)))
+                book.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 2, ?, ?, ?, ?)', (id + '2', id, status, when(60), None if status == 'running' else when(30),
+                             json.dumps({'modelSelection': {'model': 'claude-opus-5-6'}})))
+            for thread, ordinal, kind, about in [('works', 1, 'assistant_message', {'text': 'The **graph** is fixed. Next is the rest.\nMore'}), ('works', 2, 'command_execution', {}),
+                                                 ('broke', 1, 'error', {'failure': {'message': 'Out of credit.'}}),
+                                                 ('read', 1, 'assistant_message', {'text': 'Done. You need to restart the Mac once. You need to sign in again too.'}),
+                                                 ('asks', 1, 'user_input_request', {'requestId': 'r1', 'questions': [{'question': 'An old one?'}]}),
+                                                 ('asks', 2, 'user_input_request', {'requestId': 'r2', 'questions': [{'question': 'Which one? Both work.'}]}),
+                                                 ('asks', 3, 'user_input_request', {'requestId': 'r3', 'questions': [{'question': 'A newer one?'}]})]:
+                book.execute('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?)', (thread, thread + '2', ordinal, kind, when(3), json.dumps(about)))
+            book.commit()
+        said = self.app.agents()
+        self.assertEqual([(row['state'], row['said'], row['question']) for row in said['working']], [('asks', '', 'Which one? Both work.'), ('running', 'The graph is fixed. Next is the rest. More', '')])
+        self.assertEqual((said['working'][1]['act'], said['working'][1]['whole'][:9]), ('Ran a command', 'The **gra'))
+        self.assertEqual([(row['id'], row['why']) for row in said['recent'] if row['failed']], [('broke', 'Out of credit.')])
+        self.assertAlmostEqual(said['working'][1]['moved'], now - 3, delta=1)
+        group = {'name': 'CookOS', 'icon': 'chef-hat', 'color': 'orange'}
+        self.assertEqual(self.app.senders({'works', 'read', 'gone'}), {'works': {'by': 'Works', 'maker': 'openai', 'group': group}, 'read': {'by': 'Read', 'maker': 'openai', 'group': None}})
+        self.assertEqual([(row['maker'], row['group']) for row in said['working']], [('claude', None), ('claude', group)])     # The model of its newest run.
+        self.assertEqual({(row['maker'], row['group']) for row in said['owed']}, {('claude', None)})
+        self.assertEqual([(row['id'], row['asks'], row['project'], row['model']) for row in said['working']],
+                         [('asks', True, 'CookOS', 'Opus 5.6'), ('works', False, 'CookOS', 'Opus 5.6')])
+        self.assertAlmostEqual(said['working'][1]['at'], now - 60, delta=1)
+        self.assertEqual([row['id'] for row in said['unread']], ['unread'])
+        self.assertEqual({row['id'] for row in said['recent']}, {'unread', 'read', 'broke'})
+
+        # What is left stays when the thread gets old, when its agent goes on and when the user writes there, until the thread is archived.
+        left = lambda: [(row['text'], row['title'], row['answered']) for row in self.app.agents()['owed']]
+        both = [('You need to restart the Mac once.', 'Read', False), ('You need to sign in again too.', 'Read', False)]
+        self.assertEqual(sorted(left()), both)
+        ids = {row['id'] for row in self.app.agents()['owed']}
+        def tell(*what):
+            with self.app.contextlib.closing(sqlite3.connect(self.app.T3)) as book:
+                book.execute(*what)
+                book.commit()
+        tell('UPDATE orchestration_v2_projection_threads SET updated_at = ? WHERE thread_id = "read"', (when(9 * 86400),))
+        self.assertEqual((sorted(left()), {row['id'] for row in self.app.agents()['owed']}), (both, ids))
+        tell('INSERT INTO orchestration_v2_projection_runs VALUES ("read3", "read", 3, "running", ?, NULL, "{}")', (when(2),))
+        self.assertEqual(sorted(left()), both)
+        tell('INSERT INTO orchestration_v2_projection_turn_items VALUES ("read", "read3", 9, "user_message", ?, ?)', (when(2), json.dumps({'text': 'Did that.'})))
+        self.assertEqual([row[2] for row in left()], [True, True])
+        tell('UPDATE orchestration_v2_projection_threads SET archived_at = ? WHERE thread_id = "read"', (when(1),))
+        self.assertEqual(left(), [])
+
+    def test_what_an_agent_left_for_you(self):
+        for text, want in [('Merged.\n\nTwo are open, and both need something from you:\n\n- **a #3:** it needs a test build.\n- **b #1:** play the arena.\n\nDone.', ['A #3: it needs a test build.', 'B #1: play the arena.']),
+                           ("**One thing needs you:** the Grill's thread waits for approval.", ["The Grill's thread waits for approval."]),
+                           ('All good. You need to restart the Mac once.', ['You need to restart the Mac once.']),
+                           ("Nothing needs you. You don't need to do anything. If you want it, you need to ask.", []), ('## What you need to do\n\nRest.', []),
+                           ('It says "No jobs yet" until you send one.', [])]:
+            self.assertEqual(self.app.handed(text), want, text)
+
+    def test_what_an_agent_does(self):
+        for kind, about, want in [('file_change', {'fileName': '/a/b/cook-pass'}, 'Edited cook-pass'), ('dynamic_tool', {'toolName': 'Read', 'title': 'Read /a/b.swift'}, 'Read b.swift'),
+                                  ('command_execution', {'input': 'cd ~/x; S=/y/z\nswiftc -O a.swift', 'status': 'running'}, 'Runs swiftc -O a.swift'),
+                                  ('command_execution', {'input': "cd /x && python3 - <<'E'\nprint(1)"}, 'Ran python3'), ('dynamic_tool', {'toolName': 'mcp__t3-code__task_status'}, 'Used task status'),
+                                  ('subagent', {'title': 'Review it'}, 'Asked a helper: Review it')]:
+            self.assertEqual(self.app.action(kind, about), want)
+
+    def test_model_names(self):
+        for name, said in [('gpt-6.3-astra', 'GPT 6.3 Astra'), ('claude-opus-5-6', 'Opus 5.6'), ('opencode-go/glm-5.3', 'GLM 5.3'), ('gemini-4-neon', 'Gemini 4 Neon'), (None, '')]:
+            self.assertEqual(self.app.model(name), said)
+
+    def test_whose_model(self):
+        for name, whose in [('claude-opus-5-6', 'claude'), ('gpt-6.3-astra', 'openai'), ('gemini-4-neon', 'gemini'), ('opencode-go/deepseek-v4.1-flash', 'deepseek'), ('opencode/big-pickle', ''), (None, '')]:
+            self.assertEqual(self.app.maker(name), whose)
+        for kept in (None, 'no', '[]', '{}', '{"name": ""}'):
+            self.assertIsNone(self.app.group(kept), kept)
+        self.assertEqual(self.app.group('{"name": "Mine", "icon": null}'), {'name': 'Mine', 'icon': '', 'color': ''})
+
+    def test_newest_commit(self):
+        def log(project, *lines):
+            path = self.home / 'Developer' / project / '.git/logs/HEAD'
+            path.parent.mkdir(parents=True)
+            path.write_text(''.join(f'0 1 A B <a@b.c> {at} -0500\t{what}\n' for at, what in lines))
+        self.assertIsNone(self.app.commit(self.home))
+        log('old', (100, 'commit: First'))
+        log('new', (200, 'commit (amend): Fix it: now'), (300, 'checkout: moving from a to b'))
+        said = self.app.commit(self.home)
+        self.assertEqual((said['at'], said['title'], said['repo']), (200, 'Fix it: now', 'new'))
+        log('old/.git/worktrees/t3-1', (400, 'commit: From a worktree'))      # Agents work in these.
+        path = self.home / 'Developer/old/.git/worktrees/t3-1'
+        (path / '.git/logs').rename(path / 'logs')
+        said = self.app.commit(self.home)
+        self.assertEqual((said['title'], said['repo'], said['path']), ('From a worktree', 'old', str(self.home / 'Developer/old')))
+
+    def test_pull_requests(self):
+        def pull(number, merged=None, draft=False, checks=None, review=None, merges='MERGEABLE', state='CLEAN'):
+            return {'repository': {'name': 'x'}, 'title': 't', 'number': number, 'url': 'u', 'isDraft': draft, 'mergedAt': merged, 'mergeable': merges, 'mergeStateStatus': state, 'reviewDecision': review,
+                    'commits': {'nodes': [{'commit': {'statusCheckRollup': checks and {'state': checks}}}]}}
+        open = [pull(1), pull(2, checks='FAILURE'), pull(3, checks='SUCCESS'), pull(4, review='CHANGES_REQUESTED', checks='SUCCESS'), pull(5, merges='CONFLICTING'),
+                pull(6, draft=True, checks='SUCCESS'), pull(7, checks='PENDING', review='APPROVED', state='UNSTABLE'), pull(8, review='APPROVED'),
+                pull(9, checks='SUCCESS', review='REVIEW_REQUIRED', state='BLOCKED'), pull(10, checks='SUCCESS', state='BEHIND')]
+        said = {'data': {'open': {'issueCount': 40, 'nodes': open}, 'merged': {'nodes': [pull(20, '2026-12-23T10:00:00Z'), pull(21, '2026-12-22T10:00:00Z')]}}}
+        self.app.USAGE_DASH = 'http://127.0.0.1:1'
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(said))):
+            out = self.app.sous()
+        self.assertEqual((out['open'], out['merged']['number'], out['pulls'][0]['closed']), (40, 20, 0))
+        self.assertEqual([(row['number'], row['needs']) for row in out['pulls'] if row['needs']], [(2, 'Checks failed'), (4, 'Changes requested'), (5, 'Has conflicts')])
+        self.assertEqual([row['number'] for row in out['pulls'] if row['ready']], [3, 8])       # Not one that waits for a check or a review.
+        self.assertEqual([row['state'] for row in out['pulls']][6:], ['Approved, checks running, no conflicts', 'Approved, no checks, no conflicts',
+                                                                      'Needs a review, checks passed, GitHub blocks the merge', 'No review, checks passed, behind its base branch'])
+
+    def test_claude_limits_are_what_claude_code_was_told(self):
+        now = self.app.moment('2026-12-23T17:46:00Z')
+        kept = {'fetchedAtMs': (now - 60) * 1000, 'utilization': {'limits': [
+            {'kind': 'session', 'group': 'session', 'percent': 35, 'percent_precise': 34.1, 'resets_at': '2026-12-23T22:00:00+00:00', 'scope': None},
+            {'kind': 'weekly_all', 'group': 'weekly', 'percent': 81, 'resets_at': '2026-12-24T18:00:00+00:00', 'scope': None},
+            {'kind': 'weekly_scoped', 'group': 'weekly', 'percent': 5, 'resets_at': None, 'scope': {'model': {'display_name': 'Fable'}}}]}}
+        self.app.CLAUDE.write_text(json.dumps({'cachedUsageUtilization': kept, 'oauthAccount': 'x'}))
+        self.assertEqual([(row['window'], row['percent'], row['exact']) for row in self.app.claude(now)], [('5-hour', 34.1, True), ('Weekly', 81, True), ('Weekly Fable', 5, True)])
+        later = self.app.claude(now + 5 * 3600)
+        self.assertEqual([(row['percent'], row['exact']) for row in later], [(None, False), (81, False), (5, False)])      # The first has started again.
+        self.app.CLAUDE.write_text('{}')
+        self.assertEqual([row['percent'] for row in self.app.claude(now)], [None])
 
     def test_sous_without_its_helpers(self):
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
         with mock.patch.object(self.app.subprocess, 'run', side_effect=FileNotFoundError):
-            self.assertEqual(self.app.sous(), {'limits': None, 'pulls': None})
+            out = self.app.sous()
+        self.assertEqual(([row['percent'] for row in out['limits']], out['pulls'], out['merged']), ([None], None, None))
+        self.assertIn('is not running', out['why'])
+        with mock.patch.object(self.app.subprocess, 'run', side_effect=FileNotFoundError), mock.patch.object(self.app.urllib.request, 'urlopen', side_effect=TimeoutError):
+            self.assertIn('did not answer', self.app.sous()['why'])
 
 
 class Usage(Base):
+    def test_a_limit_that_started_again_is_unknown(self):
+        for ends, at, want in [(2000, 990, (40, True)), (900, 990, (None, True)), (2000, 100, (40, False))]:
+            said = self.app.limit({'id': 'codex', 'name': 'Codex'}, {'id': 'w', 'label': 'Weekly', 'percent': 40, 'resetAt': ends * 1000, 'updatedAt': at * 1000}, now=1000)
+            self.assertEqual((said['percent'], said['exact']), want)
+
     def test_usage(self):
         self.assertEqual(self.main('--help')[0], 0)
         self.assertEqual(self.main('nonsense')[0], 2)

@@ -8,29 +8,79 @@ struct Job: Decodable, Identifiable, Equatable {
     let id, name, folder, stage, kind: String
     let command: [String]
     let started: Double
-    var ran, ended, fraction, left: Double?
+    var ran, ended, fraction, left, usual: Double?
     var code, count: Int?
+    /// How many of its frames are done, and how many there are.
+    var steps: [Int]?
+    /// The loss of a model in training, oldest first.
+    var curve: [Double]?
     var label, detail, last, error, image, preview: String?
+    /// What it made in a few words, where that is, where a running job puts its pictures, and the agent that sent it.
+    var made, result, into, by, thread: String?
+    /// Whose model that agent uses, and the sidebar group it is in.
+    var maker: String?
+    var group: ThreadGroup?
+    /// A mark that two runs share when they do exactly the same thing.
+    var same: String?
+    /// The step it failed in, and what its finish time is based on: its own progress, or how long it took last time.
+    var during, basis: String?
+    /// Seconds a frame takes, how long it has printed nothing, and the newest loss.
+    var each, quiet, loss: Double?
+    /// How many of its files something else has written over since, when, and how many are gone.
+    var changed, gone: Int?
+    var since: Double?
+    /// Seconds its files took to come back last time.
+    var back: Double?
+    /// Which frame the picture shows, and the first error when the last one came from it.
+    var shows, began: String?
+    /// How many files `made` is about.
+    var among: Int?
+    /// How many other files came back, and how many of those are not as they were.
+    var others, touched: Int?
+    /// The graph of the loss leaves out the start of the run.
+    var partial: Bool?
+    /// Its files are here, but the connection broke before the Grill said how the program ended.
+    var unsure: Bool { stage == "failed" && during == "returning" && (count ?? 0) > 0 }
+    /// What became of them, in two words, or nil when they are all still as this job made them.
+    var fate: String? {
+        if let gone, let among { return gone >= among ? "deleted since" : "\(gone) of \(among) deleted" }
+        guard let changed, let among else { return nil }
+        return changed >= among ? "replaced since" : "\(changed) of \(among) replaced"
+    }
+    /// The error to act on.
+    var why: String { began ?? error?.components(separatedBy: "\n")[0] ?? "" }
 
     var active: Bool { ["sending", "running", "returning"].contains(stage) }
+    var waiting: Bool { stage == "waiting" }
+    var over: Bool { !active && !waiting }
     var bad: Bool { stage == "failed" || stage == "lost" }
+    var guess: Bool { basis == "last" }
     var log: URL { Pass.jobs.appendingPathComponent("\(id).log") }
-    var line: String { command.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ") }
+    var line: String { command.map(Say.quoted).joined(separator: " ") }
+}
+
+/// What a job brought back, and what became of it. Numbered files are one row.
+struct Files: Decodable {
+    struct Row: Decodable, Identifiable { let name, state: String; let count, touched: Int; var at: Double?; var id: String { name } }
+    let files: [Row]
+    let more: Int
 }
 
 struct Jobs: Decodable { let jobs: [Job] }
 
 struct GPU: Decodable {
     let name: String
-    let memory: [Double]
-    let busy: Double
-    let free: Bool
-    var heat, watts, limit, fan: Double?
+    var memory: [Double]?
+    var busy, heat, watts, limit, fan: Double?
 }
 
 struct Grill: Decodable {
     let state: String
     var note: String?
+    /// Whether `cook grill run` would start a job now, by the same checks. nil when that cannot be known.
+    var free: Bool?
+    /// Why not: reserved, apps, game, or a sentence.
+    var why: String?
     var gpu: GPU?
     var apps: [String]?
     var left: Double?
@@ -45,31 +95,41 @@ struct Kitchen: Decodable {
         let name, state: String
         let cpu, cores, disk, up: Double
         let memory: [Double]
+        var backup: Double?
+        /// Two days without one. When Proxmox lists none at all, nobody knows.
+        var overdue: Bool { backup.map { Date().timeIntervalSince1970 - $0 > 172_800 } ?? false }
     }
+    struct Latest: Decodable { let name: String; let at, took: Double }
     struct Store: Decodable { let name: String; let disk: [Double] }
-    struct Task: Decodable, Identifiable { let id, name, state, note: String; let started: Double }
+    struct Task: Decodable, Identifiable { let id, name, state, note: String; let started: Double; var ended: Double? }
     let state: String
-    var note: String?
+    var note, link: String?
     var nodes: [Node]?
     var guests: [Guest]?
     var stores: [Store]?
     var tasks: [Task]?
-    var backup: Double?
+    var latest: Latest?
 }
 
 struct Counter: Decodable {
-    struct Disk: Decodable { let free, total: String; let used_percent: Double }
+    struct Disk: Decodable {
+        let free, total: String
+        let used_percent: Double
+        var short: Bool { used_percent >= 85 || Say.gigabytes(free) ?? 99 < 25 }
+    }
     struct Peer: Decodable, Identifiable { let name, os, state: String; let online, sometimes_on: Bool; var id: String { name } }
     struct Session: Decodable, Identifiable { let name: String; let windows: Int; let attached: Bool; var id: String { name } }
     struct Battery: Decodable { let percent: Double; let plugged: Bool; var left: String? }
+    struct Commit: Decodable { let title, repo, path: String; let at: Double }
     let cores: Double
+    var ram: [Double]?
     var battery: Battery?
-    let load, uptime, memory: String
+    var commit: Commit?
+    let load, uptime: String
     let disk: Disk
     let tailscale: [Peer]
     let tmux: [Session]
 
-    var memoryFree: Double? { memory.split(separator: "%").first.flatMap { Double($0) } }
     var loadNow: Double? { load.split(whereSeparator: { $0 == " " || $0 == "," }).first.flatMap { Double($0) } }
 }
 
@@ -77,24 +137,134 @@ struct Counter: Decodable {
 struct Unsaved: Decodable {
     struct Item: Decodable, Identifiable { let name, path, state: String; var id: String { path } }
     let items: [Item]
+    var checked: Int?
+    var at: Double?
 }
 
 struct Sous: Decodable {
-    struct Limit: Decodable, Identifiable { let id, who, window: String; let percent: Double; var resets: Double?; let exact: Bool }
-    struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; var id: String { url } }
+    struct Limit: Decodable, Identifiable {
+        let id, who, window: String
+        let given, ends: Double?
+        let exact: Bool
+        enum CodingKeys: String, CodingKey { case id, who, window, exact, at, given = "percent", ends = "resets" }
+        /// It has started again since this answer, so the old number says nothing.
+        private var past: Bool { ends.map { $0 <= Date().timeIntervalSince1970 } ?? false }
+        /// How much is used. nil when its provider did not say.
+        var percent: Double? { past ? nil : given }
+        var resets: Double? { past ? nil : ends }
+        /// When its provider said so, if that is known.
+        var at: Double?
+        /// What is left, rounded once, here, so the number, its color and its warning always agree. Nothing is left only when all of it is used.
+        var left: Int? { percent.map { $0 >= 100 ? 0 : max(1, Int((100 - $0).rounded())) } }
+        var low: Bool { left.map { $0 <= 20 } ?? false }
+        var span: String { window.isEmpty ? "" : window.lowercased().replacingOccurrences(of: "rolling ", with: "") }
+        var name: String { span.isEmpty ? who : "\(who), \(span)" }
+        var amount: String { left.map { (exact ? "" : "~") + "\($0)%" } ?? "Unknown" }
+        /// "~18% left this week" in as few words as there are: "weekly ~18% left".
+        var brief: String {
+            let when = resets.flatMap(Say.reset).map { ", resets \($0)" } ?? ""
+            return "\(span) \(left == 0 ? exact ? "used up" : "probably used up" : "\(amount) left")\(when)"
+        }
+    }
+    struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; let closed: Double; var needs, state: String?; var ready: Bool?; var id: String { url } }
     var limits: [Limit]?
+    /// Why there are no limits.
+    var why: String?
     var pulls: [Pull]?
+    var open: Int?
+    var merged: Pull?
 }
 
-struct Sample: Identifiable {
+/// What the agents in T3 Code are doing. `working` is nil when T3 Code cannot be read.
+struct Agents: Decodable {
+    struct Thread: Decodable, Identifiable {
+        let id, title, project, model: String
+        let helper, asks, failed: Bool
+        let at: Double
+        /// asks, waiting, starting or running. Then its question, and whose helper it is.
+        var state, question, parent: String?
+        var maker: String?
+        var group: ThreadGroup?
+        /// The last thing it said, on one line and as it wrote it, what the user asked for, what it does now, and where it is in its plan.
+        var said, whole, asked_for, act, step: String?
+        var act_at, said_at: Double?
+        /// What it left for the user to do, in its own words.
+        var left: [String]?
+        /// What ended its work, if that was an error.
+        var why: String?
+        /// It works now, not only later when something else is ready.
+        var active: Bool { !asks && state != "waiting" }
+        var moved: Double?
+        var place: String { project == "No project" || project.isEmpty ? "" : project }
+    }
+    var working: [Thread]?
+    let unread: [Thread]
+    /// The newest finished ones, opened or not.
+    var recent: [Thread]?
+    /// Finished ones from before those that still have something for the user to do.
+    var older: [Thread]?
+    /// One thing an agent left for the user to do. `answered`: the user wrote in that thread since, so it may be settled.
+    struct Left: Decodable, Identifiable { let id, thread, text, title: String; let at: Double; let answered: Bool; var maker: String?; var group: ThreadGroup? }
+    var owed: [Left]?
+    var last: Thread? { recent?.first { !$0.failed } }
+    var every: [Thread] {
+        var out = (working ?? []) + unread
+        for thread in (recent ?? []) + (older ?? []) where !out.contains(where: { $0.id == thread.id }) { out.append(thread) }
+        return out
+    }
+}
+
+/// What a machine said at one moment. The Grill: GPU, heat, power. The Counter: load, memory in use.
+struct Reading {
     let at: Date
-    let busy: Double
-    var id: Date { at }
+    let values: [Double?]
+}
+
+/// Something the user should know about, and where to go for it.
+struct Matter: Identifiable {
+    enum Go { case job(String), link(URL), agent(String), none }
+    /// Worst first: a question holds up an agent, a failure means work is missing, and room that runs out can wait a little.
+    /// Between them is what an agent left for the user to do.
+    enum Rank: Int { case question, failure, left, problem, room, ready }
+    let id, title, note: String
+    let rank: Rank
+    var go = Go.none
+    /// The same in two or three words, for the plate of the machine it is about.
+    var short = ""
+    /// A failed job the user can put aside.
+    var dismiss = false
+    var color: Color { rank == .failure ? Ink.fail : rank == .ready ? Ink.calm : Ink.look }
 }
 
 enum Pass {
     static let jobs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/cookos/jobs")
     static let window = "pass"
+    /// An empty toolbar brings the window's buttons down to the height of the headline.
+    @MainActor static func settle() {
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.identifier?.rawValue.hasPrefix(Pass.window) == true && window.toolbar == nil {
+                window.toolbar = NSToolbar()
+                window.toolbarStyle = .unifiedCompact
+                window.titlebarSeparatorStyle = .none
+            }
+        }
+    }
+
+    /// The same as clicking the app in the Dock, which brings back a closed window.
+    @MainActor static func front(_ what: Open?) {
+        NSWorkspace.shared.open(Bundle.main.bundleURL)
+        if let what { PassModel.shared.open = what }
+    }
+
+    static func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+
+    /// T3 Code, where the agents are. It has no link to one thread.
+    static func agents() {
+        for id in ["com.t3tools.t3code"] {
+            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { NSWorkspace.shared.open(app); return }
+        }
+    }
+    static let usage = URL(string: "http://127.0.0.1:4317")!
 
     /// Run one of the CookOS commands this app carries.
     static func run(_ name: String, _ args: [String]) async -> (code: Int32, out: Data, error: String) {
@@ -125,31 +295,49 @@ enum Pass {
 
 @MainActor
 final class PassModel: ObservableObject {
+    static let shared = PassModel()
+    @Published var open: Open?
+    /// The part of the page to go to.
+    @Published var jump: Place?
     @Published var jobs: [Job]?
     @Published var grill: Grill?
     @Published var kitchen: Kitchen?
     @Published var counter: Counter?
     @Published var unsaved: Unsaved?
     @Published var sous: Sous?
-    @Published var history: [Sample] = []
+    @Published var agents: Agents?
+    @Published var past: [String: [Reading]] = [:]
+    /// Failed jobs the user has dismissed.
+    @Published var seen = UserDefaults.standard.stringArray(forKey: "seen") ?? []
+    /// What was ticked or dismissed last, so a slip can be taken back.
+    @Published var undo: String?
     @Published var waking = false
     @Published var wakeNote: String?
-    @Published var trouble: String?
+    /// What went wrong with the last look at each part. The old answer stays on screen, so it has to say how old it is.
+    @Published var troubles: [String: String] = [:]
+    /// Why a job could not be stopped, for a minute.
+    @Published var refused: String?
 
+    /// When each job last got further, when it should be done, and the longest it took to get further so far.
+    private var moved: [String: (mark: String, at: Date, due: Date?, seen: Bool, gap: Double?)] = [:]
+    private var fresh: [String: Date] = [:]
     private var asked: [String: Date] = [:]
     private var busy: Set<String> = []
     private var heard: [String: Data] = [:]
     private var shown: [String: String] = [:]
     private var timer: Timer?
-    private var flame: Flame?
+    private var light: Light?
 
     var running: [Job] { (jobs ?? []).filter(\.active) }
+    /// First come, first served.
+    var waiting: [Job] { (jobs ?? []).filter(\.waiting).reversed() }
+    var over: [Job] { (jobs ?? []).filter(\.over).sorted { ($0.ended ?? 0) > ($1.ended ?? 0) } }
     /// Something is using the Grill that `cook grill run` did not send.
     var stranger: String? { running.isEmpty ? grill?.apps?.first : nil }
 
     func start() {
         guard timer == nil else { return }
-        flame = Flame()
+        light = Light()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -163,27 +351,30 @@ final class PassModel: ObservableObject {
     /// Seconds between questions. nil means do not ask.
     private func pace(_ part: String, visible: Bool) -> Double? {
         if part == "jobs" { return visible ? 2 : 10 }       // Hidden, it still drives the menu bar and notifications.
-        guard visible else { return nil }
+        if part == "history" { return heard[part] == nil ? 5 : nil }
+        if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
+        guard visible else {                                // The graphs go on while there is something to graph.
+            return ["counter": 120, "agents": 60, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
+        }
         switch part {
         case "grill":
-            guard let grill, grill.state == "on" else { return grill == nil ? 0 : 30 }
+            guard let grill, grill.state == "on" else { return grill == nil ? 0 : running.isEmpty ? 30 : 5 }
             return gaming ? 60 : 5                          // Leave a game alone.
         case "kitchen": return kitchen?.state == "on" ? 10 : 30
+        case "agents": return 4
         case "unsaved": return 600                          // Looks through every project, so not often.
-        case "sous": return 120
+        case "sous": return sous == nil || sous?.why != nil ? 20 : 120
         default: return 15
         }
     }
 
     /// Video memory in use, but neither a job of ours nor any other computing: probably a game.
-    var gaming: Bool { grill?.gpu?.free == false && running.isEmpty && grill?.apps?.isEmpty != false }
-
-    /// What the coals show, from 0 to 1.
-    var heat: Double { grill?.state == "on" ? grill?.gpu?.busy ?? 0 : 0 }
+    var gaming: Bool { grill?.why == "game" && running.isEmpty }
 
     private func tick() {
         let visible = visible
-        for part in ["jobs", "grill", "kitchen", "counter", "sous", "unsaved"] {
+        if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
+        for part in ["jobs", "history", "grill", "kitchen", "counter", "agents", "sous", "unsaved"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -199,37 +390,359 @@ final class PassModel: ObservableObject {
             do {
                 guard said.code == 0 else { throw CocoaError(.fileReadUnknown) }
                 try take(part, said.out)
-                if trouble?.hasPrefix(part) == true { trouble = nil }
+                if troubles[part] != nil { troubles[part] = nil }
             } catch {
-                trouble = "\(part): \(said.error.split(separator: "\n").last.map(String.init) ?? "gave an answer The Pass could not read")"
+                let why = said.error.split(separator: "\n").last.map(String.init) ?? "It gave an answer The Pass could not read"
+                if troubles[part] != why { troubles[part] = why }
             }
         }
     }
 
     func take(_ part: String, _ data: Data) throws {
+        var read = true
+        defer { if read { fresh[part] = Date() } }      // Only an answer it could read is news.
         // Everything on screen is drawn again when something is published, so an answer that says nothing new is dropped.
         if part != "grill", part != "jobs", heard[part] == data { return }
+        read = false
         let decoder = JSONDecoder()
         switch part {
         case "jobs":
             let next = try decoder.decode(Jobs.self, from: data).jobs
             announce(from: jobs, to: next)
+            follow(next)
             if next != jobs { jobs = next }
-            flame?.show(running)
+            light?.show(running)
             next.filter(\.active).forEach(fetchPreview)
         case "grill":
             let next = try decoder.decode(Grill.self, from: data)
             grill = next
-            if let gpu = next.gpu {
-                history.append(Sample(at: Date(), busy: gpu.busy))
-                history.removeAll { $0.at < Date().addingTimeInterval(-600) }
+            // On, but its GPU says nothing: the old numbers must not stay as if they were new.
+            if next.state == "on" { note("grill", [next.gpu?.busy, next.gpu?.heat, next.gpu?.watts]) }
+        case "history":
+            for (name, rows) in try decoder.decode([String: [[Double?]]].self, from: data) {
+                let old = rows.compactMap { row in row.first.flatMap { $0 }.map { Reading(at: Date(timeIntervalSince1970: $0), values: Array(row.dropFirst())) } }
+                let live = past[name] ?? [], start = live.first?.at ?? .distantFuture
+                past[name] = old.filter { $0.at < start } + live
             }
         case "kitchen": kitchen = try decoder.decode(Kitchen.self, from: data)
         case "unsaved": unsaved = try decoder.decode(Unsaved.self, from: data)
+        case "agents": agents = try decoder.decode(Agents.self, from: data)
         case "sous": sous = try decoder.decode(Sous.self, from: data)
-        default: counter = try decoder.decode(Counter.self, from: data)
+        default:
+            let next = try decoder.decode(Counter.self, from: data)
+            counter = next
+            note("counter", [next.loadNow, next.ram.map(share)])
         }
         heard[part] = data
+        read = true
+    }
+
+    /// The newest reading always shows. Older ones are kept 15 seconds apart.
+    private func note(_ name: String, _ values: [Double?]) {
+        var rows = past[name] ?? []
+        if rows.count > 1, rows[rows.count - 1].at.timeIntervalSince(rows[rows.count - 2].at) < 15 { rows.removeLast() }
+        rows.append(Reading(at: Date(), values: values))
+        past[name] = rows.filter { $0.at > Date().addingTimeInterval(-7200) }
+    }
+
+    func dismiss(_ id: String) {
+        if !seen.contains(id) { seen = (seen + [id]).suffix(500) }
+        undo = id
+        UserDefaults.standard.set(seen, forKey: "seen")
+    }
+
+    func reopen(_ id: String) {
+        seen.removeAll { $0 == id }
+        undo = nil
+        UserDefaults.standard.set(seen, forKey: "seen")
+    }
+
+    // MARK: Time
+
+    /// A finish time holds still between two frames, and a job that stops getting further can be noticed.
+    private func follow(_ next: [Job]) {
+        for job in next where job.active {
+            let mark = "\(job.stage) \(job.label ?? "") \(job.steps ?? []) \(job.guess ? 0 : job.fraction ?? 0)", old = moved[job.id]
+            guard old?.mark != mark else { continue }
+            // The first change may have been under way for a while, so it does not say how long one takes.
+            let gap = old?.seen == true ? max(old?.gap ?? 0, Date().timeIntervalSince(old!.at)) : nil
+            moved[job.id] = (mark, Date(), job.left.map { Date().addingTimeInterval($0) }, old != nil, gap)
+        }
+        moved = moved.filter { id, _ in next.contains { $0.id == id && $0.active } }
+    }
+
+    /// Why what is known about a running job may not be true any more, or nil.
+    func doubt(_ job: Job) -> String? {
+        guard job.active else { return nil }
+        if let old = stale("jobs") { return "Last update \(old) ago" }
+        // It has to have been asked after the job began: until then it may well have been off.
+        guard let grill, grill.state != "on", let at = fresh["grill"]?.timeIntervalSince1970, at > job.ran ?? .infinity else { return nil }
+        return "The Grill stopped answering"
+    }
+
+    /// Why nobody should trust the finish time any more, or nil. A job can print for ever and still get nowhere.
+    func stalled(_ job: Job) -> String? {
+        guard job.stage == "running", doubt(job) == nil, let last = moved[job.id] else { return nil }
+        let still = Date().timeIntervalSince(last.at)
+        if let each = job.each, still > max(120, each * 4) { return "No new frame for \(Say.rough(still))" }
+        if job.each == nil, job.fraction != nil {
+            let spent = last.at.timeIntervalSince1970 - (job.ran ?? job.started)
+            if still > max(300, last.gap.map { $0 * 4 } ?? spent) { return "No progress for \(Say.rough(still))" }
+        }
+        if let quiet = job.quiet, quiet >= 300 { return "Printed nothing for \(Say.rough(quiet))" }
+        return nil
+    }
+
+    /// When a job should be done. nil once that moment has clearly passed, because then the estimate was wrong.
+    func due(_ job: Job) -> Double? {
+        guard job.stage == "running", let left = job.left, doubt(job) == nil, stalled(job) == nil else { return nil }
+        if job.guess { return Date().timeIntervalSince1970 + left }
+        guard let due = moved[job.id]?.due?.timeIntervalSince1970 else { return nil }
+        let now = Date().timeIntervalSince1970
+        return now > due + max(45, (job.each ?? 0) * 2) ? nil : max(due, now)
+    }
+
+    /// It said when it would be done, and that was a while ago.
+    func late(_ job: Job) -> Bool { job.stage == "running" && job.left != nil && due(job) == nil && doubt(job) == nil && stalled(job) == nil }
+
+    /// "Done about 12:52 PM". Only the job's own progress makes it that sure.
+    func ready(_ job: Job) -> String? {
+        if let doubt = doubt(job) { return doubt }
+        guard let due = due(job) else { return late(job) ? "Later than expected" : nil }
+        return (job.guess ? "Maybe done " : "Done ") + (due - Date().timeIntervalSince1970 < 60 ? "in about a minute" : "about \(Say.clock(due))")
+    }
+
+    /// When the Grill is free again. The files of a job have to come back first, and only an earlier run says how long that takes.
+    func release(_ job: Job) -> (at: Double, word: String)? { due(job).map { ($0 + (job.back ?? 0), job.guess ? "maybe about" : job.back == nil ? "after" : "about") } }
+
+    /// When a waiting job should start: "Starts about 12:37 PM", or as much of that as is known.
+    func turn(_ job: Job) -> String {
+        guard let place = waiting.firstIndex(where: { $0.id == job.id }) else { return "" }
+        guard let first = running.first else { return place == 0 ? "Starts when the Grill is free" : "Starts after \(waiting[place - 1].name)" }
+        let before = waiting[..<place].map(\.usual)
+        if let free = release(first), !before.contains(where: { $0 == nil }) {
+            return "Starts \(free.word) \(Say.clock(free.at + before.compactMap { $0 }.reduce(0, +)))"
+        }
+        return place > 0 ? "Starts after \(waiting[place - 1].name)" : first.stage == "returning" ? "Starts once the files are back" : "Starts after \(first.name)"
+    }
+
+    /// The two hours up to now, or as much of them as there is. Every graph uses it.
+    var clock: Span {
+        let first = past.values.compactMap(\.first?.at).min() ?? Date()
+        return Span(from: max(Date().addingTimeInterval(-7200), min(first, Date().addingTimeInterval(-600))), to: Date())
+    }
+
+    // MARK: How things are
+
+    /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
+    private static let lasts = ["jobs": 30.0, "grill": 100, "kitchen": 90, "counter": 150, "agents": 90, "sous": 1000, "unsaved": 1500]
+
+    /// How old an answer is, once it is too old or a newer one could not be had.
+    func stale(_ part: String) -> String? {
+        guard let at = fresh[part] else { return nil }
+        let age = Date().timeIntervalSince(at)
+        return age > Self.lasts[part] ?? .infinity || troubles[part] != nil && age > 12 ? Say.rough(age) : nil
+    }
+
+    /// Whether the Grill would take a job now, in a few words.
+    var opening: (say: String, color: Color) {
+        guard let grill else { return (troubles["grill"] == nil ? "Checking" : "Can't tell", Ink.soft) }
+        if let old = stale("grill") { return ("Can't tell, last answer \(old) ago", Ink.look) }
+        if let job = running.first {
+            if let old = stale("jobs") { return ("Can't tell, last job update \(old) ago", Ink.look) }
+            if doubt(job) != nil { return ("Stopped answering during a job", Ink.look) }
+            if let free = release(job) { return (free.word == "after" ? "Busy until \(Say.clock(free.at)) or later" : "Busy until \(free.word) \(Say.clock(free.at))", Ink.work) }
+            return ("Busy with this job", Ink.work)
+        }
+        switch grill.state {
+        case "off": return ("Offline", Ink.soft)
+        case "on": break
+        default: return ("Not answering", Ink.look)
+        }
+        switch grill.why {
+        case "reserved": return ("Reserved by another job", Ink.work)
+        case "game": return ("Maybe running a game", Ink.look)
+        case "apps": return ("Busy with \(stranger?.capitalized ?? "another program")", Ink.work)
+        default: return grill.free == true ? ("Available now", Ink.good) : ("Can't tell", Ink.look)
+        }
+    }
+
+    static let parts = ["jobs": "Jobs", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "agents": "T3 Code", "sous": "AI limits and pull requests",
+                        "unsaved": "Unsaved work", "history": "The graphs' past"]
+
+    /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
+    var unknown: [String] {
+        let whole = [("jobs", jobs == nil), ("grill", grill == nil || grill?.state == "silent"), ("counter", counter == nil), ("agents", agents?.working == nil),
+                     ("sous", sous == nil), ("kitchen", kitchen == nil), ("unsaved", unsaved == nil)]
+        // A Kitchen that is not set up has nothing to say, however long ago that was.
+        var out = whole.filter { $0.1 || stale($0.0) != nil && !($0.0 == "kitchen" && kitchen?.state == "unset") }.compactMap { Self.parts[$0.0] }
+        if let grill, grill.state == "on", stale("grill") == nil {
+            if grill.gpu == nil { out.append("the Grill's GPU") } else if grill.free == nil { out.append("whether the Grill is free") }
+        }
+        if let sous, stale("sous") == nil {
+            if sous.limits == nil { out.append("AI limits") } else if sous.why != nil { out.append("some AI limits") }
+            for who in Set((sous.limits ?? []).filter { $0.percent == nil }.map(\.who)).sorted() { out.append("\(who)'s limit") }
+            if sous.pulls == nil { out.append("pull requests") }
+        }
+        return out
+    }
+
+    /// Failed jobs nobody has dismissed, and that the very same job did not make good later.
+    var failures: [Job] {
+        over.filter { job in
+            job.bad && !seen.contains(job.id) && !over.contains { $0.stage == "done" && $0.same != nil && $0.same == job.same && $0.folder == job.folder && ($0.ended ?? 0) > (job.ended ?? 0) }
+        }
+    }
+
+    /// The first run of the same command that worked after this one failed, one with the same name if there is any. Its scripts were changed in between.
+    func later(_ job: Job) -> Job? {
+        let some = over.filter { $0.stage == "done" && $0.folder == job.folder && $0.command == job.command && ($0.ended ?? 0) > (job.ended ?? 0) }
+        return some.last { $0.name == job.name } ?? some.last
+    }
+
+    /// Whether that was a retry. The same command can make something else, and then its sender gives it another name.
+    func retried(_ job: Job) -> Bool { later(job)?.name == job.name }
+
+    /// What to say about that later run.
+    func after(_ job: Job) -> String? {
+        later(job).map { later in
+            let when = "\(Say.span((later.ended ?? 0) - (job.ended ?? 0))) later"
+            return later.name == job.name ? "It worked on a retry \(when), with changed scripts" : "Not retried. The same command worked \(when) for something else: \(later.name)"
+        }
+    }
+
+    var unfixed: [Job] { failures.filter { !retried($0) } }
+
+    /// Whether every reading of the last minutes was at least this high.
+    private func held(_ machine: String, _ index: Int, _ least: Double, minutes: Double) -> Bool {
+        // A reading here and there does not make it lasting. How far apart two may be depends on how often The Pass looks.
+        let gap = !visible ? 135.0 : machine == "grill" && gaming ? 75 : 45, start = Date().addingTimeInterval(-minutes * 60)
+        let rows = (past[machine] ?? []).filter { $0.at > start.addingTimeInterval(-gap) }
+        guard rows.count > 2, rows[0].at <= start, zip(rows, rows.dropFirst()).allSatisfy({ $1.at.timeIntervalSince($0.at) <= gap }) else { return false }
+        return rows.allSatisfy { $0.values.count > index && ($0.values[index] ?? 0) >= least }
+    }
+
+    static let full = 0.88, hot = 84.0
+
+    /// What agents left for the user, until that is marked as done. Once the user wrote in that thread it may be settled, so then it only shows with the agents.
+    var owed: [Agents.Left] { left.filter { !$0.answered } }
+    var left: [Agents.Left] { (agents?.owed ?? []).filter { !seen.contains($0.id) } }
+
+    /// More processes wanted a core than this Mac has, the whole time.
+    var strained: Bool { stale("counter") == nil && (counter.map { held("counter", 0, $0.cores, minutes: 5) } ?? false) }
+
+    /// What is wrong with a machine, worst first. Its plate, its processor and the list of what needs the user all go by this.
+    func health(_ machine: String) -> [Matter] {
+        var out: [Matter] = []
+        switch machine {
+        case "grill":
+            guard let grill, grill.state == "on", stale("grill") == nil else { return [] }
+            if held("grill", 1, Self.hot, minutes: 3) {
+                out.append(Matter(id: "grill heat", title: "The Grill is running hot", note: "Its GPU has been at \(Int(Self.hot))°C or more for 3 minutes", rank: .problem, short: "Running hot"))
+            }
+            if let disk = grill.disk, share(disk) >= Self.full {
+                out.append(Matter(id: "grill disk", title: "Low disk space on the Grill", note: "\(Say.free(disk)). To delete a folder's copy there, run cook grill clean in it", rank: .room, short: "Low disk space"))
+            }
+        case "counter":
+            guard let counter, stale("counter") == nil else { return [] }
+            if let battery = counter.battery, !battery.plugged, battery.percent <= 20 {
+                out.append(Matter(id: "battery", title: "Low battery on this Mac", note: "\(Int(battery.percent))%" + (battery.left.map { ", \(Say.uptime($0)) left" } ?? ""), rank: .problem, short: "Low battery"))
+            }
+            if held("counter", 1, 0.92, minutes: 5) {
+                out.append(Matter(id: "memory", title: "Low memory on this Mac", note: "Over 92% has been in use for 5 minutes", rank: .problem,
+                                  go: .link(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")), short: "Low memory"))
+            }
+            if counter.disk.short {
+                out.append(Matter(id: "disk", title: "Low disk space on this Mac", note: "\(Say.roomy(counter.disk.free)) of \(Say.roomy(counter.disk.total)) free", rank: .room,
+                                  go: .link(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!), short: "Low disk space"))
+            }
+        case "kitchen":
+            guard let kitchen else { return [] }
+            let go = kitchen.link.flatMap(URL.init).map(Matter.Go.link) ?? .none
+            if ["off", "silent"].contains(kitchen.state) { return [Matter(id: "kitchen", title: "The Kitchen is not answering", note: kitchen.note ?? "It should always be on", rank: .failure, go: go, short: "Not answering")] }
+            for node in kitchen.nodes ?? [] where !node.on {
+                out.append(Matter(id: "node \(node.name)", title: "The Kitchen's host is offline", note: "Proxmox lists \(node.name) as offline", rank: .failure, go: go, short: "Host offline"))
+            }
+            for guest in kitchen.guests ?? [] where guest.state != "running" {
+                out.append(Matter(id: "guest \(guest.id)", title: "\(guest.name.capitalized) is \(guest.state)", note: "A machine on the Kitchen", rank: .failure, go: go, short: "\(guest.name.capitalized) is \(guest.state)"))
+            }
+            for task in kitchen.tasks ?? [] where task.state == "failed" {
+                out.append(Matter(id: task.id, title: "\(task.name) failed", note: "\(Say.moment(task.ended ?? task.started)). \(task.note.prefix(1).uppercased() + task.note.dropFirst())", rank: .failure, go: go, short: "\(task.name) failed"))
+            }
+            for task in kitchen.tasks ?? [] where task.state == "warned" {
+                out.append(Matter(id: task.id, title: "\(task.name) had warnings", note: "\(Say.moment(task.ended ?? task.started)). It finished, but look at what it says in Proxmox", rank: .problem, go: go, short: "\(task.name) had warnings"))
+            }
+            let unseen = (kitchen.guests ?? []).filter { $0.backup == nil }
+            if !unseen.isEmpty {
+                out.append(Matter(id: "unseen backups", title: "No backup seen of \(unseen.map(\.name.capitalized).joined(separator: ", "))", note: "Maybe there is one: Proxmox does not name the machines in a backup of several at once", rank: .room, go: go, short: "Backup not seen"))
+            }
+            let late = (kitchen.guests ?? []).filter { $0.overdue }
+            if !late.isEmpty {
+                out.append(Matter(id: "backups", title: late.count == 1 ? "\(late[0].name.capitalized) has no recent backup" : "\(late.count) machines have no recent backup",
+                                  note: late.map { "\($0.name.capitalized): \($0.backup.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "none seen")" }.joined(separator: ", "), rank: .problem, go: go, short: "Backup overdue"))
+            }
+            for store in kitchen.stores ?? [] where share(store.disk) >= Self.full {
+                out.append(Matter(id: "store \(store.name)", title: "\(store.name) is \(Say.percent(share(store.disk))) full", note: "Storage on the Kitchen", rank: .room, go: go, short: "\(store.name) is nearly full"))
+            }
+        default: break
+        }
+        return out.enumerated().sorted { ($0.element.rank.rawValue, $0.offset) < ($1.element.rank.rawValue, $1.offset) }.map(\.element)
+    }
+
+    /// Everything that needs the user, worst first.
+    var matters: [Matter] {
+        var all: [Matter] = []
+        for thread in agents?.working ?? [] where thread.asks {
+            all.append(Matter(id: thread.id, title: thread.title, note: thread.question?.isEmpty == false ? "Asks: \(thread.question!)" : "Waits for your answer", rank: .question, go: .agent(thread.id)))
+        }
+        for job in unfixed {
+            all.append(Matter(id: job.id, title: job.unsure ? "\(job.name): no word of its end" : "\(job.name) failed", note: "\(Say.moment(job.ended ?? job.started)). \(Say.ending(job))" + (after(job).map { ". \($0)" } ?? ""), rank: .failure, go: .job(job.id), dismiss: true))
+        }
+        for thread in agents?.unread ?? [] where thread.failed {
+            all.append(Matter(id: thread.id, title: "\(thread.title) stopped", note: "\(Say.moment(thread.at)). \(thread.why?.isEmpty == false ? thread.why! : "This agent ended with an error")", rank: .failure, go: .agent(thread.id)))
+        }
+        for one in owed { all.append(Matter(id: one.id, title: one.text, note: "Left by \(one.title)", rank: .left, go: .agent(one.thread))) }
+        for machine in ["kitchen", "grill", "counter"] { all += health(machine) }
+        for pull in sous?.pulls ?? [] {
+            guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || pull.ready == true else { continue }
+            all.append(Matter(id: pull.url, title: pull.title, note: "\(pull.ready == true ? "Ready to merge: \((pull.state ?? "").lowercased())" : pull.needs!). \(pull.repo) #\(pull.number)", rank: pull.ready == true ? .ready : .problem, go: .link(url)))
+        }
+        if let refused { all.append(Matter(id: "refused", title: "That job was not stopped", note: refused, rank: .problem)) }
+        for (part, why) in troubles.sorted(by: { $0.key < $1.key }) {
+            all.append(Matter(id: "trouble \(part)", title: "\(Self.parts[part] ?? part) could not be checked", note: (stale(part).map { "Last answer \($0) ago. " } ?? "") + why, rank: .problem))
+        }
+        // One line for each agent provider, however many of its limits are low.
+        let low = (sous?.limits ?? []).filter(\.low)
+        for who in low.map(\.who).reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
+            let its = low.filter { $0.who == who }.sorted { ($0.percent ?? 0) > ($1.percent ?? 0) }, note = its.map(\.brief).joined(separator: "; ")
+            all.append(Matter(id: "limit \(who)", title: its[0].left == 0 ? "\(who) is used up" : "\(who) is running low", note: note.prefix(1).uppercased() + note.dropFirst(), rank: .room, go: .link(Pass.usage)))
+        }
+        for job in failures.filter(retried) {
+            all.append(Matter(id: job.id, title: "\(job.name) failed, then worked", note: "\(Say.moment(job.ended ?? job.started)). \(after(job) ?? ""). \(Say.ending(job))", rank: .room, go: .job(job.id), dismiss: true))
+        }
+        return all.enumerated().sorted { ($0.element.rank.rawValue, $0.offset) < ($1.element.rank.rawValue, $1.offset) }.map(\.element)
+    }
+
+    /// The whole rack in one line: a decision first, then the Grill, then the agents.
+    var headline: String {
+        guard jobs != nil else { return "Checking the machines" }
+        var said: [String] = []
+        let all = matters, asks = all.filter { $0.rank == .question }.count, bad = all.filter { $0.rank == .failure }
+        if asks > 0 { said.append(asks == 1 ? "1 agent needs your answer" : "\(asks) agents need your answer") }
+        if bad.count == 1 { said.append(failures.contains { $0.id == bad[0].id } ? "1 job failed" : bad[0].title) } else if bad.count > 1 { said.append("\(bad.count) things failed") }
+        if !owed.isEmpty { said.append(owed.count == 1 ? "1 thing left for you" : "\(owed.count) things left for you") }
+        if let job = running.first {
+            let doing = Say.doing(job).lowercased()
+            said.append(doubt(job) != nil ? "\(doing), but \(doubt(job)!.prefix(1).lowercased() + doubt(job)!.dropFirst())" : stalled(job) != nil ? "\(doing), no recent progress" : late(job) ? "\(doing), later than expected" : due(job).map { "\(doing) until \(job.guess ? "maybe" : "about") \(Say.clock($0))" } ?? doing)
+        } else if let grill, stale("grill") == nil {
+            let now = opening.say
+            said.append(grill.free == true ? "the Grill is available" : grill.state == "off" ? "the Grill is offline" : "the Grill: \(now.prefix(1).lowercased() + now.dropFirst())")
+        }
+        let busy = agents?.working?.filter(\.active).count ?? 0
+        if busy > 0, said.count < 4 { said.append("\(busy) agent\(busy == 1 ? "" : "s") working") }
+        if said.count < 3, let first = health("counter").first ?? health("grill").first { said.append(first.title.prefix(1).lowercased() + first.title.dropFirst()) }
+        let line = said.joined(separator: ", ")
+        return line.prefix(1).uppercased() + line.dropFirst()
     }
 
     /// The Grill makes a small copy of each new frame. Only while someone is looking.
@@ -246,17 +759,19 @@ final class PassModel: ObservableObject {
     }
 
     private func announce(from old: [Job]?, to new: [Job]) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil, let old else { return }      // The first answer is old news.
         let center = UNUserNotificationCenter.current()
-        if new.contains(where: \.active), old?.contains(where: \.active) != true {
+        if new.contains(where: \.active), !old.contains(where: \.active) {
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
-        let before = Set((old ?? []).filter(\.active).map(\.id))
-        for job in new where before.contains(job.id) && !job.active && job.stage != "stopped" {
+        // A short job can start and end between two looks, so this goes by what had not ended before.
+        let before = Set(old.filter(\.over).map(\.id))
+        for job in new where job.over && job.stage != "stopped" && !before.contains(job.id) {
             let note = UNMutableNotificationContent()
             note.title = job.stage == "done" ? "\(job.name) is done" : "\(job.name) failed"
-            note.body = Say.ending(job)
+            note.body = job.stage == "done" ? "\(Say.files(job)), took \(Say.took(job))" : Say.ending(job)
             note.sound = .default
+            note.categoryIdentifier = job.result == nil ? "" : "result"
             center.add(UNNotificationRequest(identifier: job.id, content: note, trigger: nil))
         }
     }
@@ -272,17 +787,33 @@ final class PassModel: ObservableObject {
         }
     }
 
+    /// End a running job, or take a waiting one out of the line. One that starts at that very moment goes on.
     func stop(_ job: Job) {
         Task {
-            let said = await Pass.run("cook-pass", ["stop", job.id])
-            if said.code != 0 { trouble = said.error }
+            let said = await Pass.run("cook-pass", [job.waiting ? "leave" : "stop", job.id])
             asked["jobs"] = nil
+            guard said.code != 0 else { return }
+            refused = said.error
+            try? await Task.sleep(for: .seconds(60))
+            refused = nil
         }
     }
 }
 
 /// Numbers and moments in words.
 enum Say {
+    /// One argument the way a shell needs it.
+    static func quoted(_ text: String) -> String {
+        text.range(of: #"^[\w@%+=:,./-]+$"#, options: .regularExpression) != nil ? text : "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Which frame a picture is of, from its name.
+    static func frame(_ name: String?) -> String? {
+        guard let name, !name.isEmpty else { return nil }
+        guard let digits = name.range(of: #"\d{2,}(?=\.\w+$)"#, options: .regularExpression), let number = Int(name[digits]) else { return name }
+        return "Frame \(number)"
+    }
+
     static func time(_ seconds: Double) -> String { Date(timeIntervalSince1970: seconds).formatted(date: .omitted, time: .shortened) }
 
     static func moment(_ seconds: Double) -> String {
@@ -310,56 +841,91 @@ enum Say {
             .replacingOccurrences(of: " mins", with: " min")
     }
 
-    static func ready(_ job: Job) -> String? {
-        guard job.stage == "running", let left = job.left else { return nil }
-        return left < 60 ? "Ready in under a minute" : "Ready around \(time(Date().timeIntervalSince1970 + left))"
+    /// "3 min", "2 h": for how long ago something was.
+    static func rough(_ seconds: Double) -> String { seconds < 60 ? span(seconds) : span((seconds / 60).rounded(.down) * 60) }
+
+    /// How long an agent has done nothing at all.
+    static func quiet(_ thread: Agents.Thread) -> Double? { thread.active ? thread.moved.map { Date().timeIntervalSince1970 - $0 } : nil }
+
+    static func agent(_ thread: Agents.Thread) -> String {
+        let now = Date().timeIntervalSince1970
+        if thread.state == "starting" { return "Starting" }
+        if thread.state == "waiting" { return "On hold" }
+        if let quiet = quiet(thread), quiet > 180 { return "Quiet for \(rough(quiet))" }
+        return "Working \(rough(max(60, now - thread.at)))"
+    }
+
+    static func doing(_ job: Job) -> String {
+        switch job.stage {
+        case "sending": return "Sending files"
+        case "returning": return "Bringing files back"
+        default: return ["render": "Rendering", "video": "Exporting video"][job.kind] ?? (job.curve == nil && job.loss == nil ? "Running a job" : "Training")
+        }
+    }
+
+    /// A time to come: "11:28 AM", or "Thu 2:10 AM" when that is not today.
+    static func clock(_ seconds: Double) -> String {
+        let date = Date(timeIntervalSince1970: seconds)
+        return (Calendar.current.isDateInToday(date) ? "" : date.formatted(.dateTime.weekday(.abbreviated)) + " ") + time(seconds)
+    }
+
+    /// How far a render is. The frames of a test are often far apart, so their number is not how many there are.
+    static func label(_ job: Job) -> String {
+        guard job.kind == "render", let steps = job.steps, steps.count == 2, let label = job.label else { return job.label ?? "" }
+        let newest = frame(job.image).flatMap { Int($0.replacingOccurrences(of: "Frame ", with: "")) }
+        return label + " saved" + (newest.map { abs($0 - steps[0]) < 2 ? "" : ", newest is \($0)" } ?? "")
+    }
+
+    static func files(_ job: Job) -> String {
+        let count = job.count ?? 0
+        if let made = job.made, !made.isEmpty { return made + (job.others.map { $0 > 0 ? " and \($0) more" : "" } ?? "") }
+        return count == 0 ? "No new files" : count == 1 ? "1 file came back" : "\(count) files came back"
+    }
+
+    static func usual(_ job: Job) -> String { job.usual.map { "Took \(span($0)) last time" } ?? "No idea yet how long it takes" }
+
+    static func took(_ job: Job) -> String { job.ended.map { span($0 - (job.ran ?? job.started)) } ?? "" }
+
+    /// The program that does the work, for a line like "Blender on the Grill".
+    static func program(_ job: Job) -> String {
+        let tool = job.command.first?.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        return job.kind == "render" ? "Blender" : job.kind == "video" ? "Video export" : tool.hasPrefix("py") || tool == "uv" ? "Python" : tool.contains(".") || tool == "cmd" ? "A script" : tool
     }
 
     static func ending(_ job: Job) -> String {
-        let took = job.ended.map { span($0 - (job.ran ?? job.started)) } ?? ""
+        let took = Say.took(job)
         switch job.stage {
-        case "done":
-            let count = job.count ?? 0
-            return "Done in \(took), " + (count == 0 ? "no\u{a0}new\u{a0}files" : count == 1 ? "1\u{a0}file\u{a0}back" : "\(count)\u{a0}files\u{a0}back")
+        case "done": return "Done in \(took)"
         case "stopped": return "Stopped after \(took)"
         case "lost": return "Lost. This Mac ended the connection"
         default:
-            if let error = job.error, !error.isEmpty { return error.components(separatedBy: "\n")[0] }
-            return "Failed with code \(job.code ?? 1)"
+            let why = job.why
+            if job.during == "sending" { return "Not started. \(why)" }
+            if job.unsure { return "Its files are here, but the Grill did not say how it ended" }
+            if job.during == "returning" { return why.isEmpty ? "It ran, but its files did not come back" : why }
+            return why.isEmpty ? "It stopped with code \(job.code ?? 1) and did not say why" : why
         }
     }
 
-    static func brief(_ job: Job) -> String {
-        [job.name, stage(job), ready(job)].compactMap { $0 }.joined(separator: ", ")
+    @MainActor static func brief(_ job: Job) -> String {
+        [job.name, stage(job), PassModel.shared.stalled(job) ?? PassModel.shared.ready(job)].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// The program and the file it works on. The whole command is on the detail sheet.
-    static func what(_ job: Job) -> String {
-        let words = job.command, tool = words.first ?? ""
-        func file(_ word: String) -> String { word.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? word }
-        switch file(tool).lowercased().replacingOccurrences(of: ".exe", with: "") {
-        case "blender":
-            let engine = words.firstIndex(of: "-E").flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil }
-            let name = ["CYCLES": "Blender Cycles", "BLENDER_EEVEE": "Blender Eevee", "BLENDER_EEVEE_NEXT": "Blender Eevee"][engine ?? ""] ?? "Blender"
-            return ([name] + words.filter { $0.hasSuffix(".blend") }.prefix(1).map(file)).joined(separator: ", ")
-        case "ffmpeg": return "ffmpeg" + (words.count > 1 ? ", \(file(words.last!))" : "")
-        case "uv", "python", "python3", "py":
-            return ([tool == "uv" ? "uv" : "Python"] + words.filter { $0.hasSuffix(".py") }.prefix(1).map(file)).joined(separator: ", ")
-        default: return job.line
-        }
-    }
+    /// A time to come with its day: "Sat, Dec 26 at 2:10 AM".
+    static func away(_ seconds: Double) -> String { Date(timeIntervalSince1970: seconds).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()) }
 
     static func reset(_ seconds: Double) -> String? {
         let date = Date(timeIntervalSince1970: seconds), away = date.timeIntervalSinceNow
         if away <= 0 { return nil }
-        if away < 86_400 { return "resets \(time(seconds))" }
-        return "resets " + (away < 6 * 86_400 ? date.formatted(.dateTime.weekday(.abbreviated)) : date.formatted(.dateTime.month(.abbreviated).day()))
+        if away < 86_400 { return clock(seconds) }
+        return (away < 6 * 86_400 ? date.formatted(.dateTime.weekday(.abbreviated)) : date.formatted(.dateTime.month(.abbreviated).day()))
     }
 
     static func stage(_ job: Job) -> String {
         switch job.stage {
         case "sending": return "Sending files"
         case "returning": return "Bringing files back"
+        case "waiting": return "Waiting for the Grill"
         default: return job.label ?? "Running"
         }
     }
@@ -376,6 +942,7 @@ enum Say {
     /// Memory counts in 1,024s and disks in 1,000s, the way each is sold.
     static func memory(_ pair: [Double]) -> String { of(pair, 1_073_741_824) }
     static func disk(_ pair: [Double]) -> String { of(pair, 1_000_000_000) }
+    static func free(_ pair: [Double]) -> String { "\(Int(max(0, pair[1] - pair[0]) / 1_000_000_000).formatted()) GB free" }
     private static func of(_ pair: [Double], _ unit: Double) -> String {
         let used = pair[0] / unit, total = pair[1] / unit
         return "\(used.formatted(.number.precision(.fractionLength(used < 10 ? 1 : 0)))) of \(total.formatted(.number.precision(.fractionLength(0)))) GB"

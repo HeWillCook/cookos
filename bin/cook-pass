@@ -3,10 +3,11 @@
 
 `cook pass` builds the Mac app from counter/pass and opens it. The app carries its own copy of this
 file and asks it for one part at a time as JSON, so a slow machine never holds up the others.
-Everything here only looks, except `stop`.
+Everything here only looks, except `stop` and `leave`. The graphs need a past, so each look at a machine is also written down.
 """
-import fcntl, getpass, hashlib, http.client, importlib.machinery, importlib.util, json, os, re
-import shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.request
+import contextlib, fcntl, getpass, hashlib, http.client, importlib.machinery, importlib.util, json, os, re
+import shutil, signal, sqlite3, ssl, subprocess, sys, tempfile, time, urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True              # Keep bin/ clean.
@@ -15,10 +16,16 @@ ROOT = HERE.parent
 KITCHEN = Path.home() / '.config/cookos/kitchen.json'      # Address and certificate. The token is in Keychain.
 KEYCHAIN = 'cookos-kitchen'
 USAGE_DASH = 'http://127.0.0.1:4317'
+CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
+LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done.
+T3 = Path.home() / '.t3/userdata/statev2.sqlite'         # T3 Code's own record of its threads. Only ever read.
 ENDED = ('done', 'failed', 'stopped', 'lost')
+PAST = 7200                             # Seconds of history the graphs show.
+PROJECTS = ('Developer/*', 'School/*/*')
 USAGE = """Usage: cook pass                     Open The Pass
-       cook pass --json [part]       Print one part, or all of them: jobs, grill, kitchen, counter, unsaved, sous
+       cook pass --json [part]       Print one part, or all of them: jobs, grill, kitchen, counter, unsaved, agents, sous, history
        cook pass stop <job>          Stop a job on the Grill
+       cook pass leave <job>         Take a job that still waits out of the line
        cook pass kitchen             Connect to Proxmox with a read-only token
        cook pass kitchen --forget    Remove that connection"""
 
@@ -50,6 +57,17 @@ def ends(path, size=262144):
         return '', ''
 
 
+def whole(path, limit=32 * 2**20):
+    """All of a log, and whether that worked. A longer one gives its last part."""
+    try:
+        with open(path, 'rb') as file:
+            size = file.seek(0, 2)
+            file.seek(max(0, size - limit))
+            return file.read().decode(errors='replace'), size <= limit
+    except OSError:
+        return '', False
+
+
 def seconds(clock):
     total = 0.0
     for part in clock.split(':'):
@@ -71,13 +89,42 @@ def option(command, *names):
             return int(value)
 
 
+def frames(command, first, tail):
+    """How far a script is that renders its own pictures. The range must be written in the command, and the numbers of
+    the pictures must agree with it. The newest pictures set the pace, because some frames take longer than others."""
+    names = re.findall(r"Saved: '[^'\r\n]*?(\d+)\.\w+'", tail)[-9:]
+    asked = '\n'.join([' '.join(command), *(line for line in first.splitlines() if re.search(r'(?i)blender.* -', line))])
+    spans = {(int(a), int(b), int(by or 0)) for a, b, by in     # 0-285, 0..285 or 0-285-5, which goes up in fives.
+             re.findall(r'(?<![\w.:/\\-])(\d{1,6})(?:-|\.\.)(\d{1,6})(?:[-:](\d{1,4}))?(?![\w.:/\\-])', asked)}
+    numbers = [int(name) for name in names]
+    steps = {b - a for a, b in zip(numbers, numbers[1:])}
+    spans = {(low, high) for low, high, by in spans if low < high and numbers and low <= min(numbers) and max(numbers) <= high
+             and (not by or by in steps)}
+    if len(spans) != 1 or len(steps) != 1 or min(steps) < 1:
+        return {}
+    [(low, high)], [step] = spans, steps
+    total, made = (high - low) // step + 1, (numbers[-1] - low) // step + 1
+    out = {'label': f'{made} of {total} frames', 'fraction': made / total, 'steps': [made, total]}
+    clocks = [seconds(clock) for clock in re.findall(r"(?m)^(\d+:[\d:.]+) [^\r\n]*Saved: '", tail)[-9:]]
+    if len(clocks) > 1 and clocks[-1] > clocks[0]:
+        each = (clocks[-1] - clocks[0]) / (len(clocks) - 1)
+        out.update(left=each * (total - made), each=each, detail=pace(each))
+    return out
+
+
+def pace(each):
+    return f'{each:.1f} s a frame' if each < 10 else f'{each:.0f} s a frame' if each < 100 else f'{each / 60:.0f} min a frame'
+
+
 def blender(command, first, tail):
     out = {}
     span = re.search(r'Rendering animation \(frames (-?\d+)\.\.(-?\d+)\)', first)
     now = last(r'(?:Rendering frame |Fra: ?)(-?\d+)', tail)
     if not now:                             # A script that renders its own pictures names no frames.
         saved = re.findall(r"Saved: '([^'\r\n]+)'", tail)
-        return {'label': f'{len(saved)} picture{"" if len(saved) == 1 else "s"} so far', 'image': saved[-1]} if saved else out
+        if not saved:
+            return out
+        return {'label': f'{len(saved)} picture{"" if len(saved) == 1 else "s"} so far', 'image': saved[-1], **frames(command, first, tail)}
     frame, rest = int(now[1]), tail[now.start():]
     began = last(rf'Rendering frame {frame}\b', tail)
     rest = tail[began.start():] if began else rest
@@ -91,6 +138,7 @@ def blender(command, first, tail):
         out['label'] = f'Frame {frame} of {high}' if low == step == 1 else f'Frame {frame}, {low} to {high}'
         through = (frame - low) // step + part
         out['fraction'] = through / total
+        out['steps'] = [(frame - low) // step + saved, total]
     else:
         total, through = 1, part
         out['label'] = f'Frame {frame}'
@@ -100,7 +148,7 @@ def blender(command, first, tail):
         each = sum(took) / len(took)
         out['left'] = each * (total - through)
         if total > 1:
-            out['detail'] = f'{each:.0f} s a frame' if 10 <= each < 100 else f'{each / 60:.0f} min a frame' if each >= 100 else f'{each:.1f} s a frame'
+            out.update(each=each, detail=pace(each))
     if sample and 'detail' not in out:
         out['detail'] = f'Sample {sample[1]} of {sample[2]}'
     if image := last(r"Saved: '([^'\r\n]+\.(?:png|jpe?g|exr|tiff?|webp))'", tail):
@@ -112,30 +160,71 @@ def ffmpeg(command, first, tail):
     long, at = re.search(r'Duration: ([\d:.]+)', first), last(r'time=([\d:.]+)', tail)
     out = {}
     if at:
+        if '-i' in command[:-1] and '-ss' not in command:   # A cut would make the moment wrong.
+            out['source'], out['at'] = command[command.index('-i') + 1], int(seconds(at[1])) // 10 * 10
         whole = int(seconds(at[1]))
         out['label'] = f'{whole // 60}:{whole % 60:02} encoded'
         if speed := last(r'speed= *([\d.]+)x', tail):
             out['detail'] = f'{float(speed[1]):.1f}× real time'
-        if long and seconds(long[1]):
-            whole = int(seconds(long[1]))
-            out['label'] = out['label'].replace(' encoded', f' of {whole // 60}:{whole % 60:02}')
-            out['fraction'] = seconds(at[1]) / seconds(long[1])
+        if total := lasts(command, seconds(long[1]) if long else 0):
+            out['label'] = out['label'].replace(' encoded', f' of {int(total) // 60}:{int(total) % 60:02}')
+            out['fraction'] = seconds(at[1]) / total
     return out
 
 
+def lasts(command, long):
+    """How long the video will be, or 0 when that cannot be told from the command. A cut is shorter than what it is cut from."""
+    said = ' '.join(command)
+    if command.count('-i') != 1 or re.search(r'-(?:filter_complex|lavfi|frames|vframes|loop|stream_loop|shortest|sseof|fs|itsoffset)\b|setpts|atempo|trim=|select=|minterpolate|concat', said):
+        return 0
+    times = {}
+    for flag, value in zip(command, command[1:]):
+        if flag in ('-ss', '-t', '-to'):
+            if flag in times or not re.fullmatch(r'[\d:.]+', value):
+                return 0
+            times[flag] = seconds(value)
+    if '-to' in times and '-ss' in times and not (command.index('-ss') < command.index('-i')) == (command.index('-to') < command.index('-i')):
+        return 0                            # The two count from different starts.
+    start = times.get('-ss', 0)
+    ends = [end for end in (long and long - start, times.get('-t'), '-to' in times and times['-to'] - start) if end]
+    return max(0, min(ends)) if ends else 0
+
+
+LOSS = r'''(?i)\bloss['"]?\s*[:=]\s*(\d+\.\d+(?:e-?\d+)?)'''
+
+
+def losses(text):
+    """The loss over time in at most 160 points, each the middle of the readings around it."""
+    all = [float(value) for value in re.findall(LOSS, text)]
+    size = -(-len(all) // 160)
+    return [sorted(all[i:i + size])[len(all[i:i + size]) // 2] for i in range(0, len(all), size)] if len(all) > 3 else []
+
+
 def script(command, first, tail):
-    """Anything else. Knows tqdm bars and `Epoch 3/10`, which most training scripts print."""
+    """Anything else. Knows tqdm bars, `Epoch 3/10`, `step 40/200` and `[12/80]`, which most training and build tools print."""
     out = {}
     bar, epoch = last(r'(\d{1,3})%\|', tail), last(r'(?i)epoch[ :\[]*(\d+) ?/ ?(\d+)', tail)
     if bar:
         out['fraction'] = int(bar[1]) / 100
         out['label'] = f'{bar[1]}%'
+        if count := re.match(r'[^|\r\n]*\| *(\d+)/(\d+) ', tail[bar.end():]):
+            out['label'] = f'{int(count[1]):,} of {int(count[2]):,}'
     if epoch and 0 < int(epoch[1]) <= int(epoch[2]):
         inside = out.get('fraction', 0)
         out['label'] = f'Epoch {epoch[1]} of {epoch[2]}'
         out['fraction'] = (int(epoch[1]) - 1 + inside) / int(epoch[2])
     elif bar and (left := last(r'<([\d:]+)[,\]]', tail)):
         out['left'] = seconds(left[1])
+    count = last(r'(?im)(?:\b(?:step|iter|iteration|batch|file|image|sample)s?[ :\[#]*|^\[ *)(\d+) ?(?:/|of) ?(\d+)', tail)
+    if not bar and not epoch and count and 0 < int(count[1]) <= int(count[2]):
+        out.update(label=f'{int(count[1]):,} of {int(count[2]):,}', fraction=int(count[1]) / int(count[2]))
+    if loss := last(LOSS, tail):
+        out['loss'] = float(loss[1])
+        out['detail'] = f'Loss {out["loss"]:.3g}'
+        if curve := losses(tail):
+            out['curve'] = curve
+            if rate := last(r'([\d.]+) ?(it/s|s/it)\b', tail):       # The graph already says the loss.
+                out['detail'] = f'{float(rate[1]):.3g} steps a second' if rate[2] == 'it/s' else f'{float(rate[1]):.3g} s a step'
     return out
 
 
@@ -148,26 +237,113 @@ def kind(command):
 def progress(job, log, now=None):
     first, tail = ends(log)
     what = kind(job['command'])
+    if what == 'script' and re.search(r"Rendering frame -?\d|Saved: '", first + tail):
+        what = 'render'                     # Blender, started from a script.
     out = {'render': blender, 'video': ffmpeg, 'script': script}[what](job['command'], first, tail)
+    # These two are about the whole run, so the end of the log is not enough.
+    if job['stage'] not in ENDED and out.get('label', '').endswith(' so far') and len(tail) > 200000:
+        many = whole(log)[0].count("Saved: '")
+        out['label'] = f'{many} pictures so far'
+    if 'curve' in out and len(tail) > 200000:
+        text, all = whole(log)
+        out['curve'] = losses(text) or out['curve']
+        if not all:
+            out['partial'] = True
     if 'fraction' in out:
         out['fraction'] = min(1, max(0, out['fraction']))
         spent = (now or time.time()) - job.get('ran', now or time.time())
         if 'left' not in out and out['fraction'] >= .03:
             out['left'] = spent * (1 - out['fraction']) / out['fraction']
+    if 'left' in out:
+        out['basis'] = 'progress'
     lines = [line.strip() for line in re.split(r'[\r\n]+', tail) if line.strip()]
+    if job['stage'] == 'failed' and not job.get('error'):
+        out['error'], first = reason(lines)
+        if first:
+            out['began'] = first
     return {**out, 'kind': what, 'last': lines[-1][:300] if lines else ''}
+
+
+def reason(lines):
+    """Why a program stopped, in its own words: the last error it named, and the first if that was another one, because one often leads
+    to the next. Both without the folder they were in."""
+    found = [re.sub(r'[A-Za-z]:\\Users\\[^\\]+\\jobs\\[^\\]+\\', '', line)[:240] for line in lines[-400:]
+             if (re.match(r'(?i)(\w+\.)*\w*(error|exception|interrupt)\b ?:', line) or re.search(r'(?i)\b(fatal|error|cannot|could not|not recognized|no such)\b', line))
+             and not re.search(r'(?i)\b(warning|warn|info|debug)\b', line)]
+    return (found[-1], found[0] if found[0] != found[-1] else '') if found else ('', '')
+
+
+# What came back, by how likely it is to be the thing someone wanted.
+KINDS = [('video', grill.VIDEOS | {'.gif'}), ('picture', grill.STILLS), ('model', {'.glb', '.gltf', '.obj', '.fbx', '.usdz', '.stl'}),
+         ('model', {'.safetensors', '.pt', '.pth', '.onnx', '.gguf', '.ckpt'}), ('sound', {'.wav', '.mp3', '.m4a', '.flac'}),
+         ('file', None), ('Blender file', {'.blend', '.blend1'}), ('note', {'.json', '.grade', '.log', '.txt', '.csv'})]
+
+
+def made(job):
+    """What a job made in a few words, where that is, and the files it means: ("180 frames in full/", path, names)."""
+    groups, trained = {}, 'loss' in job or 'curve' in job
+    for name in job.get('files') or []:
+        parts = [part for part in name.split('/') if part not in ('', '.')]
+        if not parts or '..' in parts:
+            continue
+        end = Path(parts[-1]).suffix.lower()
+        rank = next((i for i, (_, ends) in enumerate(KINDS) if ends and end in ends), 5)
+        if trained and '.pt' in (KINDS[rank][1] or ()):
+            rank = -1                   # A model that was trained comes before the pictures of its training.
+        number = re.search(r'\d{3,}\.\w+$', parts[-1])
+        groups.setdefault((rank, '/'.join(parts[:-1]), bool(number and rank == 1), end if number and rank == 1 else ''), []).append((parts, name))
+    if not groups:
+        return '', '', []
+    first = min(rank for rank, *_ in groups)
+    best = [(key, files) for key, files in groups.items() if key[0] == first]
+    kind = KINDS[max(first, 0)][0] if first >= 0 else 'model'
+    (_, place, frames, _), found = max(best, key=lambda group: len(group[1]))
+    files, names = [parts for parts, _ in found], [name for _, name in found]
+    count = sum(len(files) for _, files in best) if len(best) == 1 else len(files)
+    if len(groups) == 1:
+        count = max(count, (job.get('count') or 0) - len(job['files']) + count)     # A ticket does not hold every name of a huge job.
+    word = 'frame' if frames else kind
+    at = Path(job['folder'], *files[0])
+    if count == 1:
+        return f'{word.capitalize()} {files[0][-1]}' if frames else files[0][-1], str(at), names
+    return f'{count:,} {word}s' + (f' in {place}/' if place else ''), str(at.parent if place else at), names
+
+
+def since(job, names):
+    """What happened to files after a job brought them back: {name: ('same', 'changed' or 'gone', when)}."""
+    marks, out = dict(zip(job.get('files') or [], job.get('stamps') or [])), {}
+    for name in names:
+        try:
+            now = Path(job['folder'], name).stat()
+        except (OSError, ValueError):
+            out[name] = ('gone', None)
+            continue
+        # Jobs from before the marks: tar keeps the time a file was made, so nothing of theirs is newer than their end.
+        same = [now.st_size, now.st_mtime] == mark if (mark := marks.get(name)) else now.st_mtime <= job.get('ended', 0) + 5
+        out[name] = ('same' if same else 'changed', now.st_mtime)
+    return out
+
+
+def files(id):
+    """Everything a job brought back, with numbered files as one line, and what became of it."""
+    job, rows = read(id), {}
+    for name, (state, at) in since(job, [name for name in job.get('files') or [] if '..' not in name.split('/')]).items():
+        clean = name[2:] if name.startswith('./') else name
+        number = re.search(r'(\d{3,})(\.\w+)$', clean)
+        rows.setdefault((clean[:number.start()], number[2]) if number else (clean, ''), []).append((clean, state, at))
+    out = []
+    for group in rows.values():
+        for part in ([group] if len(group) > 3 else [[one] for one in group]):
+            names, states = sorted(name for name, _, _ in part), [state for _, state, _ in part]
+            state = 'gone' if set(states) == {'gone'} else 'same' if set(states) == {'same'} else 'changed'
+            out.append({'name': names[0] if len(part) == 1 else f'{names[0]} to {names[-1].split("/")[-1]}', 'count': len(part), 'state': state,
+                        'touched': sum(state != 'same' for state in states), 'at': max((at for _, state, at in part if state == 'changed'), default=None)})
+    return {'files': out, 'more': max(0, (job.get('count') or 0) - len(job.get('files') or []))}
 
 
 def alive(id):
     """cook grill run locks its log for as long as it lives."""
-    try:
-        with open(grill.JOBS / f'{id}.log', 'rb') as file:
-            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            return False
-    except BlockingIOError:
-        return True
-    except OSError:
-        return False
+    return grill.there_still(grill.JOBS / f'{id}.log')
 
 
 def read(id):
@@ -188,42 +364,129 @@ def within(job, path):
     return parts
 
 
+def newest(job, said):
+    """Where the picture of a running job is, as (path inside its folder, seconds into it, name)."""
+    if parts := within(job, said.get('image', '')):
+        return parts, None, parts[-1]
+    if 'source' in said:                    # A video shows the moment it has got to.
+        place = job['there'].split('\\')[-1]
+        if parts := within(job, f'\\jobs\\{place}\\' + re.sub(r'^(\.[\\/])+', '', said['source'])):
+            return parts, said['at'], f'{parts[-1]} at {said["at"]} s'
+    return None, None, ''
+
+
+def like_last_time(rows, now=None):
+    """A job that does not say how far it is probably takes as long as it did the last time. So does one that is still waiting.
+    That is a guess, not progress, so it gives no fraction."""
+    for job in rows:
+        if job['stage'] not in ('waiting', 'running'):
+            continue
+        old = next((old for old in rows if old['stage'] == 'done' and 'ran' in old and 'ended' in old
+                    and all(old.get(part) == job.get(part) for part in ('command', 'folder', 'same'))), None)
+        took = old['ended'] - old['ran'] if old else 0
+        if took <= 0:
+            continue
+        if 'computed' in old:
+            job['back'] = max(0, old['ended'] - old['computed'])    # How long its files took to come back.
+        if job['stage'] == 'waiting':
+            job['usual'] = max(took, old['ended'] - old['started'])       # Its files have to get there first.
+        if job['stage'] == 'waiting' or 'left' in job or 'fraction' in job or 'ran' not in job:
+            continue
+        spent = (now or time.time()) - job['ran']
+        took -= job.get('back', 0)          # Until the program ends. Its files come back after that.
+        said = f'{took:.0f} s' if took < 90 else f'{took / 60:.0f} min' if took < 5400 else f'{took / 3600:.1f} h'
+        job['detail'] = f'Took {said} last time' if spent < took else f'Slower than last time ({said})'
+        if spent < took:
+            job.update(left=took - spent, basis='last')
+
+
 def jobs():
     rows = []
-    for file in sorted(grill.JOBS.glob('*.json'), reverse=True)[:30]:
+    for file in sorted(grill.JOBS.glob('*.json'), reverse=True):
         try:
             job = read(file.stem)
             if job['stage'] not in ENDED and not alive(job['id']):
                 job = read(file.stem)       # It may have finished just now.
+                if job['stage'] == 'waiting':
+                    continue                # It gave up before its turn.
                 if job['stage'] not in ENDED:
                     job.update(stage='lost', ended=file.with_suffix('.log').stat().st_mtime)
             job.update(progress(job, file.with_suffix('.log')))
         except (Stop, OSError, KeyError, ValueError):
             continue
-        if image := within(job, job.pop('image', '')):
-            job['image'] = image[-1]
-            here = Path(job['folder'], *image)
-            shot = grill.JOBS / f'{job["id"]}.jpg'
-            job['preview'] = str(here if job['stage'] in ('done', 'failed') and here.is_file() else shot if shot.is_file() else '')
+        parts, _, name = newest(job, job)
+        if job['stage'] in ENDED:
+            job['made'], at, names = made(job)
+            fates = since(job, [name for name in job.get('files') or [] if '..' not in name.split('/')])
+            became = [fates[name] for name in names]
+            job['others'] = max(0, (job.get('count') or 0) - len(names)) if len(job.get('files') or []) < grill.NAMES else 0
+            if lost := sum(state != 'same' for name, (state, _) in fates.items() if name not in set(names)):
+                job['touched'] = lost       # Of the rest of what it made.
+            if at and os.path.exists(at) and any(state != 'gone' for state, _ in became):     # A folder can outlive all that was in it.
+                job['result'] = at
+            job['among'] = len(names)
+            if touched := sum(state == 'changed' for state, _ in became):
+                job['changed'], job['since'] = touched, max(at for state, at in became if state == 'changed')
+            if gone := sum(state == 'gone' for state, _ in became):
+                job['gone'] = gone
+        elif parts and len(parts) > 1 and job['kind'] == 'render':
+            job['into'] = '/'.join(parts[:-1]) + '/'
+        if job['stage'] == 'running':           # Blender alone prints several lines a second.
+            job['quiet'] = max(0, time.time() - file.with_suffix('.log').stat().st_mtime)
+        shot = grill.JOBS / f'{job["id"]}.jpg'
+        for part in ('image', 'source', 'at'):
+            job.pop(part, None)
+        if job['stage'] not in ENDED:           # Which frame the picture is of. It can be behind.
+            with contextlib.suppress(OSError):
+                job['shows'] = shot.with_suffix('.shows').read_text()
+        if kept := job.pop('picture', ''):  # cook grill run made one from what came back.
+            job['image'], job['preview'] = kept, str(shot) if shot.is_file() else ''
+        elif parts:
+            here = Path(job['folder'], *parts)
+            # Only while it is still this job's own picture. A later job may have written over it.
+            finished = job['stage'] in ('done', 'failed') and job['kind'] == 'render' and since(job, ['/'.join(parts)])['/'.join(parts)][0] == 'same' \
+                and here.suffix.lower() not in grill.LINEAR     # The Mac cannot draw most of these.
+            job['image'], job['preview'] = name, str(here if finished else shot if shot.is_file() else '')
         job.pop('files', None)
+        job.pop('stamps', None)
         rows.append(job)
+    rows.sort(key=lambda job: -job['started'])      # A job that waited started later than it was asked for.
+    like_last_time(rows)
+    threads = senders({job['thread'] for job in rows if job.get('thread')})
+    for job in rows:
+        job.update(threads.get(job.get('thread')) or {})
     return {'jobs': rows}
+
+
+def senders(threads):
+    """What T3 Code calls the threads that sent these jobs, which models they use and the sidebar groups they are in."""
+    if not threads:
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(f'file:{T3}?mode=ro', uri=True, timeout=1)) as book:
+            marks = ','.join('?' * len(threads))
+            return {id: {'by': title, 'maker': maker(name), 'group': group(kept)} for id, title, name, kept in book.execute(f"""
+                SELECT thread_id, title, json_extract(payload_json, '$.modelSelection.model'), json_extract(payload_json, '$.group')
+                FROM orchestration_v2_projection_threads WHERE thread_id IN ({marks})""", list(threads))}
+    except (sqlite3.Error, ValueError):
+        return {}
 
 
 def preview(id):
     """Bring a small copy of the newest frame here while the job still runs."""
     job = read(id)
-    parts = within(job, progress(job, grill.JOBS / f'{id}.log').get('image', ''))
+    parts, at, name = newest(job, progress(job, grill.JOBS / f'{id}.log'))
     if not parts:
         raise Stop('No picture yet')
     path = '\\'.join([job['there'], *parts])
-    linear = '-apply_trc iec61966_2_1 ' if path.lower().endswith('.exr') else ''
-    made = remote(f'ffmpeg -v error -nostdin {linear}-i "{path}" -vf scale=960:-2 -frames:v 1 -q:v 3 -f mjpeg -', text=False)
+    when = '' if at is None else f'-ss {at} '
+    made = remote(f'ffmpeg -v error -nostdin {when}-i "{path}" -vf "{grill.small(parts[-1])}" -frames:v 1 -q:v 3 -pix_fmt yuvj420p -f mjpeg -', text=False)
     if made.returncode or not made.stdout.startswith(b'\xff\xd8'):
         raise Stop('That frame could not be read')
     shot = grill.JOBS / f'{id}.jpg'
     shot.with_suffix('.part').write_bytes(made.stdout)
     shot.with_suffix('.part').replace(shot)
+    shot.with_suffix('.shows').write_text(name)
     return {'preview': str(shot)}
 
 
@@ -232,6 +495,17 @@ def stop(id):
     if not alive(id):
         raise Stop('That job is not running.')
     os.kill(job['pid'], signal.SIGTERM)
+    return {}
+
+
+def leave(id):
+    """Take a job out of the line. cook grill run checks once more, so one that just got its turn is never ended by this."""
+    job = read(id)
+    if not alive(id):
+        raise Stop('That job is not waiting any more.')
+    if job['stage'] != 'waiting':
+        raise Stop(f'{job["name"]} has started since, so it goes on. Open it to stop it.')
+    os.kill(job['pid'], signal.SIGUSR1)
     return {}
 
 
@@ -271,8 +545,10 @@ def times():
     return [x.value for x in v]
 before = times()
 ask = 'name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,power.limit,fan.speed'
-gpu = subprocess.run(['nvidia-smi', '--query-gpu=' + ask, '--format=csv,noheader,nounits'], capture_output=True, text=True).stdout
-apps = subprocess.run(['nvidia-smi', '--query-compute-apps=process_name', '--format=csv,noheader'], capture_output=True, text=True).stdout
+def smi(what, form):
+    r = subprocess.run(['nvidia-smi', what, '--format=' + form], capture_output=True, text=True)
+    return None if r.returncode else r.stdout
+gpu, apps = smi('--query-gpu=' + ask, 'csv,noheader,nounits'), smi('--query-compute-apps=process_name', 'csv,noheader')
 left = sum(os.path.getsize(os.path.join(at, name)) for at, _, names in os.walk(os.path.expanduser('~/jobs')) for name in names
            if os.path.isfile(os.path.join(at, name)))
 idle, kernel, user = [b - a for a, b in zip(before, times())]
@@ -280,7 +556,27 @@ m = Memory(size=c.sizeof(Memory))
 k.GlobalMemoryStatusEx(c.byref(m))
 k.GetTickCount64.restype = c.c_ulonglong
 disk = shutil.disk_usage('C:/')
-print(json.dumps({'gpu': gpu, 'apps': apps, 'left': left, 'cpu': 1 - idle / max(1, kernel + user), 'memory': [m.total - m.free, m.total],
+# The same reservation cook grill run takes. Error 32 means a job holds it, and 2 that nobody ever did.
+k = c.WinDLL('kernel32', use_last_error=True)
+k.CreateFileW.restype, k.CloseHandle.argtypes = c.c_void_p, [c.c_void_p]
+lock = os.path.expanduser('~/.cook-grill.lock')
+def opened(share):
+    h = k.CreateFileW(lock, 0x80000000, share, None, 3, 0, None)
+    return h if h not in (None, c.c_void_p(-1).value) else None
+h, held = opened(5), ''
+if h:
+    k.CloseHandle(h)
+elif c.get_last_error() == 32:
+    held = '?'
+    h = opened(7)
+    if h:
+        text, got = c.create_string_buffer(300), c.c_ulong()
+        k.ReadFile(c.c_void_p(h), text, 299, c.byref(got), None)
+        k.CloseHandle(h)
+        held = text.value.decode(errors='replace').strip() or '?'
+elif c.get_last_error() != 2:
+    held = None
+print(json.dumps({'held': held, 'gpu': gpu, 'apps': apps, 'left': left, 'cpu': 1 - idle / max(1, kernel + user), 'memory': [m.total - m.free, m.total],
                   'disk': [disk.used, disk.total], 'up': k.GetTickCount64() // 1000}))
 """
 
@@ -302,15 +598,61 @@ def the_grill():
         out = json.loads(said.stdout)
     except (Stop, ValueError) as error:
         return {'state': 'silent', 'note': str(error)}
-    apps = [re.sub(r'(?i)\.exe$', '', re.split(r'[\\/]', line.strip())[-1]) for line in out.pop('apps', '').splitlines()]
+    asked = out.pop('apps', None)               # None when nvidia-smi failed, and then nobody knows what runs.
+    listed = [line.strip() for line in (asked or '').splitlines() if line.strip()]
+    apps = [re.sub(r'(?i)\.exe$', '', re.split(r'[\\/]', line)[-1]) for line in listed]
     out['apps'] = sorted({app for app in apps if app and not app.startswith('[')})
-    row = [part.strip() for part in out.pop('gpu').strip().split('\n')[0].split(',')]
+    used = None
+    row = [part.strip() for part in (out.pop('gpu') or '').strip().split('\n')[0].split(',')]
     if len(row) == 8:
         used, total, busy, heat, watts, limit, fan = map(number, row[1:])
-        out['gpu'] = {'name': re.sub(r'^NVIDIA (GeForce )?', '', row[0]), 'memory': [(used or 0) * 2**20, (total or 0) * 2**20],
-                      'busy': (busy or 0) / 100, 'heat': heat, 'watts': watts, 'limit': limit,
-                      'fan': fan, 'free': (used or 0) <= grill.BUSY}
-    return {'state': 'on', **out}
+        out['gpu'] = {'name': re.sub(r'^NVIDIA (GeForce )?', '', row[0]), 'memory': None if used is None or not total else [used * 2**20, total * 2**20],
+                      'busy': None if busy is None else busy / 100, 'heat': heat, 'watts': watts, 'limit': limit,
+                      'fan': fan}
+        remember('grill', out['gpu']['busy'], heat, watts)
+    held = out.pop('held', None)
+    if held is None or used is None or asked is None:       # cook grill run refuses then, too.
+        return {'state': 'on', 'free': None, 'why': 'Its reservation could not be read' if held is None else 'The GPU did not answer' if used is None else 'What runs on its GPU could not be read', **out}
+    why = grill.busy_reason(used, held, apps)       # What cook grill run goes by.
+    return {'state': 'on', 'free': not why, 'why': 'reserved' if held else 'game' if why == 'maybe a game' else 'apps' if why else '', **out}
+
+
+# The past two hours
+
+def past():
+    return grill.JOBS.parent / 'history'
+
+
+def remember(name, *values):
+    """Add one line of readings. Without it the graphs only start later, so nothing here raises."""
+    try:
+        past().mkdir(parents=True, exist_ok=True)
+        file, row = past() / f'{name}.jsonl', json.dumps([round(time.time()), *(value if value is None else round(value, 3) for value in values)])
+        with open(file, 'a') as end:
+            end.write(row + '\n')
+        if file.stat().st_size > 400_000:    # Two hours are at most about 60 KB.
+            lines = file.read_text().splitlines()[-3000:]
+            file.with_suffix('.new').write_text('\n'.join(lines) + '\n')
+            file.with_suffix('.new').replace(file)
+    except OSError:
+        pass
+
+
+def history(now=None):
+    """[when, reading, ...] for each machine, oldest first and at least 15 seconds apart."""
+    now, out = now or time.time(), {}
+    for name in ('grill', 'counter'):
+        rows = out[name] = []
+        try:
+            lines = (past() / f'{name}.jsonl').read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            with contextlib.suppress(ValueError, IndexError, TypeError):    # Two writers can tear a line.
+                row = json.loads(line)
+                if now - PAST <= row[0] <= now and (not rows or row[0] - rows[-1][0] >= 15):
+                    rows.append(row)
+    return out
 
 
 def certificate(host, port, expect=None):
@@ -353,16 +695,20 @@ def the_kitchen():
         about = json.loads(KITCHEN.read_text())
     except (OSError, ValueError):
         return {'state': 'unset'}
+    link = f'https://{about["host"]}:{about["port"]}'
     try:
         token = secret()
         rows = ask(about, token, 'cluster/resources')
         tasks = ask(about, token, 'cluster/tasks')
     except (Stop, ValueError, KeyError) as error:
-        return {'state': 'silent', 'note': str(error)}
+        return {'state': 'silent', 'note': str(error), 'link': link}
     except (OSError, http.client.HTTPException):
         away = (tailnet() or {}).get(about['host'].split('.')[0].lower()) is False
-        return {'state': 'off' if away else 'silent', 'note': 'It did not answer'}
-    return {'state': 'on', **resources(rows), 'tasks': recent(tasks, rows), 'backup': backup(tasks)}
+        return {'state': 'off' if away else 'silent', 'note': 'It did not answer', 'link': link}
+    about = resources(rows)
+    for guest in about['guests']:
+        guest['backup'] = backup(tasks, str(guest['id']))
+    return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}
 
 
 def resources(rows):
@@ -381,26 +727,41 @@ def resources(rows):
         'stores': [{'name': name, 'disk': share(row, 'disk')} for name, row in sorted(stores.items())]}
 
 
+def titled(task, rows):
+    names = {str(row['vmid']): row.get('name') for row in rows if 'vmid' in row}
+    words = {'vzdump': 'Backup of', 'qmstart': 'Start', 'qmstop': 'Stop', 'qmshutdown': 'Shut down', 'qmsnapshot': 'Snapshot',
+             'qmrestore': 'Restore', 'qmclone': 'Clone', 'qmigrate': 'Move', 'aptupdate': 'Package check'}
+    who = names.get(str(task.get('id') or '')) or task.get('id') or ''
+    return f'{words.get(task.get("type"), task.get("type", "Task"))} {who}'.strip()
+
+
+def good(task):
+    return bool(task.get('endtime')) and str(task.get('status', '')).startswith(('OK', 'WARNINGS'))
+
+
+def latest(tasks, rows):
+    """The newest thing Proxmox finished."""
+    task = max(filter(good, tasks), key=lambda task: task['endtime'], default=None)
+    return task and {'name': titled(task, rows), 'at': task['endtime'], 'took': task['endtime'] - task.get('starttime', task['endtime'])}
+
+
 def recent(tasks, rows, now=None):
     """What Proxmox is doing, and what went wrong in the last day."""
-    names = {str(row['vmid']): row.get('name') for row in rows if 'vmid' in row}
-    words = {'vzdump': 'Backup', 'qmstart': 'Start', 'qmstop': 'Stop', 'qmshutdown': 'Shut down', 'qmsnapshot': 'Snapshot',
-             'qmrestore': 'Restore', 'qmclone': 'Clone', 'qmigrate': 'Move', 'aptupdate': 'Package check'}
     out = []
     for task in sorted(tasks, key=lambda task: -task.get('starttime', 0)):
-        running = not task.get('endtime')
-        state = 'running' if running else 'ok' if str(task.get('status', '')).startswith(('OK', 'WARNINGS')) else 'failed'
-        if running or (state == 'failed' and task['endtime'] > (now or time.time()) - 86400):
-            who = names.get(str(task.get('id') or '')) or task.get('id') or ''
-            out.append({'id': task.get('upid', ''), 'name': f'{words.get(task.get("type"), task.get("type", "Task"))} {who}'.strip(),
-                        'state': state, 'started': task.get('starttime', 0), 'note': '' if running else str(task.get('status', ''))})
-    return out[:5]
+        running, same = not task.get('endtime'), (task.get('type'), task.get('id'))
+        if any((other.get('type'), other.get('id')) == same and good(other) and other['endtime'] > task.get('starttime', 0) for other in tasks) and not running and not good(task):
+            continue                        # It worked later.
+        state = 'running' if running else 'warned' if str(task.get('status', '')).startswith('WARNINGS') else 'ok' if good(task) else 'failed'
+        if running or (state in ('warned', 'failed') and task['endtime'] > (now or time.time()) - 86400):
+            out.append({'id': task.get('upid', ''), 'name': titled(task, rows), 'state': state, 'started': task.get('starttime', 0),
+                        'ended': task.get('endtime'), 'note': '' if running else str(task.get('status', ''))})
+    return sorted(out, key=lambda task: ('failed', 'warned', 'running').index(task['state']))[:12]
 
 
-def backup(tasks):
-    """When the newest good backup finished."""
-    return max((task['endtime'] for task in tasks if task.get('type') == 'vzdump' and task.get('endtime')
-                and str(task.get('status', '')).startswith('OK')), default=None)
+def backup(tasks, guest):
+    """When the newest good backup of this machine finished. A backup of several at once does not name them, so it does not count."""
+    return max((task['endtime'] for task in tasks if task.get('type') == 'vzdump' and str(task.get('id')) == guest and good(task)), default=None)
 
 
 def battery():
@@ -417,39 +778,370 @@ def unsaved():
     said = subprocess.run([str(HERE / 'cook-pantry'), 'counter', '--json'], capture_output=True, text=True, timeout=60)
     if said.returncode:
         raise Stop(said.stderr.strip() or 'cook counter did not work')
-    rows = [row for row in json.loads(said.stdout)['items'] if not row['safe']]
-    return {'items': [{'name': Path(row['path']).name, 'path': row['path'], 'state': row['state']}
-                      for row in sorted(rows, key=lambda row: -(row.get('used') or 0))]}
+    rows = json.loads(said.stdout)['items']
+    risks = ('no remote', 'only here', 'unpushed', 'stash', 'changed')      # Uncommitted edits alone come last.
+    def risk(row):
+        return next((i for i, word in enumerate(risks) if word in row['state']), len(risks))
+    return {'checked': len(rows), 'at': time.time(),
+            'items': [{'name': Path(row['path']).name, 'path': row['path'], 'state': row['state']}
+                      for row in sorted((row for row in rows if not row['safe']), key=lambda row: (risk(row), -(row.get('used') or 0)))]}
+
+
+def ram():
+    """Memory in use and in all, the way Activity Monitor counts it: apps, wired and compressed."""
+    try:
+        said = subprocess.run(['vm_stat'], capture_output=True, text=True, timeout=5).stdout
+        size = int(re.search(r'page size of (\d+)', said)[1])
+        pages = {name: int(count) for name, count in re.findall(r'(?m)^"?([^":]+)"?: +(\d+)\.', said)}
+        used = pages['Anonymous pages'] - pages['Pages purgeable'] + pages['Pages wired down'] + pages['Pages occupied by compressor']
+        return [used * size, os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')]
+    except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def claude(now=None):
+    """Claude's limits, from the last answer Claude Code got from Anthropic. usage-dash can only guess them from logs, and it guesses badly."""
+    now, out = now or time.time(), []
+    names = {'session': '5-hour', 'weekly_all': 'Weekly'}
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+        kept = json.loads(CLAUDE.read_text())['cachedUsageUtilization']
+        at, said = kept['fetchedAtMs'] / 1000, kept['utilization']
+        rows = said.get('limits') or [{'kind': kind, **said[part]} for kind, part in (('session', 'five_hour'), ('weekly_all', 'seven_day')) if said.get(part)]
+        for row in rows:
+            part = next((row[key] for key in ('percent_precise', 'percent', 'utilization_precise', 'utilization') if row.get(key) is not None), None)
+            resets, scope = moment(row.get('resets_at')) or None, row.get('scope') or {}
+            only = (scope.get('model') or {}).get('display_name') or scope.get('display_name') or ''
+            label = names.get(row['kind']) or f'{"Weekly" if row.get("group") == "weekly" else row["kind"].replace("_", " ").capitalize()} {only}'.strip()
+            over = bool(resets and resets <= now)       # It has started again since, so the old number says nothing.
+            out.append({'id': f'claude {label}', 'who': 'Claude', 'window': label, 'percent': None if over else part, 'resets': None if over else resets,
+                        'exact': now - at < 600, 'at': at})
+    return out or [{'id': 'claude', 'who': 'Claude', 'window': '', 'percent': None, 'resets': None, 'exact': True}]
+
+
+def limit(card, window, now=None):
+    """One limit usage-dash knows. Once it has started again, the old number says nothing."""
+    now, resets, at = now or time.time(), (window.get('resetAt') or 0) / 1000, (window.get('updatedAt') or 0) / 1000
+    over = bool(resets and resets <= now)
+    return {'id': f'{card["id"]} {window.get("id")}', 'who': card['name'], 'window': window.get('label') or '', 'percent': None if over else window.get('percent'),
+            'resets': None if over or not resets else resets, 'exact': window.get('confidence') != 'estimated' and (not at or now - at < 600), 'at': at or None}
 
 
 def sous():
-    """The agents: how much of each limit is used (from usage-dash), and their pull requests (from gh)."""
-    out = {'limits': None, 'pulls': None}
+    """The agents: how much of each limit is used (Claude's from Claude Code, the rest from usage-dash), and their pull requests (from gh)."""
+    out = {'limits': None, 'pulls': None, 'open': 0, 'merged': None}
     try:
-        with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard', timeout=4) as reply:
+        with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard', timeout=15) as reply:
             cards = json.load(reply)['cards']
-        out['limits'] = [{'id': f'{card["id"]} {window["id"]}', 'who': card['name'], 'window': window['label'], 'percent': window['percent'],
-                          'resets': window['resetAt'] and window['resetAt'] / 1000, 'exact': window.get('confidence') != 'estimated'}
-                         for card in cards for window in card['windows'] if window.get('percent') is not None]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    try:
-        said = subprocess.run(['gh', 'search', 'prs', '--author', '@me', '--state', 'open', '--limit', '8', '--json',
-                               'repository,title,number,url,isDraft'], capture_output=True, text=True, timeout=10)
-        if said.returncode == 0:
-            out['pulls'] = [{'repo': pull['repository']['name'], 'number': pull['number'], 'title': pull['title'],
-                             'url': pull['url'], 'draft': pull['isDraft']} for pull in json.loads(said.stdout)]
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        pass
+        out['limits'] = [limit(card, window) for card in cards if card['id'] != 'claude' for window in card['windows'] or [{}]]     # One that cannot be read is still a limit.
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        refused = isinstance(getattr(error, 'reason', error), ConnectionRefusedError)
+        out['limits'] = []
+        out['why'] = 'The usage dashboard is not running. Start it with usage-dash start.' if refused else 'The usage dashboard did not answer. Trying again soon.'
+    out['limits'] = claude() + out['limits']
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        said = subprocess.run(['gh', 'api', 'graphql', '-f', f'query={PULLS}'], capture_output=True, text=True, timeout=10)
+        if not said.returncode:
+            data = json.loads(said.stdout)['data']
+            out['pulls'], out['open'] = [pull(row) for row in data['open']['nodes']], data['open']['issueCount']
+            out['merged'] = max(map(pull, data['merged']['nodes']), key=lambda row: row['closed'], default=None)
     return out
+
+
+PULLS = """
+fragment about on PullRequest { title number url isDraft mergedAt mergeable mergeStateStatus reviewDecision repository { name }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+{ open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 30) { issueCount nodes { ...about } }
+  merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 5) { nodes { ...about } } }"""
+
+
+def pull(row):
+    """One of your pull requests: what is wrong with it, and how far its review, its checks and its merge are."""
+    checks = ((row['commits']['nodes'] or [{'commit': {}}])[-1]['commit'].get('statusCheckRollup') or {}).get('state')
+    review, merge = row['reviewDecision'], row.get('mergeStateStatus') or 'UNKNOWN'
+    conflict = row['mergeable'] == 'CONFLICTING' or merge == 'DIRTY'
+    needs = 'Checks failed' if checks in ('FAILURE', 'ERROR') else 'Changes requested' if review == 'CHANGES_REQUESTED' else 'Has conflicts' if conflict else ''
+    facts = ['Draft' if row['isDraft'] else '',
+             {'APPROVED': 'approved', 'CHANGES_REQUESTED': 'changes requested', 'REVIEW_REQUIRED': 'needs a review'}.get(review, 'no review'),
+             {'SUCCESS': 'checks passed', 'FAILURE': 'checks failed', 'ERROR': 'checks failed', 'PENDING': 'checks running', 'EXPECTED': 'checks running'}.get(checks, 'no checks'),
+             'has conflicts' if conflict else {'BEHIND': 'behind its base branch', 'BLOCKED': 'GitHub blocks the merge'}.get(merge, 'no conflicts' if row['mergeable'] == 'MERGEABLE' else '')]
+    state = ', '.join(fact for fact in facts if fact)
+    # GitHub says CLEAN when its rules allow the merge. With no review and no checks that says little, so then it is not called ready.
+    ready = not needs and not row['isDraft'] and merge in ('CLEAN', 'HAS_HOOKS') and checks in ('SUCCESS', None) and (checks == 'SUCCESS' or review == 'APPROVED')
+    return {'repo': row['repository']['name'], 'number': row['number'], 'title': row['title'], 'url': row['url'], 'draft': row['isDraft'],
+            'closed': moment(row['mergedAt']), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:]}
+
+
+def model(name):
+    """claude-opus-5-6 as a person would write it: Opus 5.6"""
+    words = re.sub(r'^claude-|-(free|preview)$', '', (name or '').split('/')[-1])
+    words = re.sub(r'(\d)-(?=\d)', r'\1.', words).split('-')
+    return ' '.join({'gpt': 'GPT', 'glm': 'GLM'}.get(word, word[:1].upper() + word[1:]) for word in words if word)
+
+
+MAKERS = {'claude': 'claude', 'gpt': 'openai', 'codex': 'openai', 'gemini': 'gemini', 'deepseek': 'deepseek'}
+
+
+def maker(name):
+    """Whose model it is, whichever provider runs it: Sonnet is Claude in Antigravity too. Empty for one without a mark of its own."""
+    return MAKERS.get(re.split(r'[-.]', (name or '').lower().split('/')[-1])[0], '')
+
+
+def group(kept):
+    """The sidebar group of a thread, with the icon and the color it has there."""
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        about = json.loads(kept)
+        icon = about.get('icon') or {}
+        return {'name': str(about['name']), 'icon': str(icon.get('name') or ''), 'color': str(icon.get('color') or '')} if about.get('name') else None
+    return None
+
+
+def moment(text):
+    return datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp() if text else 0
+
+
+def agents(now=None):
+    """What the agents in T3 Code are doing, which of them wait for an answer, and what they finished that nobody has opened yet."""
+    names = 'thread_id, title, project, by, seen, settled, parent, group, model, status, asked, ended, waits, run_id'
+    ask = """
+        SELECT t.thread_id, t.title, p.title, json_extract(t.payload_json, '$.createdBy'), json_extract(t.payload_json, '$.lastVisitedAt'),
+               json_extract(t.payload_json, '$.settledAt'), json_extract(t.payload_json, '$.lineage.parentThreadId'), json_extract(t.payload_json, '$.group'), json_extract(r.payload_json, '$.modelSelection.model'), r.status, r.requested_at, r.completed_at,
+               EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'), r.run_id
+        FROM orchestration_v2_projection_threads t
+        JOIN orchestration_v2_projection_runs r ON r.run_id = (
+            SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status NOT IN ('queued', 'rolled_back')
+            ORDER BY ordinal DESC LIMIT 1)
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE (t.updated_at > ? OR t.thread_id IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'))
+          AND t.archived_at IS NULL AND t.deleted_at IS NULL"""
+    kept = left_before()
+    since = datetime.fromtimestamp((now or time.time()) - 2 * 86400, timezone.utc).isoformat()
+    try:
+        with contextlib.closing(sqlite3.connect(f'file:{T3}?mode=ro', uri=True, timeout=2)) as book:
+            rows = [dict(zip(names.split(', '), row)) for row in book.execute(ask, (since, json.dumps([item['thread'] for item in kept.values()])))]
+            for row in rows:
+                if row['status'] in WORKING:
+                    row.update(doing(book, row))
+            out = {'working': [], 'unread': [], 'recent': [], 'older': [], 'owed': []}
+            sort_out(book, rows, out)
+            out['owed'] = left_now(book, rows, out, kept, now or time.time())
+        return out
+    except (sqlite3.Error, ValueError, TypeError):
+        return {'working': None, 'unread': [], 'recent': []}     # T3 Code is not here, or keeps its threads another way now.
+
+
+def badge(row):
+    return {'maker': maker(row['model']), 'group': group(row['group'])}
+
+
+WORKING = ('preparing', 'starting', 'running', 'waiting')
+RECENT = 8                              # Finished agents to list, opened or not.
+
+
+def sort_out(book, rows, out):
+    """Who works, who finished that nobody has opened yet, and the newest finished ones with what they said at the end."""
+    over = []
+    for row in rows:
+        busy = row['status'] in WORKING
+        said = {'id': row['thread_id'], 'title': row['title'], 'project': row['project'] or '', 'model': model(row['model']), **badge(row), 'helper': row['by'] == 'agent',
+                'at': moment(row['asked'] if busy else row['ended']), 'asks': bool(row['waits']), 'failed': row['status'] == 'failed'}
+        if busy:
+            parent = next((other['title'] for other in rows if other['thread_id'] == row['parent']), None) if row['by'] == 'agent' else None
+            said.update(state='asks' if said['asks'] else 'waiting' if row['status'] == 'waiting' else 'starting' if row['status'] != 'running' else 'running',
+                        parent=parent, **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved')})
+            out['working'].append(said)
+        elif row['by'] != 'agent' and row['status'] in ('completed', 'failed', 'cancelled'):
+            said['why'] = why(book, row) if row['status'] != 'completed' else ''
+            if row['status'] == 'cancelled' and not said['why']:
+                continue                # The user stopped it.
+            said['failed'] = row['status'] != 'completed'
+            over.append((said, not row['settled'] and said['at'] > moment(row['seen']), row))
+    out['working'].sort(key=lambda row: (not row['asks'], row['helper'], row['at']))
+    over.sort(key=lambda each: -each[0]['at'])
+    for i, (said, new, row) in enumerate(over):
+        about = doing(book, row)
+        said.update({part: about[part] for part in ('said', 'whole', 'asked_for')}, left=about['left'])       # Settling a thread tidies it away. It does not do what is left.
+        if new:
+            out['unread'].append(said)
+        if i < RECENT:
+            out['recent'].append(said)
+        elif not new:
+            out['older'].append(said)       # left_now keeps the ones that still have something to do.
+
+
+def left_before():
+    try:
+        return {id: item for id, item in json.loads(LEFT.read_text()).items() if {'thread', 'text', 'at'} <= set(item)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def left_now(book, rows, out, kept, now):
+    """Everything agents left for the user, one by one and newest first. T3 Code only shows the end of a thread, so each is written down here:
+    it stays when the agent goes on or the thread gets old. An archived thread takes its own with it, and so do 30 days."""
+    titles, items = {row['thread_id']: row for row in rows}, dict(kept)
+    over = {said['id']: said for part in ('unread', 'recent', 'older') for said in out[part]}
+    for said in over.values():
+        for text in said['left']:
+            mark = hashlib.sha256(f'{said["id"]} {text}'.encode()).hexdigest()[:12]
+            id = f'{mark}-{int(said["at"])}'        # Asked again later, it is open again.
+            items = {old: item for old, item in items.items() if old == id or not old.startswith(mark)}
+            items.setdefault(id, {'thread': said['id'], 'text': text, 'at': said['at']})
+    items = {id: item for id, item in items.items() if item['thread'] in titles and now - item['at'] < 30 * 86400}
+    if items != kept:
+        with contextlib.suppress(OSError):
+            LEFT.parent.mkdir(parents=True, exist_ok=True)
+            new = LEFT.with_suffix(f'.{os.getpid()}.new')
+            new.write_text(json.dumps(items))
+            new.replace(LEFT)
+    wrote = {}                              # When the user last wrote in that thread. Then it may be settled, which only they know.
+    for thread in {item['thread'] for item in items.values()}:
+        last = book.execute(f"""SELECT max(updated_at) {ITEMS} AND type = 'user_message' AND coalesce(json_extract(payload_json, '$.createdBy'), 'user') != 'agent'""", (thread,)).fetchone()
+        wrote[thread] = moment(last[0])
+    out['older'] = [said for said in out['older'] if said['id'] in wrote]
+    return [{'id': id, **item, 'title': titles[item['thread']]['title'], **badge(titles[item['thread']]), 'answered': wrote[item['thread']] > item['at']}
+            for id, item in sorted(items.items(), key=lambda pair: -pair[1]['at'])]
+
+
+ITEMS = 'FROM orchestration_v2_projection_turn_items WHERE thread_id = ?'
+
+
+def why(book, row):
+    """What ended an agent's work, when that was not the agent and not the user."""
+    with contextlib.suppress(sqlite3.Error, ValueError, TypeError):
+        for text, in book.execute(f"""SELECT coalesce(json_extract(payload_json, '$.failure.message'), json_extract(payload_json, '$.message')) {ITEMS}
+                                      AND run_id = ? AND type IN ('error', 'system_notice') ORDER BY ordinal DESC""", (row['thread_id'], row['run_id'])):
+            if text:
+                return plain(text)[:300]
+    return ''
+
+
+def doing(book, row):
+    """What an agent was asked, what it said last in this run, what it does now, what it asks, and when anything last happened.
+    Other versions of T3 Code may keep none of it."""
+    out = {'said': '', 'whole': '', 'question': '', 'asked_for': '', 'act': '', 'act_at': None, 'said_at': None, 'left': [], 'step': '', 'moved': None}
+    here = (row['thread_id'], row['run_id'])
+    with contextlib.suppress(sqlite3.Error, ValueError, TypeError, IndexError, KeyError):
+        if newest := book.execute(f'SELECT updated_at {ITEMS} ORDER BY ordinal DESC LIMIT 1', here[:1]).fetchone():
+            out['moved'] = moment(newest[0])
+        if spoke := book.execute(f"""SELECT json_extract(payload_json, '$.text'), updated_at {ITEMS} AND run_id = ? AND type = 'assistant_message'
+                                     ORDER BY ordinal DESC LIMIT 1""", here).fetchone():
+            out['said'], out['whole'], out['said_at'] = brief(plain(spoke[0])), (spoke[0] or '').strip()[:6000], moment(spoke[1]) or None
+            out['left'] = handed(spoke[0] or '')
+        if row['waits']:
+            # The oldest one that still waits, not simply the newest one: a thread can ask more than once.
+            asked = book.execute(f"""SELECT type, json_extract(payload_json, '$.questions') {ITEMS} AND type IN ('user_input_request', 'approval_request')
+                                     AND json_extract(payload_json, '$.requestId') IN (SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND status = 'pending')
+                                     ORDER BY ordinal LIMIT 1""", here[:1] * 2).fetchone()
+            out['question'] = plain(json.loads(asked[1])[0]['question'])[:300] if asked and asked[1] else 'It wants to run something and needs your approval' if asked else ''
+        if told := book.execute(f"""SELECT json_extract(payload_json, '$.text') {ITEMS} AND type = 'user_message'
+                                    AND coalesce(json_extract(payload_json, '$.createdBy'), 'user') != 'agent' ORDER BY ordinal DESC LIMIT 1""", here[:1]).fetchone():
+            out['asked_for'] = plain(told[0])[:400]
+        if act := book.execute(f"""SELECT type, payload_json, updated_at {ITEMS} AND run_id = ? AND type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'subagent')
+                                   ORDER BY ordinal DESC LIMIT 1""", here).fetchone():
+            out['act'], out['act_at'] = action(act[0], json.loads(act[1])), moment(act[2]) or None
+        if plan := book.execute(f"SELECT json_extract(payload_json, '$.steps') {ITEMS} AND run_id = ? AND type = 'todo_list' ORDER BY ordinal DESC LIMIT 1", here).fetchone():
+            steps = json.loads(plan[0] or '[]')
+            now = next((i for i, step in enumerate(steps) if step['status'] != 'completed'), None)
+            if now is not None:
+                out['step'] = f'Step {now + 1} of {len(steps)}: {steps[now]["text"]}'[:200]
+    return out
+
+
+def action(kind, about):
+    """One thing an agent did, in words: "Edited cook-pass", "Ran swiftc -O …"."""
+    end = lambda path: (path or '').rstrip('/').split('/')[-1]
+    if kind == 'file_change':
+        return f'Edited {end(about.get("fileName")) or "a file"}'
+    if kind == 'subagent':
+        return f'Asked a helper: {about.get("title") or "no title"}'
+    if kind == 'web_search':
+        return 'Searched the web for ' + ', '.join(about.get('patterns') or ['something'])[:120]
+    if kind == 'command_execution':
+        lines = [part.strip() for part in re.split(r'[\n;]|&&', about.get('input') or '') if part.strip()]
+        line = next((part for part in lines if not re.match(r'(cd|export|set|sleep|echo|\w+=\S*$)\b', part)), lines[0] if lines else '')
+        line = re.sub(r'\s*-?\s*<<.*', '', line)       # Not the script that follows it.
+        return f'{"Runs" if about.get("status") == "running" else "Ran"} {line[:100] or "a command"}'
+    tool, title = about.get('toolName') or 'a tool', about.get('title') or ''
+    if word := re.match(r'(Read|Edit|Write) (/.+)', title):
+        return f'{ {"Read": "Read", "Edit": "Edited", "Write": "Wrote"}[word[1]]} {end(word[2])}'
+    return title[:120] or f'Used {tool.split("__")[-1].replace("_", " ")}'
+
+
+# How agents say that something is up to the user now, and what turns that around.
+YOURS = re.compile(r"\b(?:needs? (?:something from |anything from )?you\b(?! (?:to know|can|could))|needs? your\b|(?:something|one thing|answer|input|decision) from you\b|(?:waits|waiting) (?:for|on) you(?:r approval|r answer|r decision|r go-ahead)?\b|for you to\b|you(?:'ll| will| still)? (?:need|have) to\b|only you can\b)", re.I)
+NOT_YOURS = re.compile(r"(?:\b(?:no|not|nothing|never|without|if|unless|whether|when)\b|n't\b)[^.;:]*$", re.I)
+
+
+def handed(text):
+    """What a finished agent left for the user to do, in its own words. A list counts when the line above it says that it is the user's."""
+    lines, out = re.sub(r'```.*?(```|$)', '', text, flags=re.S).splitlines(), []
+    for i, line in enumerate(lines):
+        for part in re.split(r'(?<=[.!?]) ', plain(line)):
+            found = YOURS.search(part)
+            if not found or NOT_YOURS.search(part[:found.start()]):
+                continue
+            items, title = [], line.lstrip().startswith('#')
+            if part.endswith(':') or title:
+                for below in lines[i + 1:]:
+                    if re.match(r'([-*+]|\d+[.)]) ', below):
+                        items.append(plain(below))
+                    elif below.strip() and not below.startswith(' '):
+                        break
+            before, _, after = part.partition(': ')
+            out += items or [] if title else items or [after if after and YOURS.search(before) else part]
+    return [item[:1].upper() + item[1:300] for item in dict.fromkeys(out) if len(item) > 12][:6]
+
+
+def brief(text, room=125):
+    """As many whole sentences as fit in two lines. One that is too long, or that says too little alone, goes on and is cut between words."""
+    out = ''
+    for part in re.split(r'(?<=[.!?]) ', text):
+        if len(out) + len(part) + 1 > room:
+            break
+        out = f'{out} {part}'.strip()
+    if len(out) >= 40 or out == text:
+        return out
+    return text[:room].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+
+
+def plain(text):
+    """What an agent wrote as one line, without its Markdown."""
+    text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
+    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'(?m)^\s*([-*+]|\d+\.|#+|>)\s+', '', text)
+    return ' '.join(re.sub(r'[*`]+', '', text).split())
+
+
+def commit(home=None):
+    """The newest commit in any project here. Git writes each one down as it happens, so this only reads a few small files."""
+    logs = []
+    for pattern in PROJECTS:
+        for part in ('logs/HEAD', 'worktrees/*/logs/HEAD'):         # Agents often work in a worktree.
+            for path in (home or Path.home()).glob(f'{pattern}/.git/{part}'):
+                with contextlib.suppress(OSError):
+                    logs.append((path.stat().st_mtime, path))
+    best = None
+    for changed, path in sorted(logs, reverse=True)[:12]:
+        if best and changed < best['at']:
+            break                           # Everything after this was last touched before that commit.
+        for line in reversed(ends(path, 20000)[1].splitlines()):
+            if made := re.search(r'> (\d+) [+-]\d{4}\tcommit(?: \((?:amend|initial|merge)\))?: (.+)', line):
+                if not best or int(made[1]) > best['at']:
+                    home = next(up.parent for up in path.parents if up.name == '.git')
+                    best = {'at': int(made[1]), 'title': made[2], 'repo': home.name, 'path': str(home)}
+                break
+    return best
 
 
 def the_counter():
     said = subprocess.run([str(HERE / 'cook-status'), '--json'], capture_output=True, text=True, timeout=20)
-    return {'state': 'on', 'cores': os.cpu_count(), 'battery': battery(), **json.loads(said.stdout)}
+    out = json.loads(said.stdout)
+    load, memory = re.match(r'[\d.]+', out.get('load') or ''), ram()
+    remember('counter', float(load[0]) if load else None, memory and memory[0] / memory[1])
+    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), **out}
 
 
-PARTS = {'jobs': jobs, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'unsaved': unsaved, 'sous': sous}
+PARTS = {'jobs': jobs, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'unsaved': unsaved, 'agents': agents, 'sous': sous, 'history': history}
 
 
 # Setting up
@@ -514,6 +1206,8 @@ def build(app):
             shutil.copy2(ROOT / 'bin' / name, inside / 'Resources/bin' / name)
         for picture in (ROOT / 'counter/pass/art').glob('*.jpg'):
             shutil.copy(picture, inside / 'Resources/art')
+        for folder in ('fonts', 'marks'):
+            shutil.copytree(ROOT / 'counter/pass' / folder, inside / 'Resources' / folder)
         binary = inside / 'MacOS/ThePass'
         # Name the oldest macOS it runs on. Some toolchains assume a newer one than this Mac has, and then it will not open.
         target = f'{os.uname().machine}-apple-macosx14.0'
@@ -561,8 +1255,8 @@ def main(args):
         elif args[0] == '--json' and len(args) <= 2 and set(args[1:]) <= set(PARTS):
             out = {part: PARTS[part]() for part in (args[1:] or PARTS)}
             print(json.dumps(out[args[1]] if args[1:] else out))
-        elif args[0] in ('stop', 'preview') and len(args) == 2:
-            said = {'stop': stop, 'preview': preview}[args[0]](args[1])
+        elif args[0] in ('stop', 'leave', 'preview', 'files') and len(args) == 2:
+            said = {'stop': stop, 'leave': leave, 'preview': preview, 'files': files}[args[0]](args[1])
             if said:
                 print(json.dumps(said))
         elif args == ['kitchen']:

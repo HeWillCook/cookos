@@ -1,0 +1,6 @@
+{"job":0.62,"frames":240,"frame":149,
+"grill":{"GPU":0.97,"VRAM":0.617,"Heat":0.71,"Power":0.93,"CPU":0.18,"Memory":0.73,"Disk":0.82},
+"kitchen":{"Stove":0.70,"Oven":0.475,"Pantry":0.65,"CPU":0.23,"Memory":0.61,"Disk":0.38},
+"vm":{"stove":[11.2,16],"oven":[1.9,4],"pantry":[2.6,4]},
+"counter":{"Disk":0.86,"Memory":0.31,"Load":0.25,"Battery":1.0},"unsaved":14,
+"sous":{"Claude, 5-hour":0.04,"Claude, weekly":0.67,"Codex, weekly":0.59,"OpenCode Go, monthly":0.32}}
