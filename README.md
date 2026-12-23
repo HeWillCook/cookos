@@ -253,6 +253,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Find in Pantry `[words]` | Open `cook find` in Ghostty |
 | Cook: Keys | Show `cook keys` shortcuts inside Raycast |
 | Cook: Wake `[machine]` | Wake a machine that is only sometimes on |
+| Cook: Grill | Show whether the Grill's GPU is on and free |
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 
 Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.
@@ -281,6 +282,22 @@ cook wake --add <name> <hardware address>
 After that, `cook wake` sends the wake signal and waits up to a minute for the machine to answer. The list lives in `~/.config/cookos/sometimes`, outside Git. `cook status` shows a listed machine as "off until needed", and the Control Center stops reporting it as offline.
 
 Put the PC to **sleep** when you finish. Waking it after a shutdown is not set up. The Mac has to be on the same network, because the signal does not travel over Tailscale. Run the tests with `python3 tests/test_wake.py`.
+
+## GPU jobs on the Grill
+
+From a project folder on the Mac, `cook grill run <command>` sends the folder to the Grill, runs the command on its GPU and brings back what the command made. Blender, ffmpeg and uv are installed there.
+
+```sh
+cook grill                                                  # is the GPU on and free?
+cook grill run blender -b scene.blend -o //out/ -a -- --cycles-device OPTIX
+cook grill run ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
+```
+
+It refuses when the GPU looks busy, for example with a game, unless you add `--force`. `.git`, `node_modules` and virtual environments are not sent. Run `cook wake` first if the PC is asleep. `cook grill clean` deletes the folder's copy there.
+
+`cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
+
+[grill/ssh.ps1](grill/ssh.ps1) sets up the PC, run as administrator. It accepts one key, only over Tailscale, and only for `cook`, a Windows account without admin rights that cannot open your files. `-Undo` removes it. The key and address live in `~/.ssh` on the Mac. Run the tests with `python3 tests/test_grill.py`.
 
 ## Remote prep (The Kitchen and Stove)
 

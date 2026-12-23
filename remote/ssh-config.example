@@ -13,6 +13,17 @@
 #     ServerAliveInterval 30
 #     ServerAliveCountMax 3
 
+# The Grill, for GPU jobs. Its account has no admin rights.
+# Host grill
+#     HostName grill.your-tailnet.ts.net
+#     User cook
+#     IdentityFile ~/.ssh/cook_grill_ed25519
+#     IdentitiesOnly yes
+#     AddKeysToAgent yes
+#     UseKeychain yes
+#     ServerAliveInterval 30
+#     ServerAliveCountMax 3
+
 # Separate Proxmox hypervisor administration login.
 # Deliberately skips Keychain so host admin access prompts for your passphrase.
 # Host kitchen
