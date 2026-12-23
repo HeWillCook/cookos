@@ -22,6 +22,7 @@ struct PeerStatus: Identifiable {
     let name: String
     let os: String
     let state: String
+    let sometimesOn: Bool
     var online: Bool { state != "offline" }
 }
 
@@ -97,6 +98,7 @@ final class ControlCenterModel: ObservableObject {
                 : "/opt/homebrew/bin/tailscale"
             if FileManager.default.isExecutableFile(atPath: tsPath),
                let ts = Self.shell(tsPath, ["status"]) {
+                let sometimes = Self.sometimesOn()
                 for raw in ts.split(separator: "\n") {
                     let cols = raw.split(whereSeparator: { $0.isWhitespace })
                     guard cols.count >= 4, cols[0].contains(".") || cols[0].contains(":") else { continue }
@@ -109,7 +111,8 @@ final class ControlCenterModel: ObservableObject {
                     else if rest.hasPrefix("active") { state = "active" }
                     else if rest.hasPrefix("idle") { state = "idle" }
                     else { state = "online" }
-                    next.peers.append(PeerStatus(id: host, name: host, os: os, state: state))
+                    next.peers.append(PeerStatus(id: host, name: host, os: os, state: state,
+                                                 sometimesOn: sometimes.contains(host.lowercased())))
                 }
             }
 
@@ -118,6 +121,16 @@ final class ControlCenterModel: ObservableObject {
                 self?.onLayoutChange?()
             }
         }
+    }
+
+    /// Machines that may be off. `cook wake` keeps this list.
+    private static func sometimesOn() -> Set<String> {
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/cookos/sometimes")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").compactMap { line -> String? in
+            let words = line.prefix { $0 != "#" }.split(whereSeparator: { $0.isWhitespace })
+            return words.count == 2 ? words[0].lowercased() : nil
+        })
     }
 
     func runRaycastScript(_ name: String) {
@@ -228,7 +241,7 @@ struct ControlCenterView: View {
     /// One sentence. Color appears only when something needs attention.
     private var health: some View {
         let pass = model.pass
-        let away = pass.peers.filter { !$0.online }
+        let away = pass.peers.filter { !$0.online && !$0.sometimesOn }
         var line = Text("")
         if pass.diskFree.isEmpty {
             line = Text("Checking this Mac…")

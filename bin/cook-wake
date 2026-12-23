@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Wake a machine that is only sometimes on.
+
+Machines are listed in ~/.config/cookos/sometimes, one "name hardware-address"
+per line, using the name Tailscale shows. cook status and the Control Center read
+the same list, so these machines are allowed to be off.
+"""
+import os, re, shutil, socket, subprocess, sys, time
+from pathlib import Path
+
+CONFIG = Path.home() / '.config/cookos/sometimes'
+WAIT = 60          # seconds
+USAGE = """Usage: cook wake [name]
+       cook wake --add <name> <hardware address>
+
+Wake a sleeping machine on this network and wait for it to join Tailscale.
+With one machine listed, the name is optional."""
+
+
+class Stop(Exception):
+    pass
+
+
+def machines():
+    """{name: hardware address}, in file order"""
+    if not CONFIG.exists():
+        return {}
+    rows = (line.split('#')[0].split() for line in CONFIG.read_text().splitlines())
+    return {row[0].lower(): row[1] for row in rows if len(row) == 2}
+
+
+def address(text):
+    digits = re.sub('[:-]', '', text).lower()
+    if not re.fullmatch('[0-9a-f]{12}', digits):
+        raise Stop(f'Not a hardware address: {text}. It looks like 02:00:00:aa:bb:cc.')
+    return ':'.join(re.findall('..', digits))
+
+
+def add(name, mac):
+    name, mac = name.lower(), address(mac)
+    if not re.fullmatch('[a-z0-9-]+', name):
+        raise Stop(f'Use the name Tailscale shows, not: {name}')
+    lines = CONFIG.read_text().splitlines() if CONFIG.exists() else []
+    lines = [line for line in lines if line.split()[:1] == [] or line.split()[0].lower() != name]
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text('\n'.join([*lines, f'{name} {mac}']) + '\n')
+    print(f'{name} is listed as sometimes on. Wake it with: cook wake {name}')
+
+
+def answers(name):
+    """Ask the machine itself. Tailscale can list a sleeping machine as online for a while."""
+    tool = shutil.which('tailscale')
+    if not tool:
+        raise Stop('Tailscale is not installed here.')
+    ping = [tool, 'ping', '--c', '1', '--until-direct=false', '--timeout', '3s', name]
+    try:
+        return subprocess.run(ping, capture_output=True, timeout=10).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def send(packet):
+    targets = {'255.255.255.255'}
+    if shutil.which('ifconfig'):
+        text = subprocess.run(['ifconfig'], capture_output=True, text=True).stdout
+        targets.update(re.findall(r'broadcast (\d+\.\d+\.\d+\.\d+)', text))
+    sent = False
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for target in targets:
+            try:
+                s.sendto(packet, (target, 9))
+                sent = True
+            except OSError:
+                pass          # An interface can be down. One working network is enough.
+    if not sent:
+        raise Stop('Could not send the wake signal. Check this machine\'s network.')
+
+
+def wake(name=None):
+    known = machines()
+    if not known:
+        raise Stop('No machines listed. Add one with: cook wake --add <name> <hardware address>')
+    if name is None:
+        if len(known) > 1:
+            raise Stop(f'Which one? {", ".join(known)}')
+        name = next(iter(known))
+    name = name.lower()
+    if name not in known:
+        raise Stop(f'{name} is not listed. Known machines: {", ".join(known)}')
+    packet = b'\xff' * 6 + bytes.fromhex(address(known[name]).replace(':', '')) * 16
+    if answers(name):
+        print(f'{name} is already on')
+        return
+    print(f'Waking {name}…', flush=True)
+    end = time.monotonic() + WAIT
+    while True:
+        send(packet)
+        if answers(name):
+            print(f'{name} is on')
+            return
+        if time.monotonic() >= end:
+            raise Stop(f'{name} did not answer. This works when it is asleep, not shut down, '
+                       'and only from the same network.')
+        time.sleep(2)
+
+
+def main(args):
+    try:
+        if args and args[0] in ('-h', '--help'):
+            print(USAGE)
+        elif len(args) == 3 and args[0] == '--add':
+            add(*args[1:])
+        elif len(args) <= 1 and not (args and args[0].startswith('-')):
+            wake(*args)
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    except Stop as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
