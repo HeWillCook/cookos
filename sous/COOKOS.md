@@ -14,6 +14,7 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | **Oven** | Public hosting guest | Linux x86_64 | Deployed web apps and services |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
+| **Grill** | Windows PC, only sometimes on | Windows x86_64, NVIDIA RTX 3060 (12 GB) | GPU experiments and Windows testing. Never the only copy of anything, and nothing may depend on it being on |
 
 Unrelated projects/vaults: **Brain** and the old iCloud vault named **The Kitchen** are separate — leave them untouched unless explicitly asked.
 
@@ -29,7 +30,8 @@ Mirror the same paths on both The Counter and Stove:
 
 Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`, `lazygit`, `yazi`):
 
-- `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions
+- `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions. A peer with `sometimes_on: true` is allowed to be offline
+- `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere

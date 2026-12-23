@@ -60,11 +60,14 @@ disk_pct_num=$(printf '%s' "$disk_pct_str" | tr -dc '0-9')
 [ -z "$disk_pct_num" ] && disk_pct_num=0
 disk_line="$disk_free free of $disk_total ($disk_pct_str used)"
 
+# Machines that may be off. cook wake keeps this list.
+sometimes=$(awk '{ sub(/#.*/, "") } NF == 2 { printf " %s ", tolower($1) }' "$HOME/.config/cookos/sometimes" 2>/dev/null || true)
+
 ts_rows=''
 if command -v tailscale >/dev/null 2>&1; then
     ts_out=$(tailscale status 2>/dev/null || true)
     if [ -n "$ts_out" ]; then
-        ts_rows=$(printf '%s\n' "$ts_out" | awk '
+        ts_rows=$(printf '%s\n' "$ts_out" | awk -v sometimes="$sometimes" '
             NF >= 4 && $1 ~ /^[0-9a-fA-F.:]+$/ {
                 host = $2
                 os = $4
@@ -91,7 +94,7 @@ if command -v tailscale >/dev/null 2>&1; then
                     state = rest
                     online = 1
                 }
-                printf "%s|%s|%s|%d\n", host, os, state, online
+                printf "%s|%s|%s|%d|%d\n", host, os, state, online, (index(sometimes, " " tolower(host) " ") > 0)
             }
         ')
     fi
@@ -142,11 +145,13 @@ if [ "$format" = json ]; then
             p_os=$(printf '%s' "$row" | cut -d'|' -f2)
             p_state=$(printf '%s' "$row" | cut -d'|' -f3)
             p_online=$(printf '%s' "$row" | cut -d'|' -f4)
+            p_some=$(printf '%s' "$row" | cut -d'|' -f5)
             [ "$p_online" = 1 ] && b_online=true || b_online=false
+            [ "$p_some" = 1 ] && b_some=true || b_some=false
             [ "$first" -eq 1 ] && printf '\n' || printf ',\n'
             first=0
-            printf '    {"name": "%s", "os": "%s", "state": "%s", "online": %s}' \
-                "$(json_str "$p_name")" "$(json_str "$p_os")" "$(json_str "$p_state")" "$b_online"
+            printf '    {"name": "%s", "os": "%s", "state": "%s", "online": %s, "sometimes_on": %s}' \
+                "$(json_str "$p_name")" "$(json_str "$p_os")" "$(json_str "$p_state")" "$b_online" "$b_some"
         done
         IFS=$OLDIFS
         [ "$first" -eq 0 ] && printf '\n  '
@@ -253,10 +258,10 @@ elif [ -z "$ts_rows" ]; then
     printf '%s%s%s Tailscale is disconnected\n' "$track" "$off" "$reset"
 else
     printf '%s\n' "$ts_rows" | awk -F'|' -v on="$on" -v off="$off" -v good="$patina" -v dim="$track" -v muted="$muted" -v reset="$reset" '
-        { name[NR] = $1; os[NR] = $2; state[NR] = $3; up[NR] = $4; if (length($1) > w) w = length($1) }
+        { name[NR] = $1; os[NR] = $2; state[NR] = $3; up[NR] = $4; some[NR] = $5; if (length($1) > w) w = length($1) }
         END {
             for (i = 1; i <= NR; i++) {
-                note = (state[i] == "this host") ? "this machine" : (os[i] ", " state[i])
+                note = (state[i] == "this host") ? "this machine" : (os[i] ", " (some[i] && !up[i] ? "off until needed" : state[i]))
                 printf "%s%s%s %s%-" w "s%s  %s%s%s\n", (up[i] ? good : dim), (up[i] ? on : off), reset, (up[i] ? "" : muted), name[i], (up[i] ? "" : reset), muted, note, reset
             }
         }'

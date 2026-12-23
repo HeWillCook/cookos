@@ -34,6 +34,7 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | Stove | Ubuntu development guest | Planned first remote target |
 | Oven | Public hosting guest | Planned |
 | Pantry | Private storage | Deferred |
+| Grill | Windows PC with an NVIDIA GPU, only sometimes on | Joined to Tailscale |
 
 [HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up.
 
@@ -217,6 +218,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Counter | Show what is out on this Mac |
 | Cook: Find in Pantry `[words]` | Open `cook find` in Ghostty |
 | Cook: Keys | Show `cook keys` shortcuts inside Raycast |
+| Cook: Wake `[machine]` | Wake a machine that is only sometimes on |
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 
 Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.
@@ -233,6 +235,18 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 | `cook store <path>` | Copies to Pantry, checks every file, then moves the local copy to the Trash |
 
 `cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
+
+## Machines that are sometimes on
+
+The Grill is lit only when it is needed, so nothing in CookOS may depend on it. List it once on the Mac, using the name `tailscale status` shows and the hardware address of its Ethernet port:
+
+```sh
+cook wake --add <name> <hardware address>
+```
+
+After that, `cook wake` sends the wake signal and waits up to a minute for the machine to answer. The list lives in `~/.config/cookos/sometimes`, outside Git. `cook status` shows a listed machine as "off until needed", and the Control Center stops reporting it as offline.
+
+Put the PC to **sleep** when you finish. Waking it after a shutdown is not set up. The Mac has to be on the same network, because the signal does not travel over Tailscale. Run the tests with `python3 tests/test_wake.py`.
 
 ## Remote prep (The Kitchen and Stove)
 
