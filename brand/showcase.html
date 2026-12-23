@@ -176,6 +176,7 @@
     height: 92px;
     background: #101215;
   }
+  .desktop-frame .wp-svg img { object-position: top; } /* Keep the dark band behind the menu bar. */
   .wp-mini-overlay {
     position: absolute; inset: 0; z-index: 2;
     padding: 8px 11px;
@@ -476,11 +477,11 @@
             <div class="wp-svg" data-wp-slot></div>
             <div class="wp-mini-overlay">
               <div class="wp-mini-bar">
-                <span class="wp-mini-pill">Stepped Steel Terraces · 4K Wallpaper</span>
-                <span style="color:var(--pf-cyan)">The Counter</span>
+                <span class="wp-mini-pill">Chip City · Wallpaper</span>
+                <span class="wp-mini-pill" style="color:var(--pf-cyan)">The Counter</span>
               </div>
               <div class="wp-mini-bar">
-                <span style="color:var(--pf-muted)">Dark top edge for transparent macOS menu bar</span>
+                <span class="wp-mini-pill">Dark top edge for transparent macOS menu bar</span>
               </div>
             </div>
           </div>
@@ -778,31 +779,13 @@ function d3Svg(size, mode) {
   </svg>`;
 }
 
-const INDUCTION_WP = `<svg viewBox="0 0 700 360" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">
-  <defs>
-    <linearGradient id="c3s" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0B0D10"/><stop offset="68%" stop-color="#131923"/><stop offset="100%" stop-color="#18212E"/></linearGradient>
-    <radialGradient id="c3g" cx="46%" cy="72%" r="48%"><stop offset="0%" stop-color="#4F8DFF" stop-opacity="0.25"/><stop offset="50%" stop-color="#E84438" stop-opacity="0.12"/><stop offset="100%" stop-color="#101215" stop-opacity="0"/></radialGradient>
-  </defs>
-  <rect width="700" height="360" fill="url(#c3s)"/>
-  <rect width="700" height="360" fill="url(#c3g)"/>
-  <polygon points="0,220 315,296 315,360 0,360" fill="#101318"/>
-  <polygon points="315,296 700,150 700,360 315,360" fill="#18202B"/>
-  <polygon points="348,314 700,180 700,360 348,360" fill="#151C26"/>
-  <polygon points="384,332 700,212 700,360 384,360" fill="#121821"/>
-  <polygon points="424,350 700,245 700,360 424,360" fill="#0F141B"/>
-  <polygon points="480,360 700,278 700,360" fill="#0C1015"/>
-  <line x1="0" y1="220" x2="315" y2="296" stroke="#E84438" stroke-opacity="0.64" stroke-width="1.6"/>
-  <line x1="315" y1="296" x2="700" y2="150" stroke="#4F8DFF" stroke-opacity="0.74" stroke-width="1.7"/>
-  <line x1="348" y1="314" x2="700" y2="180" stroke="#9BB4CE" stroke-opacity="0.22" stroke-width="1.0"/>
-  <line x1="384" y1="332" x2="700" y2="212" stroke="#9BB4CE" stroke-opacity="0.16" stroke-width="1.0"/>
-  <line x1="424" y1="350" x2="700" y2="245" stroke="#68C7E8" stroke-opacity="0.22" stroke-width="1.0"/>
-</svg>`;
+const WALLPAPER = '<img src="wallpapers/gallery/02-chip-city.webp" alt="Chip City wallpaper" style="width:100%;height:100%;object-fit:cover;display:block">';
 
 document.querySelectorAll('[data-mark]').forEach(el => {
   el.innerHTML = d3Svg(Number(el.dataset.size), el.dataset.mark);
 });
 document.querySelectorAll('[data-wp-slot]').forEach(el => {
-  el.innerHTML = INDUCTION_WP;
+  el.innerHTML = WALLPAPER;
 });
 
 const contribColors = ['#181B20', '#232830', '#29416B', '#4F8DFF', '#68C7E8', '#E84438'];

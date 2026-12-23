@@ -170,7 +170,7 @@ $Look = @(
     , @("$CV\Search", 'SearchboxTaskbarMode', 'DWord', 0)
     , @("$CV\Explorer\Advanced", 'ShowTaskViewButton', 'DWord', 0)
 )
-$Picture = "$CookRoot\counter\Stepped-Steel.png"
+$Picture = "$CookRoot\counter\Chip-City-Wide.png"
 
 function Save-Before {
     New-Item -ItemType Directory -Force $Before | Out-Null
@@ -192,7 +192,7 @@ function Sync-Look {
         ($now -join ',') -ne ($_[3] -join ',')
     })
     $paper = (Get-ItemProperty $Desk).WallPaper -eq $Picture
-    if (-not $off -and $paper) { return Say 'ok' 'Windows look' 'dark, cobalt accent, Stepped Steel' }
+    if (-not $off -and $paper) { return Say 'ok' 'Windows look' 'dark, cobalt accent, Chip City' }
     if ($Check) { $script:Issues = 1; return Say 'drift' 'Windows look' "$(($off | ForEach-Object { $_[1] }) -join ', ') $(if (-not $paper) { 'wallpaper' })" }
     Save-Before
     foreach ($l in $off) {
@@ -202,7 +202,7 @@ function Sync-Look {
     Set-Wallpaper $Picture
     Send-Changed 'ImmersiveColorSet'
     Send-Changed 'TraySettings'
-    Say 'wrote' 'Windows look' 'dark, cobalt accent, Stepped Steel'
+    Say 'wrote' 'Windows look' 'dark, cobalt accent, Chip City'
 }
 function Undo-Look {
     if (-not (Test-Path "$Before\look.json")) { return }

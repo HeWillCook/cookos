@@ -28,9 +28,10 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 
 ## 3. Locked Wallpaper & Production Export Kit
 
-- **4K Wallpaper Master (`3840×2160` — C3 Stepped Steel Terraces):** [brand/wallpapers/stepped-steel-terraces.svg](wallpapers/stepped-steel-terraces.svg) → rendered live at [counter/Stepped-Steel.png](../counter/Stepped-Steel.png)
+- **Wallpaper (`2880×1864`, Chip City):** [counter/Chip-City.png](../counter/Chip-City.png), made by [s_city.py](wallpapers/src/s_city.py). [counter/Chip-City-Wide.png](../counter/Chip-City-Wide.png) (`2880×1620`) is the same render cropped for the Grill's screens. The other 13 are in [wallpapers/gallery](wallpapers/gallery).
+- **Banner and share card background (C3 Stepped Steel Terraces):** [brand/wallpapers/stepped-steel-terraces.svg](wallpapers/stepped-steel-terraces.svg), also the previous wallpaper at [counter/Stepped-Steel.png](../counter/Stepped-Steel.png)
 - **Interactive Multi-Use-Case Lookbook:** [brand/showcase.html](showcase.html)
-- **Regenerate all PNG, ICO & 4K wallpaper exports anytime:** `swift brand/scripts/export-brand-kit.swift`
+- **Regenerate the production exports and Stepped Steel anytime:** `swift brand/scripts/export-brand-kit.swift`. Chip City has [its own scripts](wallpapers/src/README.md).
 - **Production Exports (`brand/exports/`):**
   - Favicons & app icons: `favicon.ico` (`16/32/48px`), `favicon-16.png`, `favicon-32.png`, `apple-touch-icon.png` (`180×180`), `icon-192.png`, `icon-512.png`, `email-mark-128.png`
   - Avatars: `avatar-dark-1024.png`, `avatar-light-1024.png`

@@ -130,7 +130,8 @@ namespace CookOS
             clock.Margin = new Thickness(12, 0, 14, 1);
             right.Children.Add(clock);
 
-            var grid = new Grid { Background = Forge.Hex("#F5101215"), Height = Thick };
+            // Mostly clear, like the menu bar on the Counter. The top of the wallpaper is calm to keep the text readable.
+            var grid = new Grid { Background = Forge.Hex("#40101215"), Height = Thick };
             grid.Children.Add(left);
             grid.Children.Add(right);
             Tick(DateTime.Now);
