@@ -4,19 +4,39 @@
 `cook grill run` sends the current folder over SSH, runs a command there and brings back
 whatever the command made or changed. The Grill keeps nothing you need: it is only sometimes on.
 """
-import base64, hashlib, os, re, subprocess, sys
+import base64, hashlib, os, re, secrets, select, signal, subprocess, sys, time
+from contextlib import suppress
+from ntpath import basename
 from pathlib import Path
 
 SSH = ['ssh', 'grill']                  # The connection lives in ~/.ssh/config.d, never in Git.
+BATCH_SSH = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5',
+             '-oServerAliveInterval=5', '-oServerAliveCountMax=2', SSH[-1]]
 SKIP = ['.git', 'node_modules', '.venv', '__pycache__', '.DS_Store', '.cook-start']
 BUSY = 4096                             # MiB of video memory. A game uses more than the desktop.
+CHECK_TIMEOUT = 15
+LOCK = r'"$env:USERPROFILE\.cook-grill.lock"'
+GPU_QUERY = 'nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits'
+APPS_QUERY = 'nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader'
+JOB_EVENT = r'Global\CookGrill-'
+# Keep the SSH connection tied to this Python process, even if it crashes.
+SSH_GUARD = '''exec 3<&0
+"$@" </dev/null 3<&- &
+child=$!
+(read -r unused; kill "$child" 2>/dev/null) <&3 3<&- &
+watch=$!
+wait "$child" 2>/dev/null
+code=$?
+kill "$watch" 2>/dev/null
+exit "$code"'''
 USAGE = """Usage: cook grill                     Show the GPU and whether it is free
        cook grill run <command>       Send this folder, run the command, bring the results back
-       cook grill run --force ...     Run even if the GPU looks busy
+       cook grill run --wait ...      Wait for the Grill to be free
+       cook grill run --force ...     Ignore GPU activity while still requiring a free reservation
        cook grill shell               Open a shell there
        cook grill clean               Delete this folder's copy there
 
-Run one job at a time from a folder. The Grill runs Windows. Blender, ffmpeg and uv are ready to use:
+The Grill runs one job at a time. Blender, ffmpeg and uv are ready to use:
   cook grill run blender -b scene.blend -E CYCLES -o //out/frame_#### -a -- --cycles-device OPTIX
   cook grill run ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
   cook grill run uv run train.py"""
@@ -26,20 +46,75 @@ class Stop(Exception):
     pass
 
 
+class Unknown(Stop):
+    pass
+
+
+class Busy(Stop):
+    pass
+
+
 def remote(command, **how):
     return subprocess.run([*SSH, command], **how)
 
 
+def powershell(script):
+    script = re.sub(r'(?m)^ *#.*$|^ +', '', script)
+    code = base64.b64encode(script.encode('utf-16-le')).decode()
+    if len(code) > 8000:                                # Windows allows about 8,000 characters.
+        raise Stop('That command is too long for Windows. Put it in a script in this folder and run that.')
+    return f'powershell -NoProfile -NonInteractive -EncodedCommand {code}'
+
+
 def gpu():
-    """(name, memory used, memory total, percent busy)"""
-    ask = 'nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits'
-    said = remote(ask, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    """(name, memory used, memory total, utilization, job folder, compute apps)"""
+    ask = powershell(f"""$ErrorActionPreference = 'Stop'
+$folder = ''
+try {{
+    [IO.File]::Open({LOCK}, 'Open', 'Read', 'Read,Delete').Dispose()
+}} catch [IO.FileNotFoundException] {{}}
+catch [IO.IOException] {{
+    if (($_.Exception.GetBaseException().HResult -band 65535) -ne 32) {{ throw }}
+    $folder = '?'
+    try {{
+        $file = [IO.File]::Open({LOCK}, 'Open', 'Read', 'ReadWrite,Delete')
+        try {{ $label = [IO.StreamReader]::new($file).ReadToEnd().Trim() }} finally {{ $file.Dispose() }}
+        if ($label) {{ $folder = $label }}
+    }} catch [IO.FileNotFoundException] {{}}
+}}
+[Console]::WriteLine($folder)
+{GPU_QUERY}
+if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
+{APPS_QUERY}
+exit $LASTEXITCODE""")
+    try:
+        said = subprocess.run([*BATCH_SSH, ask], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Unknown('The Grill did not answer in time. Wake it with: cook wake') from None
     if said.returncode == 255:
-        raise Stop(f'The Grill did not answer. Wake it with: cook wake\n{said.stderr.strip()}')
+        raise Unknown(f'The Grill did not answer. Wake it with: cook wake\n{said.stderr.strip()}')
     if said.returncode:
-        raise Stop(f'The Grill answered, but its GPU did not.\n{said.stderr.strip() or said.stdout.strip()}')
-    name, used, total, busy = [part.strip() for part in said.stdout.strip().splitlines()[0].split(',')]
-    return name, int(used), int(total), int(busy)
+        raise Unknown(f'Could not check the Grill.\n{said.stderr.strip() or said.stdout.strip()}')
+    try:
+        folder, stats, *apps = said.stdout.splitlines()
+        name, used, total, busy = [part.strip() for part in stats.split(',')]
+        apps = [row.split(',', 1) for row in apps if row.strip() and row.strip() != 'No running processes found']
+        if any(not pid.strip().isdigit() for pid, _ in apps):
+            raise ValueError
+        return name, int(used), int(total), int(busy), folder, [basename(app.strip()) for _, app in apps]
+    except ValueError:
+        raise Unknown('Could not read the Grill GPU status.') from None
+
+
+def busy_reason(used, folder, apps):
+    if folder:
+        return f'running {folder}' if folder != '?' else 'running a cook grill job'
+    if apps:
+        return ', '.join(dict.fromkeys(apps))
+    if used > BUSY:
+        return 'maybe a game'
+    return ''
 
 
 def job(folder):
@@ -54,22 +129,26 @@ def job(folder):
 def send(folder, there):
     # A fresh start marker, so only what the command writes afterwards comes back.
     unpack = f'(if not exist "{there}" mkdir "{there}") && cd /d "{there}" && tar -xf - && type nul > .cook-start'
-    pack = subprocess.Popen(['tar', '-cf', '-', *[f'--exclude={skip}' for skip in SKIP], '-C', str(folder), '.'],
-                            stdout=subprocess.PIPE, env=quiet())
-    done = remote(unpack, stdin=pack.stdout)
-    pack.stdout.close()
-    if pack.wait() or done.returncode:
-        raise Stop('Could not send this folder.')
+    with subprocess.Popen(['tar', '-cf', '-', *[f'--exclude={skip}' for skip in SKIP], '-C', str(folder), '.'],
+                          stdout=subprocess.PIPE, env=quiet()) as pack:
+        try:
+            done = subprocess.run([*BATCH_SSH, unpack], stdin=pack.stdout)
+        finally:
+            pack.stdout.close()
+        if pack.wait() or done.returncode:
+            raise Stop('Could not send this folder.')
 
 
 def fetch(folder, there):
     skips = ' '.join(f'--exclude={skip}' for skip in SKIP)
-    pack = subprocess.Popen([*SSH, f'cd /d "{there}" && tar -cf - --newer-mtime-than .cook-start {skips} .'],
-                            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
-    unpack = subprocess.run(['tar', '-xvf', '-', '-C', str(folder)], stdin=pack.stdout, capture_output=True, text=True)
-    pack.stdout.close()
-    if pack.wait() or unpack.returncode:
-        raise Stop(f'The job ran, but its results did not come back. They are still on the Grill in {there}\n{unpack.stderr}')
+    with subprocess.Popen([*BATCH_SSH, f'cd /d "{there}" && tar -cf - --newer-mtime-than .cook-start {skips} .'],
+                          stdout=subprocess.PIPE, stdin=subprocess.DEVNULL) as pack:
+        try:
+            unpack = subprocess.run(['tar', '-xvf', '-', '-C', str(folder)], stdin=pack.stdout, capture_output=True, text=True)
+        finally:
+            pack.stdout.close()
+        if pack.wait() or unpack.returncode:
+            raise Stop(f'The job ran, but its results did not come back. They are still on the Grill in {there}\n{unpack.stderr}')
     names = [line[2:] if line.startswith('x ') else line for line in (unpack.stderr + unpack.stdout).splitlines()]
     return [name for name in names if name.strip() and not name.endswith('/')]
 
@@ -84,25 +163,22 @@ def quote(part):
     return f'"{text}"' if text == part and re.search(r'[&|<>^()]', part) else text
 
 
-def start(there, command):
-    """Run the command and pass its output through. Returns its exit code.
-
-    Windows lets a program run on after its SSH session is gone. So a small script there holds
-    the job in a Windows job object, which ends everything in it when the script exits, and
-    the script exits as soon as this connection's own sshd process is gone."""
+def job_script(there, command, done):
     line = ' '.join(quote(part) for part in command).replace("'", "''")
-    folder = there.replace('%USERPROFILE%', '$env:USERPROFILE')
-    script = f"""$ProgressPreference = 'SilentlyContinue'
-Set-Location "{folder}"
-$env:UV_PYTHON_PREFERENCE = 'only-system'   # uv's own Pythons do not work over SSH on Windows.
+    name = there.rsplit('\\', 1)[-1]
+    return powershell(f"""$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+# uv's own Pythons do not work over SSH on Windows.
+$env:UV_PYTHON_PREFERENCE = 'only-system'
 Add-Type -Namespace Cook -Name Job -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr CreateJobObject(IntPtr security, string name);
 [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, int size);
 [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr process, int kind, long[] basic, int size, IntPtr got);
 '@
-$limits = New-Object byte[] 144             # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64-bit Windows
-[BitConverter]::GetBytes(0x2000).CopyTo($limits, 16)      # Kill on close
+# JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64-bit Windows, with kill on close.
+$limits = New-Object byte[] 144
+[BitConverter]::GetBytes(0x2000).CopyTo($limits, 16)
 $held = [Cook.Job]::CreateJobObject([IntPtr]::Zero, [NullString]::Value)
 if (-not ([Cook.Job]::SetInformationJobObject($held, 9, $limits, 144) -and
           [Cook.Job]::AssignProcessToJobObject($held, [Diagnostics.Process]::GetCurrentProcess().Handle))) {{
@@ -110,54 +186,146 @@ if (-not ([Cook.Job]::SetInformationJobObject($held, 9, $limits, 144) -and
 }}
 $session = $PID
 do {{
-    $basic = New-Object long[] 6            # The sixth value is the parent's id.
+    $basic = New-Object long[] 6
     $null = [Cook.Job]::NtQueryInformationProcess((Get-Process -Id $session).Handle, 0, $basic, 48, [IntPtr]::Zero)
     $session = [int]$basic[5]
     $name = (Get-Process -Id $session -ErrorAction SilentlyContinue).ProcessName
 }} while ($name -and $name -notlike 'sshd*')
 if (-not $name) {{ [Console]::Error.WriteLine('The Grill could not find this connection, so it did not start the job.'); exit 125 }}
-$job = Start-Process cmd.exe -NoNewWindow -PassThru -ArgumentList ('/d /s /c "' + '{line}' + ' < nul"')
-$null = $job.Handle
-while (-not $job.WaitForExit(500)) {{
+function Check-Connection {{
     if (-not (Get-Process -Id $session -ErrorAction SilentlyContinue)) {{ exit 130 }}
 }}
-exit $job.ExitCode"""
-    script = re.sub(r'(?m)\s+# .*$|^ +', '', script)          # Windows allows about 8,000 characters.
-    code = base64.b64encode(script.encode('utf-16-le')).decode()
-    if len(code) > 8000:
-        raise Stop('That command is too long for Windows. Put it in a script in this folder and run that.')
-    return remote(f'powershell -NoProfile -NonInteractive -EncodedCommand {code}', stdin=subprocess.DEVNULL).returncode
+function Wait-ForMac {{
+    while (!$ready.WaitOne(500)) {{ Check-Connection }}
+    Check-Connection
+}}
+# The open handle is the lock. The OS drops it on exit and deletes the file.
+try {{ $lock = [IO.FileStream]::new({LOCK}, 'Create', 'Write', 'Read', 4096, 'DeleteOnClose') }}
+catch [IO.IOException] {{
+    if (($_.Exception.GetBaseException().HResult -band 65535) -eq 32) {{ [Console]::Write('B'); exit 125 }}
+    throw
+}}
+$folder = '{name}'
+$bytes = [Text.Encoding]::ASCII.GetBytes($folder)
+$lock.Write($bytes, 0, $bytes.Length)
+$lock.Flush()
+$ready = [Threading.EventWaitHandle]::new($false, 'AutoReset', '{JOB_EVENT}{done}')
+[Console]::Write('R')
+Wait-ForMac
+Set-Location -LiteralPath "$env:USERPROFILE\\jobs\\$folder"
+$job = Start-Process cmd.exe -NoNewWindow -PassThru -ArgumentList ('/d /s /c "' + '{line}' + ' < nul"')
+$null = $job.Handle
+while (!$job.WaitForExit(500)) {{ Check-Connection }}
+[Console]::Write(([string][char]30) + '{done}')
+Wait-ForMac
+exit $job.ExitCode""")
 
 
-def run(command, force=False):
+def stream_job(pipe, marker):
+    # The job writes straight to stdout. Keep a partial end marker across reads.
+    tail = b''
+    while chunk := os.read(pipe.fileno(), 65536):
+        data = tail + chunk
+        if marker in data:
+            sys.stdout.buffer.write(data.split(marker, 1)[0])
+            sys.stdout.buffer.flush()
+            return
+        split = data.rfind(marker[:1], max(0, len(data) - len(marker) + 1))
+        if split < 0 or not marker.startswith(data[split:]):
+            split = len(data)
+        sys.stdout.buffer.write(data[:split])
+        sys.stdout.buffer.flush()
+        tail = data[split:]
+    sys.stdout.buffer.write(tail)
+    sys.stdout.buffer.flush()
+    raise Stop('Lost the Grill connection before the job finished.')
+
+
+def check(force, reserved=False):
+    name, used, total, _, folder, apps = gpu()
+    if folder and not reserved:
+        raise Busy(f'The Grill is busy ({busy_reason(used, folder, apps)}).')
+    reason = busy_reason(used, '', apps)
+    if reason and not force:
+        raise Busy(f'{name} is busy ({reason}): {used} of {total} MiB in use. Add --force to run anyway.')
+
+
+def run_job(folder, there, script, token, force):
+    marker = b'\x1e' + token.encode('ascii')
+    event = powershell(f"$ErrorActionPreference = 'Stop'; [void][Threading.EventWaitHandle]::OpenExisting('{JOB_EVENT}{token}').Set()")
+    notify = [*BATCH_SSH, event]
+    with subprocess.Popen(['/bin/sh', '-c', SSH_GUARD, 'cook-grill', *BATCH_SSH, script],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, start_new_session=True) as ssh:
+        try:
+            if not select.select([ssh.stdout], [], [], CHECK_TIMEOUT)[0]:
+                raise Unknown('The Grill did not answer in time while reserving it.')
+            reply = ssh.stdout.read(1)
+            if reply == b'B':
+                raise Busy('The Grill is busy (another job reserved it).')
+            if reply != b'R':
+                raise Unknown('Could not reserve the Grill.')
+            print(f'Sending {folder.name}…', file=sys.stderr, flush=True)
+            send(folder, there)
+            check(force, reserved=True)
+            started = subprocess.run(notify, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
+            if started.returncode:
+                raise Stop('Could not signal the Grill to start the job.')
+            stream_job(ssh.stdout, marker)
+            back = fetch(folder, there)
+            finished = subprocess.run(notify, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
+            if finished.returncode:
+                raise Stop('Could not signal the Grill that the results came back.')
+            print(f'{len(back)} file{"" if len(back) == 1 else "s"} came back' + (f': {", ".join(back[:5])}' if back else '')
+                  + (' …' if len(back) > 5 else ''), file=sys.stderr)
+            return ssh.wait(timeout=CHECK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise Stop('The Grill did not answer in time.') from None
+        finally:
+            ssh.stdin.close()
+            try:
+                ssh.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(ssh.pid, signal.SIGKILL)
+
+
+def run(command, force=False, wait=False):
     folder = Path.cwd()
     there = job(folder)
-    name, used, total, busy = gpu()
-    if not force and used > BUSY:
-        raise Stop(f'{name} is busy: {used} of {total} MiB in use, maybe a game. Add --force to run anyway.')
-    print(f'Sending {folder.name}…', file=sys.stderr, flush=True)
-    send(folder, there)
-    code = start(there, command)
-    back = fetch(folder, there)
-    print(f'{len(back)} file{"" if len(back) == 1 else "s"} came back' + (f': {", ".join(back[:5])}' if back else '')
-          + (' …' if len(back) > 5 else ''), file=sys.stderr)
-    return code
+    token = secrets.token_hex(12)
+    script = job_script(there, command, token)
+    last = ''
+    while True:
+        try:
+            check(force)
+            return run_job(folder, there, script, token, force)
+        except (Busy, Unknown) as error:
+            if not wait:
+                raise
+            message = str(error).splitlines()[0]
+            if message != last:
+                print(f'{message} Waiting…', file=sys.stderr, flush=True)
+                last = message
+            time.sleep(5)
 
 
 def main(args):
     try:
         if not args or args == ['status']:
-            name, used, total, busy = gpu()
-            state = 'busy' if used > BUSY else 'free'
+            name, used, total, busy, folder, apps = gpu()
+            reason = busy_reason(used, folder, apps)
+            state = f'busy ({reason})' if reason else 'free'
             print(f'{name}: {state}, {busy}% in use, {used} of {total} MiB')
         elif args[0] in ('-h', '--help'):
             print(USAGE)
         elif args[0] == 'run' and len(args) > 1:
-            force = args[1] == '--force'
-            command = args[2:] if force else args[1:]
+            command = args[1:]
+            flags = set()
+            while command and command[0] in ('--force', '--wait'):
+                flags.add(command.pop(0))
             if not command:
                 raise Stop('Run what?')
-            return run(command, force)
+            return run(command, force='--force' in flags, wait='--wait' in flags)
         elif args == ['shell']:
             return subprocess.run(SSH).returncode
         elif args == ['clean']:

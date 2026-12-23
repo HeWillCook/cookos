@@ -290,10 +290,12 @@ From a project folder on the Mac, `cook grill run <command>` sends the folder to
 ```sh
 cook grill                                                  # is the GPU on and free?
 cook grill run blender -b scene.blend -o //out/ -a -- --cycles-device OPTIX
-cook grill run ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
+cook grill run --wait ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
 ```
 
-It refuses when the GPU looks busy, for example with a game, unless you add `--force`. `.git`, `node_modules` and virtual environments are not sent. Run `cook wake` first if the PC is asleep. `cook grill clean` deletes the folder's copy there.
+`cook grill` reports the reserved job's folder when available. A run reserves the Grill before sending files and holds it through the return transfer. By default a run refuses if another job holds the Grill, a compute process is active, or GPU memory use suggests a game. Add `--wait` to retry until the Grill is free, including after a temporary connection failure. `--force` overrides the GPU activity and memory checks and still requires a reservation.
+
+`.git`, `node_modules` and virtual environments are not sent. Run `cook wake` first if the PC is asleep. `cook grill clean` deletes the folder's copy there.
 
 `cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
 
