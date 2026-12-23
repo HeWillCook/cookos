@@ -32,7 +32,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 
 - `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions. A peer with `sometimes_on: true` is allowed to be offline
 - `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
-- `cook grill run <command>` — run GPU work from the current folder on the Grill and bring the results back. Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
+- `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back. See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
 - `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
@@ -45,7 +45,24 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
 2. **Containers and heavy builds go on Stove.** Once Stove is online, prefer Stove for Docker, x86_64 Linux toolchains, and large build caches rather than filling The Counter's 256 GB SSD.
-3. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
+3. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
 4. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 5. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
 6. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.
+
+## Naming jobs
+
+The Pass, its notifications and the menu bar show the name, usually to someone who has not seen the chat it came from. `cook grill run` refuses a job from an agent without a good one.
+
+- Say **what it makes**, then **what sets this run apart**: `Chip City loop, full quality`. The program and the machine are already shown.
+- Use 2 to 8 words, at most 48 characters, in sentence case.
+- Never use the folder, the script, the command, a job number or a date. `machine`, `full.bat` and `render v2 final` say nothing.
+- Say when it is only a test: `Chip City loop, 3 test frames`.
+- Give the same job the same name each time.
+
+| Instead of | Write |
+| --- | --- |
+| `machine` | `Egg in a pan loop, 180 frames` |
+| `t1.bat` | `Egg in a pan loop, 1 test frame` |
+| `promo` | `Portfolio promo, video export` |
+| `train` | `Train tiny-chef, 2,000 steps` |

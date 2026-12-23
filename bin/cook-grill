@@ -4,7 +4,7 @@
 `cook grill run` sends the current folder over SSH, runs a command there and brings back
 whatever the command made or changed. The Grill keeps nothing you need: it is only sometimes on.
 """
-import base64, fcntl, hashlib, json, os, re, secrets, select, signal, subprocess, sys, threading, time
+import base64, fcntl, hashlib, json, os, re, secrets, select, shutil, signal, subprocess, sys, threading, time
 from contextlib import suppress
 from ntpath import basename
 from pathlib import Path
@@ -14,7 +14,10 @@ BATCH_SSH = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5',
              '-oServerAliveInterval=5', '-oServerAliveCountMax=2', SSH[-1]]
 SKIP = ['.git', 'node_modules', '.venv', '__pycache__', '.DS_Store', '.cook-start']
 JOBS = Path.home() / '.local/state/cookos/jobs'      # One record and one log per job, for The Pass.
-KEEP = 40
+KEEP, NEAR = 40, 7200                   # At least this many of them, and all from the last seconds the graphs show.
+STILLS = {'.png', '.jpg', '.jpeg', '.exr', '.tif', '.tiff', '.webp', '.hdr'}
+VIDEOS = {'.mp4', '.mov', '.mkv', '.webm', '.m4v'}
+LINEAR = {'.exr', '.hdr'}               # These hold linear light, which looks far too dark as it is.
 BUSY = 4096                             # MiB of video memory. A game uses more than the desktop.
 CHECK_TIMEOUT = 15
 LOCK = r'"$env:USERPROFILE\.cook-grill.lock"'
@@ -32,16 +35,23 @@ code=$?
 kill "$watch" 2>/dev/null
 exit "$code"'''
 USAGE = """Usage: cook grill                     Show the GPU and whether it is free
-       cook grill run <command>       Send this folder, run the command, bring the results back
-       cook grill run --wait ...      Wait for the Grill to be free
+       cook grill run --name <name> <command>
+                                      Send this folder, run the command, bring the results back
+       cook grill run --wait ...      Wait for the Grill to be free, first come, first served
        cook grill run --force ...     Ignore GPU activity while still requiring a free reservation
        cook grill shell               Open a shell there
        cook grill clean               Delete this folder's copy there
 
 The Grill runs Windows and one job at a time. Blender, ffmpeg and uv are ready to use:
-  cook grill run blender -b scene.blend -E CYCLES -o //out/frame_#### -a -- --cycles-device OPTIX
-  cook grill run ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
-  cook grill run uv run train.py"""
+  cook grill run --name "Chip City loop, full quality" blender -b scene.blend -E CYCLES -o //out/frame_#### -a -- --cycles-device OPTIX
+  cook grill run --name "Portfolio promo, video export" ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
+  cook grill run --name "Train tiny-chef, 2,000 steps" uv run train.py
+
+The name is what the dashboard shows. Say what the job makes, then what sets this run apart: 2 to 8 words,
+at most 48 characters. Not the folder, the script or the command. Give the same job the same name each time."""
+NAMING = '''Give the job a name that tells someone who has not seen this chat what it makes, like
+  --name "Chip City loop, full quality"    --name "Chip City loop, 3 test frames"    --name "Train tiny-chef, 2,000 steps"
+Use 2 to 8 words and at most 48 characters, not the folder, the script or the command.'''
 
 
 class Stop(Exception):
@@ -56,28 +66,102 @@ class Busy(Stop):
     pass
 
 
+def small(name):
+    """The ffmpeg filter that makes a picture 960 wide, and bright enough to look at."""
+    if Path(name).suffix.lower() not in LINEAR:
+        return 'scale=960:-2'
+    return 'scale=960:-2,format=gbrpf32le,geq=' + ':'.join(f"{c}='pow(clip({c}(X,Y),0,1),1/2.2)'" for c in 'rgb')
+
+
+NAMES = 3000                            # How many names of what came back a ticket holds.
+SCRIPTS = {'.bat', '.cmd', '.ps1', '.sh', '.py', '.toml', '.yaml', '.yml'}
+
+
+def recipe(folder, command):
+    """A mark that two runs share when they do the same thing: the command, and what the scripts it names say,
+    and the scripts those name in turn. A batch file that calls a changed script is another job. What a script makes is not part of it."""
+    mark, seen, ask = hashlib.sha256(json.dumps(command).encode()), set(), list(command)
+    while ask and len(seen) < 50:
+        part = ask.pop(0)
+        with suppress(OSError, ValueError):
+            file = (folder / part.replace('\\', '/')).resolve()
+            if file in seen or not file.is_relative_to(folder.resolve()) or not file.is_file() or file.stat().st_size >= 1_000_000:
+                continue
+            seen.add(file)
+            text = file.read_bytes()
+            mark.update(text)
+            if file.suffix.lower() in SCRIPTS:
+                ask += [name for name in re.findall(r'[\w./\\-]+\.\w{1,5}\b', text.decode(errors='replace')) if Path(name.replace('\\', '/')).suffix.lower() in SCRIPTS]
+    return mark.hexdigest()[:16]
+
+
+def stamps(folder, names):
+    """[size, when it changed] of each file, so a later look can tell that something else wrote over it."""
+    out = []
+    for name in names:
+        try:
+            about = (folder / name).stat()
+            out.append([about.st_size, about.st_mtime])
+        except (OSError, ValueError):
+            out.append(None)
+    return out
+
+
+def there_still(log):
+    """Whether the cook grill run that writes this log still lives. It locks it."""
+    try:
+        with open(log, 'rb') as file:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def tidy(now):
+    """Forget old jobs, but never one that still runs or waits, however many came after it."""
+    for old in sorted(JOBS.glob('*.json'))[:-KEEP]:
+        with suppress(OSError):
+            if now - old.stat().st_mtime > NEAR and not there_still(old.with_suffix('.log')):
+                for part in JOBS.glob(f'{old.stem}.*'):
+                    part.unlink()
+
+
 class Ticket:
     """What The Pass knows about a job: <id>.json says where it is, <id>.log is what it printed.
 
     The log stays locked while this process lives, so a job that died without a word still shows.
     A full disk or a missing folder must never stop a render, so nothing here raises."""
+    inline = None                               # The one that waits for the Grill, if any.
 
-    def __init__(self, folder, there, command):
+    def __init__(self, folder, there, command, name='', stage='sending'):
         now = time.time()
         self.about = {'id': f'{time.strftime("%Y%m%d-%H%M%S", time.localtime(now))}-{int(now * 1e6) % 1000000:06}-{os.getpid()}',
-                      'name': folder.name, 'folder': str(folder), 'there': there, 'command': command,
-                      'pid': os.getpid(), 'started': now}
+                      'name': name or folder.name, 'folder': str(folder), 'there': there, 'command': command,
+                      'pid': os.getpid(), 'started': now, 'same': recipe(folder, command)}
+        if thread := os.environ.get('T3CODE_THREAD_ID'):
+            self.about['thread'] = thread       # The agent that sent it.
         self.log = None
+        if stage == 'waiting':
+            Ticket.inline = self
         try:
             JOBS.mkdir(parents=True, exist_ok=True)
-            for old in sorted(JOBS.glob('*.json'))[:-KEEP]:
-                for part in JOBS.glob(f'{old.stem}.*'):
-                    part.unlink()
+            tidy(now)
             self.log = open(JOBS / f'{self.about["id"]}.log', 'ab', buffering=0)
             fcntl.flock(self.log, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             pass
-        self.now('sending')
+        self.now(stage)
+
+    def drop(self):
+        """Forget a job that never got its turn."""
+        if self.log:
+            self.log.close()
+            self.log = None
+        with suppress(OSError):
+            for part in JOBS.glob(f'{self.about["id"]}.*'):
+                part.unlink()
 
     def now(self, stage, **more):
         self.about.update(more, stage=stage)
@@ -90,6 +174,34 @@ class Ticket:
         if 'ended' in self.about and self.log:
             self.log.close()
             self.log = None
+
+    def picture(self, back):
+        """Keep a small copy of what the job made: a video, or the newest picture in the folder that got the most of them.
+        The file itself may move or be made again."""
+        shot = JOBS / f'{self.about["id"]}.jpg'
+        new = shot.with_suffix('.new.jpg')
+        try:
+            made = [Path(self.about['folder'], name) for name in back]
+            made = [file for file in made if file.suffix.lower() in STILLS | VIDEOS and file.is_file()]
+            groups = {}
+            for file in made:
+                groups.setdefault((file.suffix.lower() in VIDEOS, file.parent), []).append(file)
+            main = max(groups.items(), key=lambda group: (group[0][0], len(group[1])), default=(None, []))[1]
+            newest = max(main, key=lambda file: file.stat().st_mtime, default=None)
+            if not newest:
+                return
+            if newest.suffix.lower() in STILLS - LINEAR:
+                make = ['sips', '-s', 'format', 'jpeg', '-Z', '960', str(newest), '--out', str(new)]
+            else:                               # For a video, the most typical of its first frames.
+                pick = 'thumbnail,' if newest.suffix.lower() in VIDEOS else ''
+                make = [shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(newest),
+                        '-vf', pick + small(newest.name), '-frames:v', '1', '-pix_fmt', 'yuvj420p', str(new)]
+            done = subprocess.run(make, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            if not done.returncode and new.is_file():
+                new.replace(shot)
+                self.about['picture'] = newest.name
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
 
     def heard(self, data):
         try:
@@ -317,7 +429,7 @@ def tell(event, problem):
         raise Stop(problem)
 
 
-def run_job(folder, there, command, script, token, force):
+def run_job(folder, there, command, script, token, force, name='', ticket=None):
     marker = b'\x1e' + token.encode('ascii')
     event = powershell(f"$ErrorActionPreference = 'Stop'; [void][Threading.EventWaitHandle]::OpenExisting('{JOB_EVENT}{token}').Set()")
     errors = None
@@ -333,8 +445,11 @@ def run_job(folder, there, command, script, token, force):
                 ssh.stdin.close()               # Ends the connection, so the read below ends too.
                 why = ssh.stderr.read().decode(errors='replace').strip()
                 raise Unknown(f'Could not reserve the Grill.\n{why}'.strip())
-            print(f'Sending {folder.name}…', file=sys.stderr, flush=True)
-            ticket = Ticket(folder, there, command)     # Only a job that holds the Grill gets one.
+            print(f'Sending {name or folder.name}…', file=sys.stderr, flush=True)
+            if ticket:
+                ticket.now('sending', asked=ticket.about['started'], started=time.time())
+            else:
+                ticket = Ticket(folder, there, command, name)
             errors = threading.Thread(target=copy, args=(ssh.stderr, sys.stderr, ticket), daemon=True)
             errors.start()
             try:
@@ -343,8 +458,10 @@ def run_job(folder, there, command, script, token, force):
                 tell(event, 'Could not signal the Grill to start the job.')
                 ticket.now('running', ran=time.time())
                 stream_job(ssh.stdout, marker, ticket)
-                ticket.now('returning')
+                ticket.now('returning', computed=time.time())
                 back = fetch(folder, there)
+                # They are here from now on, whatever still goes wrong.
+                ticket.now('returning', files=back[:NAMES], count=len(back), stamps=stamps(folder, back[:NAMES]))
                 tell(event, 'Could not signal the Grill that the results came back.')
                 try:
                     code = ssh.wait(timeout=CHECK_TIMEOUT)
@@ -353,9 +470,10 @@ def run_job(folder, there, command, script, token, force):
                 errors.join(CHECK_TIMEOUT)      # The last lines belong in the log.
             except BaseException as error:
                 stopped = isinstance(error, KeyboardInterrupt)
-                ticket.now('stopped' if stopped else 'failed', ended=time.time(), error='' if stopped else str(error))
+                ticket.now('stopped' if stopped else 'failed', ended=time.time(), during=ticket.about['stage'], error='' if stopped else str(error))
                 raise
-            ticket.now('failed' if code else 'done', ended=time.time(), code=code, files=back[:500], count=len(back))
+            ticket.picture(back)
+            ticket.now('failed' if code else 'done', ended=time.time(), code=code)
             print(f'{len(back)} file{"" if len(back) == 1 else "s"} came back' + (f': {", ".join(back[:5])}' if back else '')
                   + (' …' if len(back) > 5 else ''), file=sys.stderr)
             return code
@@ -370,34 +488,83 @@ def run_job(folder, there, command, script, token, force):
                 errors.join(1)
 
 
-def run(command, force=False, wait=False):
+def named(name, folder):
+    """The name, or a Stop that says how to choose one. A person at a terminal may leave it out."""
+    if name is None:
+        if by_hand():
+            return folder.name
+        raise Stop(f'This job has no name. {NAMING}')
+    name = ' '.join(name.split())
+    words = name.split(' ')
+    if not 2 <= len(words) <= 8 or len(name) > 48 or not re.search(r'[^\W\d_]{2}', name) \
+            or re.search(r'[\\/]|\.(?:py|bat|cmd|sh|ps1|blend|exe)\b', name) or re.sub(r'\W|_', '', name).lower() == re.sub(r'\W|_', '', folder.name).lower():
+        raise Stop(f'"{name}" does not say enough, or says it in the wrong way. {NAMING}')
+    return name
+
+
+def by_hand():
+    return sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def ahead(ticket):
+    """The name of a job that has waited longer than this one, or of any that waits when this one is new. Whoever asked first goes first."""
+    for file in sorted(JOBS.glob('*.json')):
+        if ticket and file.stem >= ticket.about['id']:
+            return ''
+        try:
+            about = json.loads(file.read_text())
+            if about['stage'] == 'waiting' and there_still(file.with_suffix('.log')):
+                return about['name']
+        except (OSError, ValueError, KeyError):
+            continue
+    return ''
+
+
+def run(command, force=False, wait=False, name=None):
     folder = Path.cwd()
+    name = named(name, folder)
     there = job(folder)
     token = secrets.token_hex(12)
     script = job_script(there, command, token)
-    last = ''
-    while True:
-        try:
-            check(force)
-            return run_job(folder, there, command, script, token, force)
-        except (Busy, Unknown) as error:
-            if not wait:
-                raise
-            message = str(error).splitlines()[0]
-            if message != last:
-                print(f'{message} Waiting…', file=sys.stderr, flush=True)
-                last = message
-            time.sleep(5)
+    last, ticket = '', None                 # A job gets a ticket when it holds the Grill or starts to wait for it.
+    try:
+        while True:
+            try:
+                # A forced job does not mind the game that the others wait for.
+                if (ticket or not force) and (first := ahead(ticket)):
+                    raise Busy(f'{first} is next.' if wait else f'{first} waits for the Grill already. Add --wait to go after it.')
+                check(force)
+                return run_job(folder, there, command, script, token, force, name, ticket)
+            except (Busy, Unknown) as error:
+                if not wait:
+                    raise
+                if not ticket or 'ended' in ticket.about:
+                    ticket = Ticket(folder, there, command, name, 'waiting')
+                message = str(error).splitlines()[0]
+                if message != last:
+                    print(f'{message} Waiting…', file=sys.stderr, flush=True)
+                    last = message
+                time.sleep(5)
+    finally:
+        if ticket and ticket.about['stage'] == 'waiting':
+            ticket.drop()
 
 
 def stop(*_):
     raise KeyboardInterrupt
 
 
+def leave(*_):
+    """Stop waiting. A job that got its turn in the meantime goes on."""
+    if Ticket.inline and Ticket.inline.about['stage'] == 'waiting':
+        raise KeyboardInterrupt
+
+
 def main(args):
     for sign in (signal.SIGTERM, signal.SIGHUP):          # The Pass stops a job with SIGTERM.
         if signal.getsignal(sign) == signal.SIG_DFL:      # Leave nohup alone.
             signal.signal(sign, stop)
+    signal.signal(signal.SIGUSR1, leave)                  # And takes one out of the line with this.
     try:
         if not args or args == ['status']:
             name, used, total, busy, folder, apps = gpu()
@@ -408,12 +575,15 @@ def main(args):
             print(USAGE)
         elif args[0] == 'run' and len(args) > 1:
             command = args[1:]
-            flags = set()
-            while command and command[0] in ('--force', '--wait'):
-                flags.add(command.pop(0))
+            flags, name = set(), None
+            while command and command[0] in ('--force', '--wait', '--name'):
+                flag = command.pop(0)
+                flags.add(flag)
+                if flag == '--name':
+                    name = command.pop(0) if command else ''
             if not command:
                 raise Stop('Run what?')
-            return run(command, force='--force' in flags, wait='--wait' in flags)
+            return run(command, force='--force' in flags, wait='--wait' in flags, name=name)
         elif args == ['shell']:
             return subprocess.run(SSH).returncode
         elif args == ['clean']:

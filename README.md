@@ -94,22 +94,33 @@ If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressin
 
 `cook pass` opens a Mac window with every job and machine in it. The first run builds the app into `~/Applications`, so Raycast and Spotlight find it too. It is also in the Control Center.
 
-The window is the kitchen at night. Each `cook grill run` hangs a ticket on the rail: how far along it is, when it should be ready, and the newest frame of a render. The heat lamps are on while something cooks, and a finished ticket is stamped. When a failed one is out of sight, a red button names it. Click a ticket to read what the job printed, open its folder or stop it. Work on the Grill that did not come through `cook grill run` gets a plain ticket without progress.
+The window is a rack that scrolls. What stays at the top is one line about everything, with a decision or a failure first, and a strip with the state of each part. Click a part of the strip to go there, or press Command-1 to Command-6. Below that:
 
-The lit strip on the counter has one reading for each machine. Click one to go to its station:
+- **The running job.** Only while something runs or waits. The newest frame of a render, the moment a video has got to, or the loss of a model in training. Beside it: how far it is, about when it should be done, how fast it goes, where it saves, which agent sent it and what it printed last. The time comes from the job's own progress. Without any, the job is expected to take as long as the same command and script did last time, and it says so. A job that stops getting further, runs past its estimate or has not been heard of says that instead of a time. The jobs that wait for the Grill are next to it, with when each should start.
+- **Needs you.** The whole list, sorted by kind. First agents that ask something, with the question. Then failures with the reason, and what agents left for you to do. "Worth a look" has machines with a problem, pull requests that need work, AI limits with 20% or less left, and anything that could not be checked. Pull requests that are ready to merge come last. A failure goes away when you dismiss it or when the very same job works later: the same command, with the same scripts. When a job of the same name worked later with changed scripts, it moves to "Worth a look". The same command under another name does not count as a retry.
+- **Left for you.** Part of that list, in the agent's own words, found by phrases like "needs you" or "you need to", so a request in other words is missed and a remark can be mistaken for one. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept under All agents. Undo takes back the last tick or dismissal.
+- **Agents.** Each one working in T3 Code: how long, what you asked, where it is in its plan, what it said last and what it did last. After three minutes without any step it says how long it has been quiet, in yellow after 15. Then what the last ones finished with, and which of those you have not opened. Click one for its whole last message and the jobs it sent. T3 Code cannot be told to open one thread, so there is a button to copy its title.
 
-| Station | Shows |
+| Plate | Shows |
 | --- | --- |
-| The Grill | GPU use for the last ten minutes, video memory, heat, power, CPU, memory, disk and what is running. The coals glow and spark with the GPU |
-| The Kitchen | Each Proxmox VM, running tasks, failed tasks, the last good backup and storage. Unlit until it is set up |
-| The Counter | Disk, memory, load, battery, terminal sessions and projects that are saved only on this Mac |
-| Sous | How much of each AI limit is used, from [usage-dash](https://github.com/HeWillCook/ai-usage-dashboard), and open pull requests |
+| Grill | Whether it takes a job now, by the same checks as `cook grill run`. Its last finished jobs with a picture, what each made and how long that took, in yellow when it was replaced or deleted since. Then GPU, heat and power for up to two hours. Video memory, memory, disk and CPU are bars |
+| Kitchen | One thin plate until it is set up. After that, each Proxmox VM with the last good backup of just that VM, tasks and storage |
+| Counter | The newest commit in any project in Developer or School, also in an agent's worktree, load and memory, disk, battery, terminal sessions, and every project with no other copy on a Git remote or in the Pantry, the riskiest first |
+| Sous | How much of each AI limit is left, every open pull request with its state, and the last one merged. Claude's limits are the last ones Claude Code was told, and the others come from [usage-dash](https://github.com/HeWillCook/ai-usage-dashboard). `~` marks one that is an estimate or over 10 minutes old, with the age of the old ones below the list, and one whose window has started again since says "Unknown" |
 
-While a job runs, its progress is in the menu bar (Command-drag it to the right of `«` if it is folded away), and a notification says when it ends. Both need the app open, but its window can be closed. With the window hidden it asks no machine anything, and while the Grill looks like it is running a game it asks only once a minute.
+Color says two things. **Words, warnings and the bars at the edge say how something is:** orange is running, yellow needs a look, red failed, green is fine, and blue is something to click. **Symbols and graphs say who or what it is.** An agent has the logo of its model's maker (Claude, OpenAI, Gemini, DeepSeek), beside the icon and color its thread's group has in T3 Code's sidebar. A job has a symbol for its kind: rendered frames, pictures, a 3D model, video, training, sound or a script. Each AI limit has its maker's color until it runs low, and pull requests have GitHub's colors. The parts of the page have the [CookOS palette](brand/IDENTITY.md) on their symbol, their top edge and a little in their metal: scarlet, cobalt, violet and steel, and orange for the Grill.
+
+**A part lights up when something works there**, and goes dark again after. The Grill goes from a dark ember to bright orange with the load of its GPU, the Counter follows its processor load, and the Kitchen will do the same. Agents get brighter with each one at work, and the logo of a working agent is lit until it has been quiet for three minutes. "Needs you" is brightest when an agent asks something or something failed. A light goes along the top edge while something runs, unless Reduce Motion is on in macOS.
+
+The frame around each processor shows what the machine does, or what is wrong with it. Whether it takes work and whether it is healthy are separate words. Things that change by the second are graphs, and things that change by the day are bars. A measure keeps one color, and its bar turns yellow when it needs a look. All graphs share one clock that ends now. Above the Grill's graphs is a lane with every job as long as it ran, in the color of its kind or red if it failed. Click one to open it. A gap in a line means nobody was looking, and pointing at a graph shows that moment on all of them.
+
+Click any job to see what it made or why it failed, read what it printed, show its results in Finder, or stop it. Its files are listed with what became of them, because a later job often writes over them. Work on the Grill that did not come through `cook grill run` shows too, without progress. An old answer never passes for a new one: when a machine or a source stops answering, its plate says how old the last answer is.
+
+While a job runs, its progress is in the menu bar (Command-drag it to the right of `«` if it is folded away), and a notification says when it ends. Click it for the job, or choose Show results. Both need the app open, but its window can be closed. With the window hidden it leaves the Grill alone unless a job runs there, and while the Grill looks like it is running a game it asks only once a minute.
 
 To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
 
-[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). Its backdrop is a Blender scene of its own, [scene.py](counter/pass/art/scene.py), and the station pictures are close-ups of [the kitchen wallpaper](brand/wallpapers/gallery/01-the-kitchen.webp) after dark. Both are rendered on the Grill. Job records and logs are in `~/.local/state/cookos/jobs`, newest 40 only.
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](brand/design-review/dashboard/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json`, and the readings behind the graphs are in `history` beside it.
 
 ## The Grill
 
@@ -316,15 +327,17 @@ Put the PC to **sleep** when you finish. Waking it after a shutdown is not set u
 
 ## GPU jobs on the Grill
 
-From a project folder on the Mac, `cook grill run <command>` sends the folder to the Grill, runs the command on its GPU and brings back what the command made. Blender, ffmpeg and uv are installed there.
+From a project folder on the Mac, `cook grill run --name "<name>" <command>` sends the folder to the Grill, runs the command on its GPU and brings back what the command made. Blender, ffmpeg and uv are installed there.
 
 ```sh
 cook grill                                                  # is the GPU on and free?
-cook grill run blender -b scene.blend -o //out/ -a -- --cycles-device OPTIX
-cook grill run --wait ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
+cook grill run --name "Chip City loop, full quality" blender -b scene.blend -o //out/ -a -- --cycles-device OPTIX
+cook grill run --wait --name "Portfolio promo, video export" ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
 ```
 
-`cook grill` reports the reserved job's folder when available. A run reserves the Grill before sending files and holds it through the return transfer. By default a run refuses if another job holds the Grill, a compute process is active, or GPU memory use suggests a game. Add `--wait` to retry until the Grill is free, including after a temporary connection failure. `--force` overrides the GPU activity and memory checks and still requires a reservation.
+The name is what The Pass shows. You can leave it out in a terminal, which uses the folder's name. Agents cannot: they get the [naming rules](sous/COOKOS.md#naming-jobs) instead.
+
+`cook grill` reports the reserved job's folder when available. A run reserves the Grill before sending files and holds it through the return transfer. By default a run refuses if another job holds the Grill, a compute process is active, or GPU memory use suggests a game. Add `--wait` to retry until the Grill is free, including after a temporary connection failure. Waiting jobs go in the order they were sent, and The Pass lists them. A new job never goes before one that waits, unless it has `--force`. `--force` overrides the GPU activity and memory checks and still requires a reservation.
 
 `.git`, `node_modules` and virtual environments are not sent. Run `cook wake` first if the PC is asleep. `cook grill clean` deletes the folder's copy there.
 
