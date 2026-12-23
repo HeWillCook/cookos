@@ -35,7 +35,11 @@ Checklist for connecting **The Counter** (MacBook) to **The Kitchen** (Beelink P
 2. Test `ssh stove` directly in a fresh Ghostty tab (outside local tmux). Verify the prompted fingerprint matches step 3.4 before typing `yes`.
 3. Test `ssh kitchen` separately and confirm it prompts for your Kitchen passphrase.
 
-## 5. Bootstrap CookOS on Stove
+## 5. Show the Kitchen in The Pass
+
+On The Counter, run `cook pass kitchen` and follow it. It prints what to run on the Kitchen's console to make a token that can look but not change anything.
+
+## 6. Bootstrap CookOS on Stove
 
 ```sh
 git clone https://github.com/HeWillCook/cookos.git ~/Developer/cookos
@@ -46,7 +50,7 @@ export PATH="$HOME/.local/bin:$PATH"
 cook doctor
 ```
 
-## 6. School, Docker, and visual GUIs on Stove (optional right after base bring-up)
+## 7. School, Docker, and visual GUIs on Stove (optional right after base bring-up)
 
 - **Docker Engine (native x86_64 for GT classes):** install Docker Engine on Stove and add your user to the `docker` group. Access running web apps or Jupyter notebooks from Zen on your MacBook via `http://stove:<port>` over Tailscale.
 - **Syncthing (offline-first school files):** install Syncthing on The Counter, Stove and Pantry over Tailscale to mirror `~/School` while keeping full offline copies on your MacBook. Pantry is the always-on hub. Ignore every `code/` folder on each machine, because Git handles those.
@@ -55,7 +59,7 @@ cook doctor
   - **Beszel** for lightweight CPU/RAM/disk/container graphs across Kitchen + Stove.
   - **Homepage** as a single Precision Forge start page linking Proxmox, Beszel, Stove services, and Pantry.
 
-## 7. Resilience tests (before school Jan 11)
+## 8. Resilience tests (before school Jan 11)
 
 Use synthetic data only until all three checks pass:
 - **Lid close / sleep:** start a long-running task inside tmux on Stove, close the MacBook lid for a few minutes, wake it, reconnect with `ssh stove`, and confirm the tmux session is still running.

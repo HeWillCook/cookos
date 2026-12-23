@@ -4,7 +4,7 @@
 `cook grill run` sends the current folder over SSH, runs a command there and brings back
 whatever the command made or changed. The Grill keeps nothing you need: it is only sometimes on.
 """
-import base64, hashlib, os, re, secrets, select, signal, subprocess, sys, time
+import base64, fcntl, hashlib, json, os, re, secrets, select, signal, subprocess, sys, threading, time
 from contextlib import suppress
 from ntpath import basename
 from pathlib import Path
@@ -13,6 +13,8 @@ SSH = ['ssh', 'grill']                  # The connection lives in ~/.ssh/config.
 BATCH_SSH = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5',
              '-oServerAliveInterval=5', '-oServerAliveCountMax=2', SSH[-1]]
 SKIP = ['.git', 'node_modules', '.venv', '__pycache__', '.DS_Store', '.cook-start']
+JOBS = Path.home() / '.local/state/cookos/jobs'      # One record and one log per job, for The Pass.
+KEEP = 40
 BUSY = 4096                             # MiB of video memory. A game uses more than the desktop.
 CHECK_TIMEOUT = 15
 LOCK = r'"$env:USERPROFILE\.cook-grill.lock"'
@@ -36,7 +38,7 @@ USAGE = """Usage: cook grill                     Show the GPU and whether it is 
        cook grill shell               Open a shell there
        cook grill clean               Delete this folder's copy there
 
-The Grill runs one job at a time. Blender, ffmpeg and uv are ready to use:
+The Grill runs Windows and one job at a time. Blender, ffmpeg and uv are ready to use:
   cook grill run blender -b scene.blend -E CYCLES -o //out/frame_#### -a -- --cycles-device OPTIX
   cook grill run ffmpeg -i in.mov -c:v hevc_nvenc out.mp4
   cook grill run uv run train.py"""
@@ -52,6 +54,49 @@ class Unknown(Stop):
 
 class Busy(Stop):
     pass
+
+
+class Ticket:
+    """What The Pass knows about a job: <id>.json says where it is, <id>.log is what it printed.
+
+    The log stays locked while this process lives, so a job that died without a word still shows.
+    A full disk or a missing folder must never stop a render, so nothing here raises."""
+
+    def __init__(self, folder, there, command):
+        now = time.time()
+        self.about = {'id': f'{time.strftime("%Y%m%d-%H%M%S", time.localtime(now))}-{int(now * 1e6) % 1000000:06}-{os.getpid()}',
+                      'name': folder.name, 'folder': str(folder), 'there': there, 'command': command,
+                      'pid': os.getpid(), 'started': now}
+        self.log = None
+        try:
+            JOBS.mkdir(parents=True, exist_ok=True)
+            for old in sorted(JOBS.glob('*.json'))[:-KEEP]:
+                for part in JOBS.glob(f'{old.stem}.*'):
+                    part.unlink()
+            self.log = open(JOBS / f'{self.about["id"]}.log', 'ab', buffering=0)
+            fcntl.flock(self.log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            pass
+        self.now('sending')
+
+    def now(self, stage, **more):
+        self.about.update(more, stage=stage)
+        file = JOBS / f'{self.about["id"]}.json'
+        try:
+            file.with_suffix('.new').write_text(json.dumps(self.about))
+            file.with_suffix('.new').replace(file)
+        except OSError:
+            pass
+        if 'ended' in self.about and self.log:
+            self.log.close()
+            self.log = None
+
+    def heard(self, data):
+        try:
+            if self.log:
+                self.log.write(data)
+        except OSError:
+            self.log = None
 
 
 def remote(command, **how):
@@ -199,7 +244,7 @@ function Wait-ForMac {{
     while (!$ready.WaitOne(500)) {{ Check-Connection }}
     Check-Connection
 }}
-# The open handle is the lock. The OS drops it on exit and deletes the file.
+# The open handle is the lock, and Windows drops it on exit. A file left behind means nothing.
 try {{ $lock = [IO.FileStream]::new({LOCK}, 'Create', 'Write', 'Read', 4096, 'DeleteOnClose') }}
 catch [IO.IOException] {{
     if (($_.Exception.GetBaseException().HResult -band 65535) -eq 32) {{ [Console]::Write('B'); exit 125 }}
@@ -221,23 +266,35 @@ Wait-ForMac
 exit $job.ExitCode""")
 
 
-def stream_job(pipe, marker):
+def show(data, screen, ticket):
+    ticket.heard(data)
+    try:
+        screen.buffer.write(data)
+        screen.buffer.flush()
+    except (OSError, ValueError):
+        pass                            # Nobody is reading here any more. The Pass still is.
+
+
+def copy(source, screen, ticket):
+    with suppress(OSError, ValueError):     # The pipe closes under us when a job is stopped.
+        while data := os.read(source.fileno(), 65536):
+            show(data, screen, ticket)
+
+
+def stream_job(pipe, marker, ticket):
     # The job writes straight to stdout. Keep a partial end marker across reads.
     tail = b''
     while chunk := os.read(pipe.fileno(), 65536):
         data = tail + chunk
         if marker in data:
-            sys.stdout.buffer.write(data.split(marker, 1)[0])
-            sys.stdout.buffer.flush()
+            show(data.split(marker, 1)[0], sys.stdout, ticket)
             return
         split = data.rfind(marker[:1], max(0, len(data) - len(marker) + 1))
         if split < 0 or not marker.startswith(data[split:]):
             split = len(data)
-        sys.stdout.buffer.write(data[:split])
-        sys.stdout.buffer.flush()
+        show(data[:split], sys.stdout, ticket)
         tail = data[split:]
-    sys.stdout.buffer.write(tail)
-    sys.stdout.buffer.flush()
+    show(tail, sys.stdout, ticket)
     raise Stop('Lost the Grill connection before the job finished.')
 
 
@@ -250,12 +307,22 @@ def check(force, reserved=False):
         raise Busy(f'{name} is busy ({reason}): {used} of {total} MiB in use. Add --force to run anyway.')
 
 
-def run_job(folder, there, script, token, force):
+def tell(event, problem):
+    """Set the event the reserved script on the Grill is waiting for."""
+    try:
+        done = subprocess.run([*BATCH_SSH, event], stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT).returncode == 0
+    except subprocess.TimeoutExpired:
+        done = False
+    if not done:
+        raise Stop(problem)
+
+
+def run_job(folder, there, command, script, token, force):
     marker = b'\x1e' + token.encode('ascii')
     event = powershell(f"$ErrorActionPreference = 'Stop'; [void][Threading.EventWaitHandle]::OpenExisting('{JOB_EVENT}{token}').Set()")
-    notify = [*BATCH_SSH, event]
-    with subprocess.Popen(['/bin/sh', '-c', SSH_GUARD, 'cook-grill', *BATCH_SSH, script],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, start_new_session=True) as ssh:
+    errors = None
+    with subprocess.Popen(['/bin/sh', '-c', SSH_GUARD, 'cook-grill', *BATCH_SSH, script], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=True) as ssh:
         try:
             if not select.select([ssh.stdout], [], [], CHECK_TIMEOUT)[0]:
                 raise Unknown('The Grill did not answer in time while reserving it.')
@@ -263,23 +330,35 @@ def run_job(folder, there, script, token, force):
             if reply == b'B':
                 raise Busy('The Grill is busy (another job reserved it).')
             if reply != b'R':
-                raise Unknown('Could not reserve the Grill.')
+                ssh.stdin.close()               # Ends the connection, so the read below ends too.
+                why = ssh.stderr.read().decode(errors='replace').strip()
+                raise Unknown(f'Could not reserve the Grill.\n{why}'.strip())
             print(f'Sending {folder.name}…', file=sys.stderr, flush=True)
-            send(folder, there)
-            check(force, reserved=True)
-            started = subprocess.run(notify, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
-            if started.returncode:
-                raise Stop('Could not signal the Grill to start the job.')
-            stream_job(ssh.stdout, marker)
-            back = fetch(folder, there)
-            finished = subprocess.run(notify, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
-            if finished.returncode:
-                raise Stop('Could not signal the Grill that the results came back.')
+            ticket = Ticket(folder, there, command)     # Only a job that holds the Grill gets one.
+            errors = threading.Thread(target=copy, args=(ssh.stderr, sys.stderr, ticket), daemon=True)
+            errors.start()
+            try:
+                send(folder, there)
+                check(force, reserved=True)
+                tell(event, 'Could not signal the Grill to start the job.')
+                ticket.now('running', ran=time.time())
+                stream_job(ssh.stdout, marker, ticket)
+                ticket.now('returning')
+                back = fetch(folder, there)
+                tell(event, 'Could not signal the Grill that the results came back.')
+                try:
+                    code = ssh.wait(timeout=CHECK_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise Stop('The results came back, but the Grill did not say how the job ended.') from None
+                errors.join(CHECK_TIMEOUT)      # The last lines belong in the log.
+            except BaseException as error:
+                stopped = isinstance(error, KeyboardInterrupt)
+                ticket.now('stopped' if stopped else 'failed', ended=time.time(), error='' if stopped else str(error))
+                raise
+            ticket.now('failed' if code else 'done', ended=time.time(), code=code, files=back[:500], count=len(back))
             print(f'{len(back)} file{"" if len(back) == 1 else "s"} came back' + (f': {", ".join(back[:5])}' if back else '')
                   + (' …' if len(back) > 5 else ''), file=sys.stderr)
-            return ssh.wait(timeout=CHECK_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise Stop('The Grill did not answer in time.') from None
+            return code
         finally:
             ssh.stdin.close()
             try:
@@ -287,6 +366,8 @@ def run_job(folder, there, script, token, force):
             except subprocess.TimeoutExpired:
                 with suppress(ProcessLookupError):
                     os.killpg(ssh.pid, signal.SIGKILL)
+            if errors:
+                errors.join(1)
 
 
 def run(command, force=False, wait=False):
@@ -298,7 +379,7 @@ def run(command, force=False, wait=False):
     while True:
         try:
             check(force)
-            return run_job(folder, there, script, token, force)
+            return run_job(folder, there, command, script, token, force)
         except (Busy, Unknown) as error:
             if not wait:
                 raise
@@ -309,7 +390,14 @@ def run(command, force=False, wait=False):
             time.sleep(5)
 
 
+def stop(*_):
+    raise KeyboardInterrupt
+
+
 def main(args):
+    for sign in (signal.SIGTERM, signal.SIGHUP):          # The Pass stops a job with SIGTERM.
+        if signal.getsignal(sign) == signal.SIG_DFL:      # Leave nohup alone.
+            signal.signal(sign, stop)
     try:
         if not args or args == ['status']:
             name, used, total, busy, folder, apps = gpu()
