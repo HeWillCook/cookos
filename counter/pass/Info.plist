@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.cookos.ThePass</string>
+    <key>CFBundleName</key><string>The Pass</string>
+    <key>CFBundleDisplayName</key><string>The Pass</string>
+    <key>CFBundleExecutable</key><string>ThePass</string>
+    <key>CFBundleIconFile</key><string>ThePass</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

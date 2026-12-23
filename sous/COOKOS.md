@@ -33,6 +33,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions. A peer with `sometimes_on: true` is allowed to be offline
 - `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
 - `cook grill run <command>` — run GPU work from the current folder on the Grill and bring the results back. Check `cook grill` first. Never add `--force` unless the user says so, because a game may be running. On the Grill itself, run the command directly
+- `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere

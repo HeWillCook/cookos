@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""The Pass: every job and machine, in one window.
+
+`cook pass` builds the Mac app from counter/pass and opens it. The app carries its own copy of this
+file and asks it for one part at a time as JSON, so a slow machine never holds up the others.
+Everything here only looks, except `stop`.
+"""
+import fcntl, getpass, hashlib, http.client, importlib.machinery, importlib.util, json, os, re
+import shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+sys.dont_write_bytecode = True              # Keep bin/ clean.
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+KITCHEN = Path.home() / '.config/cookos/kitchen.json'      # Address and certificate. The token is in Keychain.
+KEYCHAIN = 'cookos-kitchen'
+USAGE_DASH = 'http://127.0.0.1:4317'
+ENDED = ('done', 'failed', 'stopped', 'lost')
+USAGE = """Usage: cook pass                     Open The Pass
+       cook pass --json [part]       Print one part, or all of them: jobs, grill, kitchen, counter, unsaved, sous
+       cook pass stop <job>          Stop a job on the Grill
+       cook pass kitchen             Connect to Proxmox with a read-only token
+       cook pass kitchen --forget    Remove that connection"""
+
+
+class Stop(Exception):
+    pass
+
+
+def sibling(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(HERE / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+grill = sibling('cook-grill')
+
+
+# Jobs
+
+def ends(path, size=262144):
+    """The first and last part of a log. Blender alone writes 45 KB a frame."""
+    try:
+        with open(path, 'rb') as file:
+            first = file.read(65536)
+            file.seek(max(0, file.seek(0, 2) - size))
+            return first.decode(errors='replace'), file.read().decode(errors='replace')
+    except OSError:
+        return '', ''
+
+
+def seconds(clock):
+    total = 0.0
+    for part in clock.split(':'):
+        total = total * 60 + float(part)
+    return total
+
+
+def last(pattern, text):
+    found = None
+    for found in re.finditer(pattern, text):
+        pass
+    return found
+
+
+def option(command, *names):
+    """The number after -s, -e and so on."""
+    for flag, value in zip(command, command[1:]):
+        if flag in names and value.lstrip('+-').isdigit():
+            return int(value)
+
+
+def blender(command, first, tail):
+    out = {}
+    span = re.search(r'Rendering animation \(frames (-?\d+)\.\.(-?\d+)\)', first)
+    now = last(r'(?:Rendering frame |Fra: ?)(-?\d+)', tail)
+    if not now:                             # A script that renders its own pictures names no frames.
+        saved = re.findall(r"Saved: '([^'\r\n]+)'", tail)
+        return {'label': f'{len(saved)} picture{"" if len(saved) == 1 else "s"} so far', 'image': saved[-1]} if saved else out
+    frame, rest = int(now[1]), tail[now.start():]
+    began = last(rf'Rendering frame {frame}\b', tail)
+    rest = tail[began.start():] if began else rest
+    sample = last(r'Sample (\d+)/(\d+)', rest)
+    saved = 'Saved: ' in rest
+    part = 1 if saved else int(sample[1]) / max(1, int(sample[2])) if sample else 0
+    if span:
+        low, high = int(span[1]), int(span[2])
+        step = max(1, abs(option(command, '-j', '--frame-jump') or 1))
+        total = (high - low) // step + 1
+        out['label'] = f'Frame {frame} of {high}' if low == step == 1 else f'Frame {frame}, {low} to {high}'
+        through = (frame - low) // step + part
+        out['fraction'] = through / total
+    else:
+        total, through = 1, part
+        out['label'] = f'Frame {frame}'
+        out['fraction'] = part
+    took = [seconds(clock) for clock in re.findall(r'Time: ?([\d:.]+) \(Saving', tail)]
+    if took:
+        each = sum(took) / len(took)
+        out['left'] = each * (total - through)
+        if total > 1:
+            out['detail'] = f'{each:.0f} s a frame' if 10 <= each < 100 else f'{each / 60:.0f} min a frame' if each >= 100 else f'{each:.1f} s a frame'
+    if sample and 'detail' not in out:
+        out['detail'] = f'Sample {sample[1]} of {sample[2]}'
+    if image := last(r"Saved: '([^'\r\n]+\.(?:png|jpe?g|exr|tiff?|webp))'", tail):
+        out['image'] = image[1]
+    return out
+
+
+def ffmpeg(command, first, tail):
+    long, at = re.search(r'Duration: ([\d:.]+)', first), last(r'time=([\d:.]+)', tail)
+    out = {}
+    if at:
+        whole = int(seconds(at[1]))
+        out['label'] = f'{whole // 60}:{whole % 60:02} encoded'
+        if speed := last(r'speed= *([\d.]+)x', tail):
+            out['detail'] = f'{float(speed[1]):.1f}× real time'
+        if long and seconds(long[1]):
+            whole = int(seconds(long[1]))
+            out['label'] = out['label'].replace(' encoded', f' of {whole // 60}:{whole % 60:02}')
+            out['fraction'] = seconds(at[1]) / seconds(long[1])
+    return out
+
+
+def script(command, first, tail):
+    """Anything else. Knows tqdm bars and `Epoch 3/10`, which most training scripts print."""
+    out = {}
+    bar, epoch = last(r'(\d{1,3})%\|', tail), last(r'(?i)epoch[ :\[]*(\d+) ?/ ?(\d+)', tail)
+    if bar:
+        out['fraction'] = int(bar[1]) / 100
+        out['label'] = f'{bar[1]}%'
+    if epoch and 0 < int(epoch[1]) <= int(epoch[2]):
+        inside = out.get('fraction', 0)
+        out['label'] = f'Epoch {epoch[1]} of {epoch[2]}'
+        out['fraction'] = (int(epoch[1]) - 1 + inside) / int(epoch[2])
+    elif bar and (left := last(r'<([\d:]+)[,\]]', tail)):
+        out['left'] = seconds(left[1])
+    return out
+
+
+def kind(command):
+    name = re.split(r'[\\/]', command[0])[-1].lower() if command else ''
+    name = re.sub(r'\.(exe|cmd|bat)$', '', name)
+    return {'blender': 'render', 'ffmpeg': 'video'}.get(name, 'script')
+
+
+def progress(job, log, now=None):
+    first, tail = ends(log)
+    what = kind(job['command'])
+    out = {'render': blender, 'video': ffmpeg, 'script': script}[what](job['command'], first, tail)
+    if 'fraction' in out:
+        out['fraction'] = min(1, max(0, out['fraction']))
+        spent = (now or time.time()) - job.get('ran', now or time.time())
+        if 'left' not in out and out['fraction'] >= .03:
+            out['left'] = spent * (1 - out['fraction']) / out['fraction']
+    lines = [line.strip() for line in re.split(r'[\r\n]+', tail) if line.strip()]
+    return {**out, 'kind': what, 'last': lines[-1][:300] if lines else ''}
+
+
+def alive(id):
+    """cook grill run locks its log for as long as it lives."""
+    try:
+        with open(grill.JOBS / f'{id}.log', 'rb') as file:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def read(id):
+    if not re.fullmatch(r'[\d-]+', id):
+        raise Stop(f'Not a job: {id}')
+    try:
+        return json.loads((grill.JOBS / f'{id}.json').read_text())
+    except (OSError, ValueError):
+        raise Stop(f'No such job: {id}')
+
+
+def within(job, path):
+    """A path Blender printed, as one inside this job's folder. None if it is anywhere else."""
+    place = job['there'].split('\\')[-1]
+    parts = re.split(r'[\\/]', path.partition(f'\\jobs\\{place}\\')[2])
+    if parts == [''] or any(part in ('', '.', '..') or re.search(r'["%&|<>^!:*?]', part) for part in parts):
+        return None
+    return parts
+
+
+def jobs():
+    rows = []
+    for file in sorted(grill.JOBS.glob('*.json'), reverse=True)[:30]:
+        try:
+            job = read(file.stem)
+            if job['stage'] not in ENDED and not alive(job['id']):
+                job = read(file.stem)       # It may have finished just now.
+                if job['stage'] not in ENDED:
+                    job.update(stage='lost', ended=file.with_suffix('.log').stat().st_mtime)
+            job.update(progress(job, file.with_suffix('.log')))
+        except (Stop, OSError, KeyError, ValueError):
+            continue
+        if image := within(job, job.pop('image', '')):
+            job['image'] = image[-1]
+            here = Path(job['folder'], *image)
+            shot = grill.JOBS / f'{job["id"]}.jpg'
+            job['preview'] = str(here if job['stage'] in ('done', 'failed') and here.is_file() else shot if shot.is_file() else '')
+        job.pop('files', None)
+        rows.append(job)
+    return {'jobs': rows}
+
+
+def preview(id):
+    """Bring a small copy of the newest frame here while the job still runs."""
+    job = read(id)
+    parts = within(job, progress(job, grill.JOBS / f'{id}.log').get('image', ''))
+    if not parts:
+        raise Stop('No picture yet')
+    path = '\\'.join([job['there'], *parts])
+    linear = '-apply_trc iec61966_2_1 ' if path.lower().endswith('.exr') else ''
+    made = remote(f'ffmpeg -v error -nostdin {linear}-i "{path}" -vf scale=960:-2 -frames:v 1 -q:v 3 -f mjpeg -', text=False)
+    if made.returncode or not made.stdout.startswith(b'\xff\xd8'):
+        raise Stop('That frame could not be read')
+    shot = grill.JOBS / f'{id}.jpg'
+    shot.with_suffix('.part').write_bytes(made.stdout)
+    shot.with_suffix('.part').replace(shot)
+    return {'preview': str(shot)}
+
+
+def stop(id):
+    job = read(id)
+    if not alive(id):
+        raise Stop('That job is not running.')
+    os.kill(job['pid'], signal.SIGTERM)
+    return {}
+
+
+# Machines
+
+def tailnet():
+    """{name: is it on}, or None when Tailscale cannot say."""
+    tool = shutil.which('tailscale')
+    if not tool:
+        return None
+    try:
+        said = subprocess.run([tool, 'status', '--json'], capture_output=True, text=True, timeout=5)
+        peers = (json.loads(said.stdout).get('Peer') or {}).values()
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return {peer.get('DNSName', '').split('.')[0].lower(): bool(peer.get('Online')) for peer in peers}
+
+
+def remote(command, **how):
+    ask = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', *grill.SSH[1:], command]
+    how = {'text': True, 'stdin': None if 'input' in how else subprocess.DEVNULL, **how}
+    try:
+        return subprocess.run(ask, capture_output=True, timeout=20, **{k: v for k, v in how.items() if v is not None})
+    except subprocess.TimeoutExpired:
+        raise Stop('The Grill took too long to answer')
+
+
+# Runs on the Grill. Its account may not use WMI, and PowerShell takes six seconds to start.
+PROBE = r"""
+import ctypes as c, json, os, shutil, subprocess, time
+k = c.windll.kernel32
+class Memory(c.Structure):
+    _fields_ = [('size', c.c_ulong), ('load', c.c_ulong)] + [(x, c.c_ulonglong) for x in 'total free a b d e f'.split()]
+def times():
+    v = [c.c_ulonglong() for _ in range(3)]
+    k.GetSystemTimes(*map(c.byref, v))
+    return [x.value for x in v]
+before = times()
+ask = 'name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,power.limit,fan.speed'
+gpu = subprocess.run(['nvidia-smi', '--query-gpu=' + ask, '--format=csv,noheader,nounits'], capture_output=True, text=True).stdout
+apps = subprocess.run(['nvidia-smi', '--query-compute-apps=process_name', '--format=csv,noheader'], capture_output=True, text=True).stdout
+left = sum(os.path.getsize(os.path.join(at, name)) for at, _, names in os.walk(os.path.expanduser('~/jobs')) for name in names
+           if os.path.isfile(os.path.join(at, name)))
+idle, kernel, user = [b - a for a, b in zip(before, times())]
+m = Memory(size=c.sizeof(Memory))
+k.GlobalMemoryStatusEx(c.byref(m))
+k.GetTickCount64.restype = c.c_ulonglong
+disk = shutil.disk_usage('C:/')
+print(json.dumps({'gpu': gpu, 'apps': apps, 'left': left, 'cpu': 1 - idle / max(1, kernel + user), 'memory': [m.total - m.free, m.total],
+                  'disk': [disk.used, disk.total], 'up': k.GetTickCount64() // 1000}))
+"""
+
+
+def number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None                         # nvidia-smi says [N/A] for what a card cannot tell.
+
+
+def the_grill():
+    if (tailnet() or {}).get('grill') is False:
+        return {'state': 'off'}             # Leave a sleeping machine asleep.
+    try:
+        said = remote('python -', input=PROBE)
+        if said.returncode:
+            return {'state': 'silent', 'note': said.stderr.strip().splitlines()[-1] if said.stderr.strip() else 'It did not answer'}
+        out = json.loads(said.stdout)
+    except (Stop, ValueError) as error:
+        return {'state': 'silent', 'note': str(error)}
+    apps = [re.sub(r'(?i)\.exe$', '', re.split(r'[\\/]', line.strip())[-1]) for line in out.pop('apps', '').splitlines()]
+    out['apps'] = sorted({app for app in apps if app and not app.startswith('[')})
+    row = [part.strip() for part in out.pop('gpu').strip().split('\n')[0].split(',')]
+    if len(row) == 8:
+        used, total, busy, heat, watts, limit, fan = map(number, row[1:])
+        out['gpu'] = {'name': re.sub(r'^NVIDIA (GeForce )?', '', row[0]), 'memory': [(used or 0) * 2**20, (total or 0) * 2**20],
+                      'busy': (busy or 0) / 100, 'heat': heat, 'watts': watts, 'limit': limit,
+                      'fan': fan, 'free': (used or 0) <= grill.BUSY}
+    return {'state': 'on', **out}
+
+
+def certificate(host, port, expect=None):
+    """An open connection to Proxmox, and its certificate. Proxmox signs its own, so we remember it instead."""
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    line = http.client.HTTPSConnection(host, port, timeout=6, context=context)
+    line.connect()
+    mark = hashlib.sha256(line.sock.getpeercert(binary_form=True)).hexdigest()
+    if expect and mark != expect:
+        line.close()
+        raise Stop('The Kitchen shows a different certificate. If you changed it, run cook pass kitchen again.')
+    return line, mark
+
+
+def ask(about, token, path):
+    line, _ = certificate(about['host'], about['port'], about['certificate'])      # Checked before the token is sent.
+    try:
+        line.request('GET', f'/api2/json/{path}', headers={'Authorization': f'PVEAPIToken={about["user"]}={token}'})
+        reply = line.getresponse()
+        body = reply.read()
+    finally:
+        line.close()
+    if reply.status in (401, 403):
+        raise Stop('The Kitchen refused the token. Run cook pass kitchen again.')
+    if reply.status != 200:
+        raise Stop(f'The Kitchen answered {reply.status} {reply.reason}')
+    return json.loads(body)['data']
+
+
+def secret():
+    said = subprocess.run(['security', 'find-generic-password', '-s', KEYCHAIN, '-w'], capture_output=True, text=True)
+    if said.returncode:
+        raise Stop('The token is not in Keychain. Run cook pass kitchen again.')
+    return said.stdout.strip()
+
+
+def the_kitchen():
+    try:
+        about = json.loads(KITCHEN.read_text())
+    except (OSError, ValueError):
+        return {'state': 'unset'}
+    try:
+        token = secret()
+        rows = ask(about, token, 'cluster/resources')
+        tasks = ask(about, token, 'cluster/tasks')
+    except (Stop, ValueError, KeyError) as error:
+        return {'state': 'silent', 'note': str(error)}
+    except (OSError, http.client.HTTPException):
+        away = (tailnet() or {}).get(about['host'].split('.')[0].lower()) is False
+        return {'state': 'off' if away else 'silent', 'note': 'It did not answer'}
+    return {'state': 'on', **resources(rows), 'tasks': recent(tasks, rows), 'backup': backup(tasks)}
+
+
+def resources(rows):
+    def share(row, part):
+        return [row.get(part) or 0, row.get(f'max{part}') or 0]
+    nodes = [row for row in rows if row['type'] == 'node']
+    guests = [row for row in rows if row['type'] in ('qemu', 'lxc') and not row.get('template')]
+    stores = {row['storage']: row for row in rows if row['type'] == 'storage' and row.get('maxdisk')}
+    return {
+        'nodes': [{'name': row['node'], 'on': row.get('status') == 'online', 'cpu': row.get('cpu') or 0, 'cores': row.get('maxcpu') or 0,
+                   'memory': share(row, 'mem'), 'up': row.get('uptime') or 0} for row in nodes],
+        'guests': [{'id': row['vmid'], 'name': row.get('name') or str(row['vmid']), 'state': row.get('status', 'unknown'),
+                    'cpu': row.get('cpu') or 0, 'cores': row.get('maxcpu') or 0, 'memory': share(row, 'mem'),
+                    'disk': row.get('maxdisk') or 0, 'up': row.get('uptime') or 0}
+                   for row in sorted(guests, key=lambda row: row['vmid'])],
+        'stores': [{'name': name, 'disk': share(row, 'disk')} for name, row in sorted(stores.items())]}
+
+
+def recent(tasks, rows, now=None):
+    """What Proxmox is doing, and what went wrong in the last day."""
+    names = {str(row['vmid']): row.get('name') for row in rows if 'vmid' in row}
+    words = {'vzdump': 'Backup', 'qmstart': 'Start', 'qmstop': 'Stop', 'qmshutdown': 'Shut down', 'qmsnapshot': 'Snapshot',
+             'qmrestore': 'Restore', 'qmclone': 'Clone', 'qmigrate': 'Move', 'aptupdate': 'Package check'}
+    out = []
+    for task in sorted(tasks, key=lambda task: -task.get('starttime', 0)):
+        running = not task.get('endtime')
+        state = 'running' if running else 'ok' if str(task.get('status', '')).startswith(('OK', 'WARNINGS')) else 'failed'
+        if running or (state == 'failed' and task['endtime'] > (now or time.time()) - 86400):
+            who = names.get(str(task.get('id') or '')) or task.get('id') or ''
+            out.append({'id': task.get('upid', ''), 'name': f'{words.get(task.get("type"), task.get("type", "Task"))} {who}'.strip(),
+                        'state': state, 'started': task.get('starttime', 0), 'note': '' if running else str(task.get('status', ''))})
+    return out[:5]
+
+
+def backup(tasks):
+    """When the newest good backup finished."""
+    return max((task['endtime'] for task in tasks if task.get('type') == 'vzdump' and task.get('endtime')
+                and str(task.get('status', '')).startswith('OK')), default=None)
+
+
+def battery():
+    try:
+        said = subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    charge = re.search(r'(\d+)%; ([^;]+);(?: (\d+:\d\d) remaining)?', said)
+    return charge and {'percent': int(charge[1]), 'plugged': 'AC Power' in said, 'left': charge[3] if charge[3] != '0:00' else None}
+
+
+def unsaved():
+    """Projects with work that exists only on this Mac."""
+    said = subprocess.run([str(HERE / 'cook-pantry'), 'counter', '--json'], capture_output=True, text=True, timeout=60)
+    if said.returncode:
+        raise Stop(said.stderr.strip() or 'cook counter did not work')
+    rows = [row for row in json.loads(said.stdout)['items'] if not row['safe']]
+    return {'items': [{'name': Path(row['path']).name, 'path': row['path'], 'state': row['state']}
+                      for row in sorted(rows, key=lambda row: -(row.get('used') or 0))]}
+
+
+def sous():
+    """The agents: how much of each limit is used (from usage-dash), and their pull requests (from gh)."""
+    out = {'limits': None, 'pulls': None}
+    try:
+        with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard', timeout=4) as reply:
+            cards = json.load(reply)['cards']
+        out['limits'] = [{'id': f'{card["id"]} {window["id"]}', 'who': card['name'], 'window': window['label'], 'percent': window['percent'],
+                          'resets': window['resetAt'] and window['resetAt'] / 1000, 'exact': window.get('confidence') != 'estimated'}
+                         for card in cards for window in card['windows'] if window.get('percent') is not None]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        said = subprocess.run(['gh', 'search', 'prs', '--author', '@me', '--state', 'open', '--limit', '8', '--json',
+                               'repository,title,number,url,isDraft'], capture_output=True, text=True, timeout=10)
+        if said.returncode == 0:
+            out['pulls'] = [{'repo': pull['repository']['name'], 'number': pull['number'], 'title': pull['title'],
+                             'url': pull['url'], 'draft': pull['isDraft']} for pull in json.loads(said.stdout)]
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        pass
+    return out
+
+
+def the_counter():
+    said = subprocess.run([str(HERE / 'cook-status'), '--json'], capture_output=True, text=True, timeout=20)
+    return {'state': 'on', 'cores': os.cpu_count(), 'battery': battery(), **json.loads(said.stdout)}
+
+
+PARTS = {'jobs': jobs, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'unsaved': unsaved, 'sous': sous}
+
+
+# Setting up
+
+def connect():
+    print("""The Pass reads Proxmox through a token that can look but not touch.
+In the Kitchen's own console, run:
+
+  pveum user add pass@pve
+  pveum acl modify / --users pass@pve --roles PVEAuditor
+  pveum user token add pass@pve counter --privsep 0
+  openssl x509 -noout -fingerprint -sha256 -in /etc/pve/local/pve-ssl.pem
+
+The third prints the token as "value". The fourth prints the certificate's fingerprint.
+""")
+    host = input('Address of the Kitchen [kitchen]: ').strip() or 'kitchen'
+    host, _, port = host.replace('https://', '').rstrip('/').partition(':')
+    if not re.fullmatch(r'[A-Za-z0-9.-]+', host) or not (port or '8006').isdigit():
+        raise Stop(f'Not an address: {host}')
+    try:
+        line, mark = certificate(host, int(port or 8006))
+        line.close()
+    except OSError as error:
+        raise Stop(f'{host} did not answer: {error}')
+    shown = ':'.join(re.findall('..', mark.upper()))
+    print(f'\nIts certificate:\n  {shown}')
+    if input('Is that the fingerprint the Kitchen printed? [y/N] ').strip().lower() not in ('y', 'yes'):
+        raise Stop('Not connected.')
+    token = getpass.getpass('Token value (hidden): ').strip()
+    if not re.fullmatch(r'[0-9a-fA-F-]{36}', token):
+        raise Stop('That is not a token value. It looks like 00000000-0000-0000-0000-000000000000.')
+    about = {'host': host, 'port': int(port or 8006), 'user': 'pass@pve!counter', 'certificate': mark}
+    rows = ask(about, token, 'cluster/resources')
+    # Through stdin, because other programs can read a command's arguments.
+    subprocess.run(['security', '-i'], input=f'add-generic-password -U -a pass -s {KEYCHAIN} -w {token}\n', text=True,
+                   check=True, stdout=subprocess.DEVNULL)
+    KITCHEN.parent.mkdir(parents=True, exist_ok=True)
+    KITCHEN.write_text(json.dumps(about, indent=2) + '\n')
+    guests = resources(rows)['guests']
+    print(f'Connected. {len(guests)} VM{"" if len(guests) == 1 else "s"}: {", ".join(guest["name"] for guest in guests) or "none yet"}')
+
+
+def forget():
+    KITCHEN.unlink(missing_ok=True)
+    subprocess.run(['security', 'delete-generic-password', '-s', KEYCHAIN], capture_output=True)
+    print('Forgotten. To remove the token too, run on the Kitchen: pveum user delete pass@pve')
+
+
+CARRIES = ['cook-pass', 'cook-grill', 'cook-status', 'cook-wake', 'cook-pantry']
+
+
+def build(app):
+    """Compile into a scratch bundle, then swap it in, so a failed build leaves the old app alone."""
+    parts = [ROOT / 'counter/Forge.swift', *sorted((ROOT / 'counter/pass').glob('*.swift'))]
+    with tempfile.TemporaryDirectory(prefix='.the-pass-', dir=app.parent) as scratch:
+        made = Path(scratch) / app.name
+        inside = made / 'Contents'
+        for folder in ('MacOS', 'Resources/bin', 'Resources/art'):
+            (inside / folder).mkdir(parents=True)
+        shutil.copy(ROOT / 'counter/pass/Info.plist', inside / 'Info.plist')
+        for name in CARRIES:
+            shutil.copy2(ROOT / 'bin' / name, inside / 'Resources/bin' / name)
+        for picture in (ROOT / 'counter/pass/art').glob('*.jpg'):
+            shutil.copy(picture, inside / 'Resources/art')
+        binary = inside / 'MacOS/ThePass'
+        # Name the oldest macOS it runs on. Some toolchains assume a newer one than this Mac has, and then it will not open.
+        target = f'{os.uname().machine}-apple-macosx14.0'
+        if subprocess.run(['swiftc', '-O', '-target', target, '-parse-as-library', *map(str, parts), '-o', str(binary)]).returncode:
+            raise Stop('The Pass did not build.')
+        icons = Path(scratch) / 'ThePass.iconset'
+        icons.mkdir()
+        subprocess.run([str(binary), '--icon', str(icons / 'icon_512x512@2x.png')], check=True)
+        for size in (16, 32, 128, 256, 512):
+            for scale, mark in ((1, ''), (2, '@2x')):
+                if size * scale < 1024:
+                    subprocess.run(['sips', '-z', str(size * scale), str(size * scale), str(icons / 'icon_512x512@2x.png'),
+                                    '--out', str(icons / f'icon_{size}x{size}{mark}.png')], check=True, capture_output=True)
+        subprocess.run(['iconutil', '-c', 'icns', str(icons), '-o', str(inside / 'Resources/ThePass.icns')], check=True)
+        subprocess.run(['codesign', '--force', '--sign', '-', str(made)], check=True, capture_output=True)
+        if app.exists():
+            app.rename(Path(scratch) / 'old.app')
+        made.rename(app)
+
+
+def show():
+    if sys.platform != 'darwin':
+        raise Stop('The Pass is a Mac app. Try: cook pass --json')
+    app = Path(os.environ.get('COOK_PASS_APP') or Path.home() / 'Applications/The Pass.app')
+    app.parent.mkdir(parents=True, exist_ok=True)
+    sources = [ROOT / 'counter/Forge.swift', *(ROOT / 'counter/pass').rglob('*.*'), *(ROOT / 'bin' / name for name in CARRIES)]
+    mark = hashlib.sha256(b''.join(source.read_bytes() for source in sorted(sources))).hexdigest()
+    seal = Path.home() / '.local/state/cookos/pass-build'
+    if not (app.exists() and seal.exists() and seal.read_text() == f'{mark} {app}'):
+        print('Building The Pass…', file=sys.stderr, flush=True)
+        subprocess.run(['pkill', '-x', 'ThePass'])
+        build(app)
+        seal.parent.mkdir(parents=True, exist_ok=True)
+        seal.write_text(f'{mark} {app}')
+    if subprocess.run(['open', str(app)]).returncode:
+        raise Stop(f'macOS did not open {app}')
+
+
+def main(args):
+    try:
+        if not args:
+            show()
+        elif args[0] in ('-h', '--help'):
+            print(USAGE)
+        elif args[0] == '--json' and len(args) <= 2 and set(args[1:]) <= set(PARTS):
+            out = {part: PARTS[part]() for part in (args[1:] or PARTS)}
+            print(json.dumps(out[args[1]] if args[1:] else out))
+        elif args[0] in ('stop', 'preview') and len(args) == 2:
+            said = {'stop': stop, 'preview': preview}[args[0]](args[1])
+            if said:
+                print(json.dumps(said))
+        elif args == ['kitchen']:
+            connect()
+        elif args == ['kitchen', '--forget']:
+            forget()
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    except Stop as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        return 130
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

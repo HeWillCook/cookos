@@ -1,5 +1,5 @@
 """Run: python3 tests/test_grill.py   Talks to no machine."""
-import importlib.machinery, importlib.util, io, sys, unittest
+import importlib.machinery, importlib.util, io, json, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +14,12 @@ class Grill(unittest.TestCase):
         loader = importlib.machinery.SourceFileLoader('cook_grill', str(ROOT / 'bin/cook-grill'))
         self.grill = importlib.util.module_from_spec(importlib.util.spec_from_loader('cook_grill', loader))
         loader.exec_module(self.grill)
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.grill.JOBS = Path(state.name) / 'jobs'
+
+    def tickets(self):
+        return [json.loads(file.read_text()) for file in sorted(self.grill.JOBS.glob('*.json'))]
 
     def answer(self, used=900, code=0, error=''):
         text = f'NVIDIA GeForce RTX 3060, {used}, 12288, 3\n'
@@ -50,6 +56,36 @@ class Grill(unittest.TestCase):
         code, text = self.main('run', 'train')
         self.assertEqual(code, 3)
         self.assertIn('log.txt', text)
+        [ticket] = self.tickets()
+        self.assertEqual((ticket['stage'], ticket['code'], ticket['files']), ('failed', 3, ['./log.txt']))
+
+    def test_ticket_says_how_a_job_ended(self):
+        self.answer()
+        self.grill.gpu = lambda: ('GPU', 0, 12288, 0)
+        self.grill.send, self.grill.fetch, self.grill.start = mock.Mock(), mock.Mock(return_value=[]), mock.Mock(return_value=0)
+        self.main('run', 'train')
+        self.grill.start.side_effect = KeyboardInterrupt
+        self.assertEqual(self.main('run', 'train')[0], 130)
+        self.grill.start.side_effect = self.grill.Stop('no room')
+        self.assertEqual(self.main('run', 'train')[0], 1)
+        self.assertEqual([(t['stage'], t.get('error')) for t in self.tickets()],
+                         [('done', None), ('stopped', ''), ('failed', 'no room')])
+
+    def test_unwritable_state_does_not_stop_a_job(self):
+        self.grill.gpu = lambda: ('GPU', 0, 12288, 0)
+        self.grill.JOBS = Path('/dev/null/jobs')
+        self.grill.send, self.grill.fetch, self.grill.start = mock.Mock(), mock.Mock(return_value=[]), mock.Mock(return_value=0)
+        self.assertEqual(self.main('run', 'train')[0], 0)
+
+    def test_output_is_shown_and_kept(self):
+        self.grill.SSH = ['sh', '-c', 'printf "one\\rtwo"; printf oops >&2; exit 4', 'sh']
+        ticket = self.grill.Ticket(Path('/x/film'), 'there', ['true'])
+        out, err = io.TextIOWrapper(io.BytesIO()), io.TextIOWrapper(io.BytesIO())
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(self.grill.start('there', ['true'], ticket), 4)
+        self.assertEqual((out.buffer.getvalue(), err.buffer.getvalue()), (b'one\rtwo', b'oops'))
+        log = next(self.grill.JOBS.glob('*.log')).read_bytes()
+        self.assertEqual(sorted(log), sorted(b'one\rtwooops'))
 
     def test_folder_names_cannot_leave_the_jobs_folder(self):
         for name in ['a & del b', '..%PATH%', 'it"s', 'My Film (v2)']:
