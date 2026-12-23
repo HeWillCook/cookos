@@ -1,0 +1,14 @@
+[[mgr.prepend_keymap]]
+on = ["g", "p"]
+run = "cd ~/projects"
+desc = "Projects"
+
+[[mgr.prepend_keymap]]
+on = ["g", "o"]
+run = "cd ~/cookos"
+desc = "CookOS"
+
+[[mgr.prepend_keymap]]
+on = ["c", "y"]
+run = '''shell 'pwsh -NoProfile -Command Set-Clipboard -LiteralPath %s' '''
+desc = "Copy files to Windows"

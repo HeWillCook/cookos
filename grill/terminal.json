@@ -1,0 +1,77 @@
+{
+    "$schema": "https://aka.ms/terminal-profiles-schema",
+    "defaultProfile": "{c00c05aa-6f12-4d1e-9a41-0f0e6e6f5e01}",
+    "copyFormatting": "none",
+    "copyOnSelect": false,
+    "initialCols": 130,
+    "initialRows": 36,
+    "theme": "Precision Forge",
+    "warning.confirmCloseAllTabs": false,
+    "profiles": {
+        "defaults": {
+            "colorScheme": "Precision Forge",
+            "font": { "face": "Hack Nerd Font Mono", "size": 14 },
+            "opacity": 92,
+            "useAcrylic": true,
+            "padding": "18, 14, 18, 14",
+            "cursorShape": "filledBox",
+            "bellStyle": "none",
+            "scrollbarState": "hidden",
+            "antialiasingMode": "grayscale"
+        },
+        "list": [
+            {
+                "guid": "{c00c05aa-6f12-4d1e-9a41-0f0e6e6f5e01}",
+                "name": "CookOS",
+                "commandline": "pwsh.exe -NoLogo",
+                "icon": "__ROOT__\\brand\\exports\\favicon.ico",
+                "startingDirectory": "%USERPROFILE%"
+            }
+        ]
+    },
+    "schemes": [
+        {
+            "name": "Precision Forge",
+            "background": "#101215",
+            "foreground": "#F1F3F5",
+            "cursorColor": "#E84438",
+            "selectionBackground": "#25344D",
+            "black": "#181B20",
+            "red": "#E84438",
+            "green": "#5FC295",
+            "yellow": "#F0B84A",
+            "blue": "#4F8DFF",
+            "purple": "#9B8AFF",
+            "cyan": "#68C7E8",
+            "white": "#F1F3F5",
+            "brightBlack": "#687382",
+            "brightRed": "#FF6B5F",
+            "brightGreen": "#8BDAB3",
+            "brightYellow": "#FFD27D",
+            "brightBlue": "#78AAFF",
+            "brightPurple": "#B8ABFF",
+            "brightCyan": "#92DBF5",
+            "brightWhite": "#FFFFFF"
+        }
+    ],
+    "themes": [
+        {
+            "name": "Precision Forge",
+            "tab": { "background": "#232830FF", "unfocusedBackground": "#101215FF", "showCloseButton": "hover" },
+            "tabRow": { "background": "#101215FF", "unfocusedBackground": "#101215FF" },
+            "window": { "applicationTheme": "dark", "useMica": false }
+        }
+    ],
+    "actions": [
+        { "id": "User.CookKey", "command": { "action": "sendInput", "input": "" } },
+        { "id": "User.SplitDown", "command": { "action": "sendInput", "input": "\u001b[24;8~" } }
+    ],
+    "keybindings": [
+        { "id": "User.CookKey", "keys": "f24" },
+        { "id": "User.SplitDown", "keys": "alt+shift+d" },
+        { "id": null, "keys": "alt+left" },
+        { "id": null, "keys": "alt+right" },
+        { "id": null, "keys": "alt+up" },
+        { "id": null, "keys": "alt+down" }
+    ]
+}

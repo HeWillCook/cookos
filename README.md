@@ -34,7 +34,7 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | Stove | Ubuntu development guest | Planned first remote target |
 | Oven | Public hosting guest | Planned |
 | Pantry | Private storage | Deferred |
-| Grill | Windows PC with an NVIDIA GPU, only sometimes on | Joined to Tailscale |
+| The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Set up, see [The Grill](#the-grill) |
 
 [HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up.
 
@@ -89,6 +89,40 @@ The [Stepped Steel wallpaper](counter/Stepped-Steel.png) (4K vector master at [b
 
 
 If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressing AeroSpace’s own menu item caused it to quit on launch. The launcher restores its visibility flag when needed and checks for a live connection. Leave the AeroSpace switch alone in Menu Bar settings. Stats shows CPU, memory and disk usage percentages in three mini widgets.
+
+## The Grill
+
+The Windows PC runs the same theme, keys and commands. Its files are in [grill](grill), and it reuses the Mac's Neovim, Yazi, Starship, Lazygit, eza and btop settings.
+
+| Counter | Grill |
+| --- | --- |
+| AeroSpace | GlazeWM |
+| Workspace Bar, Control Center, shortcut keyboard | CookBar, a native bar in [grill/bar](grill/bar) |
+| Ghostty, zsh, tmux | Windows Terminal, PowerShell 7, psmux |
+| Zen, Raycast, Obsidian, T3 Code | The same apps |
+| ncdu, btop | WizTree, btop4win |
+
+Open **CookOS** from Raycast or the Start menu, or run `cook start`. **Stop CookOS** or `cook stop` returns to plain Windows. It never starts at login. The Caps Lock keys above work the same, and Alt stands in for Option.
+
+### Two screens
+
+Workspaces 1, 3, 4, 5 and 9 live on the main screen. 2, 6, 7 and 8 live on the right one. Any number key jumps to the right screen by itself and the pointer follows. Each screen has its own bar, and the red block marks the one you are on.
+
+| Hold Caps Lock and press | Action |
+| --- | --- |
+| O | Go to the other screen |
+| Shift + O | Send the window to the other screen and follow it |
+| S | Swap what the two screens show |
+
+### Games
+
+CookBar checks for games and anti-cheat programs about once a second. When it finds one it closes itself, GlazeWM and Raycast, so nothing of CookOS is running while you play. `cook start` refuses until the game is closed. It installs no drivers and puts nothing inside other programs. The game list is in [Games.cs](grill/bar/Games.cs). There is a second or two of overlap at launch, and a game installed outside the usual Steam, Epic, Xbox and Riot folders can be missed. Run `cook stop` first when in doubt.
+
+Caps Lock is remapped to F24 by Windows itself through the Scancode Map in [admin.ps1](grill/admin.ps1), so it is not a normal Caps Lock anywhere, games included.
+
+### Install and undo
+
+From PowerShell 7 in the checkout, run `grill\cook.ps1 setup`. Windows asks once for permission, for the Caps Lock change and two installs. Restart afterward. `cook setup --check` verifies it and `cook setup --undo` puts the earlier settings back. The profile and links point at this checkout, so keep it on a branch that has the `grill` folder.
 
 ## Project sessions
 
