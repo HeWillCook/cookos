@@ -1,4 +1,8 @@
 vim.g.mapleader, vim.g.maplocalleader = ' ', ' '
+-- No plugin here needs a script host, and probing for Python slows startup.
+for _, host in ipairs({ 'python3', 'ruby', 'perl', 'node' }) do
+  vim.g['loaded_' .. host .. '_provider'] = 0
+end
 local o = vim.opt
 o.number, o.relativenumber, o.termguicolors = true, true, true
 o.tabstop, o.shiftwidth, o.expandtab = 4, 4, true
@@ -9,10 +13,43 @@ o.signcolumn, o.updatetime, o.timeoutlen = 'yes', 250, 450
 o.clipboard, o.guicursor = 'unnamedplus', 'a:block'
 o.laststatus = 3
 o.statusline = '  %f %m%r %= %y   %l:%c  '
+o.cursorline, o.cursorlineopt = true, 'number'
+vim.api.nvim_create_autocmd('TextYankPost', {
+  desc = 'Flash the text that was just yanked',
+  callback = function()
+    vim.hl.on_yank({ timeout = 200 })
+  end,
+})
+vim.api.nvim_create_autocmd('BufReadPost', {
+  desc = 'Reopen a file where you left it',
+  callback = function(ev)
+    local line = vim.api.nvim_buf_get_mark(ev.buf, '"')[1]
+    if vim.bo[ev.buf].filetype ~= 'gitcommit' and line > 0 and line <= vim.api.nvim_buf_line_count(ev.buf) then
+      vim.cmd('normal! g`"')
+    end
+  end,
+})
 vim.api.nvim_create_autocmd('FileType', {
   callback = function(ev)
-    pcall(vim.treesitter.start, ev.buf)
+    if pcall(vim.treesitter.start, ev.buf) then
+      -- Indent scripts use syntax groups to skip brackets and ':' in strings
+      -- and comments. Tree-sitter turns those off unless we turn them back on.
+      vim.bo[ev.buf].syntax = 'ON'
+    end
   end,
+})
+-- PEP 8 and Black use one level inside brackets, not two.
+vim.g.python_indent = {
+  open_paren = 'shiftwidth()',
+  nested_paren = 'shiftwidth()',
+  closed_paren_align_last_line = false,
+}
+-- Show error text: in full under the cursor line, briefly at the end of others.
+vim.diagnostic.config({
+  severity_sort = true,
+  virtual_text = { current_line = false },
+  virtual_lines = { current_line = true },
+  float = { border = 'rounded', source = true },
 })
 -- Check disk when returning from T3. Never reload a modified buffer.
 vim.api.nvim_create_autocmd({ 'FocusGained', 'BufEnter', 'TermLeave' }, {
@@ -49,9 +86,9 @@ require('lazy').setup({
         flavour = 'mocha',
         transparent_background = true,
         custom_highlights = {
-          String = { fg = '#9bb4ce' },
           Type = { fg = '#68c7e8' },
           LineNr = { fg = '#616b7a' },
+          CursorLineNr = { fg = '#b8abff', bold = true },
         },
         color_overrides = {
           mocha = {
@@ -112,7 +149,33 @@ require('lazy').setup({
   { 'windwp/nvim-autopairs', opts = {} },
   { 'mason-org/mason.nvim', opts = {} },
   'neovim/nvim-lspconfig',
-  { 'saghen/blink.cmp', version = '1.*', opts = { keymap = { preset = 'enter' } } },
+  {
+    'saghen/blink.cmp',
+    version = '1.*',
+    opts = {
+      keymap = {
+        preset = 'enter',
+        -- Enter fills in the highlighted suggestion. If you already typed all
+        -- of it (None, pass, a variable), Enter makes a new line.
+        ['<CR>'] = {
+          function(cmp)
+            local item = cmp.get_selected_item()
+            local col = vim.api.nvim_win_get_cursor(0)[2]
+            local typed = vim.api.nvim_get_current_line():sub(1, col):match('[%w_]+$')
+            local kinds = vim.lsp.protocol.CompletionItemKind
+            local plain = { kinds.Text, kinds.Field, kinds.Variable, kinds.Property, kinds.Keyword, kinds.Constant }
+            if item and item.label == typed and vim.tbl_contains(plain, item.kind) then
+              return
+            end
+            return cmp.accept()
+          end,
+          'fallback',
+        },
+      },
+      completion = { documentation = { auto_show = true, auto_show_delay_ms = 250 } },
+      signature = { enabled = true },
+    },
+  },
   {
     'stevearc/conform.nvim',
     opts = {
@@ -146,6 +209,15 @@ require('lazy').setup({
   },
 }, { change_detection = { notify = false }, install = { missing = false } })
 vim.lsp.config('*', { capabilities = require('blink.cmp').get_lsp_capabilities() })
+-- Resolve imports from the project's virtual environment when it has one.
+vim.lsp.config('pyright', {
+  before_init = function(_, config)
+    local python = config.root_dir and config.root_dir .. '/.venv/bin/python'
+    if python and vim.fn.executable(python) == 1 then
+      config.settings.python = vim.tbl_extend('force', config.settings.python or {}, { pythonPath = python })
+    end
+  end,
+})
 vim.lsp.enable({ 'clangd', 'gopls', 'pyright', 'rust_analyzer', 'html', 'ts_ls', 'lua_ls' })
 local roslyn = vim.fn.expand('~/.dotnet/tools/roslyn-language-server')
 if vim.fn.executable(roslyn) == 1 then

@@ -224,9 +224,12 @@ The Mac links its Neovim config to [terminal/nvim](terminal/nvim). Start `nvim` 
 | Task | Keys |
 | --- | --- |
 | Reveal the current file in Neo-tree or close the focused tree | Space j |
-| Search files, project text, or the word under the cursor | Space sf / sg / sw |
+| Search files, project text, or the word under the cursor | Space sf or ff / sg or fg / sw |
 | List open buffers or diagnostics | Space Space / Space sd |
 | Pin a file, manage pins, jump to a pin | Space a / e / 1–4 |
+| Previous or next buffer, save | Shift+H / Shift+L / Ctrl+S |
+| Accept a suggestion, move through suggestions | Enter / Ctrl+N and Ctrl+P |
+| Describe the error on this line, jump between errors | Space cd / ]d and [d |
 | Review changed files, preview a hunk, diff against HEAD | Space gs / gp / gd |
 | Next or previous unstaged change | ]h / [h |
 | Definition, rename, code action | gd / Space cr / Space ca |
