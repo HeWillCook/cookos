@@ -126,8 +126,8 @@ class Jobs(Base):
 import importlib.machinery, importlib.util, pathlib, sys
 loader = importlib.machinery.SourceFileLoader('g', {str(ROOT / 'bin/cook-grill')!r})
 g = importlib.util.module_from_spec(importlib.util.spec_from_loader('g', loader)); loader.exec_module(g)
-g.JOBS = pathlib.Path({str(self.app.grill.JOBS)!r}); g.SSH = ['sh', '-c', 'echo 40%\\\\|; exec sleep 30', 'sh']
-g.gpu = lambda: ('GPU', 0, 1, 0); g.send = lambda *a: None
+g.JOBS = pathlib.Path({str(self.app.grill.JOBS)!r}); g.BATCH_SSH = ['sh', '-c', 'printf R; echo 40%\\\\|; exec sleep 30', 'sh']
+g.check = g.send = g.tell = lambda *a, **k: None
 sys.exit(g.main(['run', 'python', 'x.py']))"""
         proc = subprocess.Popen([sys.executable, '-B', '-c', script], cwd=self.home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(proc.kill)
