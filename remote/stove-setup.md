@@ -21,7 +21,7 @@ Checklist for connecting **The Counter** (MacBook) to **The Kitchen** (Beelink P
 
 ## 3. Create Stove (Ubuntu dev guest)
 
-1. Provision an Ubuntu LTS VM in Proxmox (named `stove`) with a non-root user.
+1. Provision an Ubuntu LTS VM in Proxmox (named `stove`) with 16 GB of memory, a 200 GB disk and a non-root user. [HOUSE-RULES.md](../HOUSE-RULES.md#the-machines) has the sizes for every VM.
 2. Add the contents of `~/.ssh/cook_stove_ed25519.pub` to `~/.ssh/authorized_keys` for that user and disable SSH password authentication once key login works.
 3. Install Tailscale inside Stove (`tailscale up`) and note its Tailscale name/IP.
 4. Record Stove's SSH host key fingerprint from the VM console:
@@ -49,7 +49,7 @@ cook doctor
 ## 6. School, Docker, and visual GUIs on Stove (optional right after base bring-up)
 
 - **Docker Engine (native x86_64 for GT classes):** install Docker Engine on Stove and add your user to the `docker` group. Access running web apps or Jupyter notebooks from Zen on your MacBook via `http://stove:<port>` over Tailscale.
-- **Syncthing (offline-first school files):** install Syncthing on The Counter and Stove/Pantry over Tailscale to mirror `~/School` automatically while keeping full offline copies on your MacBook.
+- **Syncthing (offline-first school files):** install Syncthing on The Counter, Stove and Pantry over Tailscale to mirror `~/School` while keeping full offline copies on your MacBook. Pantry is the always-on hub. Ignore every `code/` folder on each machine, because Git handles those.
 - **The Pass web GUIs (in Zen on Workspace 2):**
   - **Proxmox Web UI** (`https://kitchen:8006`) for VM snapshots before risky agent experiments.
   - **Beszel** for lightweight CPU/RAM/disk/container graphs across Kitchen + Stove.

@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Find, borrow and put away files between this machine and Pantry.
+
+Pantry is any folder this machine can reach, usually a mounted share. Paths
+match on both sides: Pantry's School/2026-fall/CS-3210 is ~/School/2026-fall/CS-3210.
+Nothing here erases a file. Replaced Pantry files go to .versions, and local
+copies go to the Trash.
+"""
+import argparse, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, time, unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HOME = Path(os.path.realpath(Path.home()))
+CONFIG = HOME / '.config/cookos/pantry'
+STATE = HOME / '.local/state/cookos/pantry'
+ROOT = Path(os.path.realpath(__file__)).parent.parent
+MARK = '.pantry'
+HOMES = ('School', 'Developer', 'Documents')          # come back to the same place
+BOX = 'Documents/To Pantry'                           # boxed up, waiting for Pantry
+BORROWED = 'Downloads/From Pantry'                    # everything else lands here
+HIDDEN = {'.versions', MARK, '.DS_Store', '.Trashes', '.Spotlight-V100', '.fseventsd'}
+
+
+class Stop(Exception):
+    pass
+
+
+def size(n):
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1000:
+            return f'{n:.0f} {unit}'
+        n /= 1000
+    return f'{n:.1f} TB'
+
+
+def nfc(text):
+    return unicodedata.normalize('NFC', str(text))
+
+
+def pantry():
+    if not CONFIG.exists():
+        raise Stop('Pantry is not set up here. Once it is mounted, run: cook pantry <folder>')
+    root = Path(CONFIG.read_text().strip())
+    # An unmounted share can leave an empty folder behind. Never write into that.
+    if not (root / MARK).is_file():
+        raise Stop(f'Pantry is not reachable at {root}. Connect it and try again.')
+    return root
+
+
+def load(name, default):
+    try:
+        return json.loads((STATE / name).read_text())
+    except FileNotFoundError:
+        return default
+
+
+def save(name, data):
+    STATE.mkdir(parents=True, exist_ok=True)
+    part = STATE / (name + '.part')
+    part.write_text(json.dumps(data, ensure_ascii=False))
+    os.replace(part, STATE / name)
+
+
+def to_shelf(local):
+    """~/School/x -> School/x"""
+    try:
+        rel = local.relative_to(HOME)
+    except ValueError:
+        raise Stop(f'{local} is outside your home folder.')
+    for prefix in (BOX, BORROWED):
+        if rel.is_relative_to(prefix):
+            rel = rel.relative_to(prefix)
+            if not rel.parts:
+                raise Stop('Put away the folders inside it one at a time.')
+            return rel
+    if rel.parts and rel.parts[0] in HOMES and len(rel.parts) > 1:
+        return rel
+    raise Stop(f'Only things inside {", ".join("~/" + h for h in HOMES)} can be put away. For anything else, add --as <path in Pantry>.')
+
+
+def to_local(shelf):
+    return HOME / shelf if shelf.parts[0] in HOMES and len(shelf.parts) > 1 else HOME / BORROWED / shelf
+
+
+def clean_shelf(text):
+    path = Path(nfc(text))
+    if path.is_absolute() or not path.parts or '..' in path.parts or path.parts[0] in HIDDEN:
+        raise Stop(f'Not a path inside Pantry: {text}')
+    return path
+
+
+def generated(parent, name, siblings):
+    """True only for folders a command can rebuild. When unsure, keep the folder."""
+    path = os.path.join(parent, name)
+    if os.path.islink(path):
+        return False
+    known = (name in ('__pycache__', '.pytest_cache', '.gradle')
+             or name in ('node_modules', '.next') and 'package.json' in siblings
+             or name in ('.venv', 'venv') and os.path.isfile(os.path.join(path, 'pyvenv.cfg'))
+             or name == 'target' and 'Cargo.toml' in siblings
+             or name == 'build' and bool({'build.gradle', 'build.gradle.kts'} & set(siblings)))
+    if not known:
+        return False
+    # Some projects commit their build output. That makes it theirs, not ours to drop.
+    tracked = subprocess.run(['git', '-C', parent, 'ls-files', '--', name], capture_output=True)
+    return not tracked.stdout
+
+
+def scan(top, skip_generated=False):
+    """Return ({relative name: Path}, [folders], [skipped]) for a file or folder."""
+    files, dirs, skipped = {}, [], []
+    if top.is_symlink() or not top.is_dir():
+        return {'': top}, dirs, skipped
+
+    def fail(error):
+        raise error
+    for parent, names, leaves in os.walk(top, onerror=fail):
+        for name in sorted(names):
+            path = Path(parent, name)
+            if name in HIDDEN or (skip_generated and '.git' not in path.parts and generated(parent, name, leaves)):
+                names.remove(name)
+                if name not in HIDDEN:
+                    skipped.append(str(path.relative_to(top)))
+            elif path.is_symlink():
+                names.remove(name)
+                files[nfc(path.relative_to(top))] = path
+            else:
+                dirs.append(nfc(path.relative_to(top)))
+        for name in leaves:
+            if name not in HIDDEN and not name.startswith('.cook-part-'):
+                path = Path(parent, name)
+                files[nfc(path.relative_to(top))] = path
+    return files, dirs, skipped
+
+
+def fingerprint(path):
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        return 'link:' + os.readlink(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise Stop(f'{path} is not a normal file.')
+    digest = hashlib.sha256()
+    with open(path, 'rb') as source:
+        for block in iter(lambda: source.read(1 << 20), b''):
+            digest.update(block)
+    return ('x:' if info.st_mode & 0o100 else 'f:') + digest.hexdigest()
+
+
+def fingerprints(files):
+    with ThreadPoolExecutor(4) as pool:
+        return dict(zip(files, pool.map(fingerprint, files.values())))
+
+
+def stamp(path):
+    info = os.lstat(path)
+    return info.st_size, info.st_mtime_ns
+
+
+def copy(source, target, expected):
+    """Write beside the target, check it, then swap it in."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name('.cook-part-' + hashlib.sha1(target.name.encode()).hexdigest()[:12])
+    try:
+        if part.is_symlink() or part.exists():
+            part.unlink()
+        if source.is_symlink():
+            os.symlink(os.readlink(source), part)
+        else:
+            shutil.copy2(source, part)
+            with open(part, 'rb') as written:
+                os.fsync(written.fileno())
+        if fingerprint(part) != expected:
+            raise Stop(f'{target.name} did not copy correctly. Nothing was removed.')
+        os.replace(part, target)
+    finally:
+        if part.is_symlink() or part.exists():
+            part.unlink()
+
+
+def need_room(where, sources):
+    while not where.exists():
+        where = where.parent
+    need = sum(os.lstat(p).st_size for p in sources)
+    free = shutil.disk_usage(where).free
+    if need > free * 0.95:
+        raise Stop(f'Not enough room: this needs {size(need)} and {size(free)} is free.')
+    return need
+
+
+def key(shelf, name):
+    return str(shelf / name) if name else str(shelf)
+
+
+def in_git(name):
+    """The .git folder a file belongs to, or ''."""
+    parts = Path(name).parts
+    return '/'.join(parts[:parts.index('.git') + 1]) if '.git' in parts[:-1] else ''
+
+
+def store(args):
+    root = pantry()
+    given = Path(args.path).expanduser()
+    if not given.is_symlink() and not given.exists():
+        raise Stop(f'Not found: {args.path}')
+    local = Path(os.path.realpath(given.parent)) / given.name if given.name not in ('', '.', '..') else Path(os.path.realpath(given))
+    if local.is_symlink():
+        raise Stop(f'{args.path} is a shortcut. Put away the real folder instead.')
+    shelf = clean_shelf(args.shelf) if args.shelf else to_shelf(local)
+    if local == HOME or local in HOME.parents or local.parent == HOME:
+        raise Stop('That is a whole home. Pick something inside it.')
+    if ROOT == local or local in ROOT.parents:
+        raise Stop('That holds the CookOS you are running.')
+    if local == root or local in root.parents or root in local.parents:
+        raise Stop('That is Pantry itself.')
+    check_worktrees(local)
+
+    print(f'Checking {local.name}...', flush=True)
+    files, dirs, skipped = scan(local, skip_generated=True)
+    before = {n: stamp(p) for n, p in files.items()}
+    here = fingerprints(files)
+    target = root / shelf
+    if target.exists() and target.is_dir() != local.is_dir():
+        raise Stop(f'Pantry already has a different kind of item at {shelf}.')
+    there_files = scan(target)[0] if target.exists() or target.is_symlink() else {}
+    there = fingerprints({n: p for n, p in there_files.items() if n in files})
+    base = load('base.json', {})
+
+    send, newer, clash, retired = [], [], [], []
+    for name, mine in here.items():
+        theirs, last = there.get(name), base.get(key(shelf, name))
+        if theirs is None and last == mine and in_git(name):
+            newer.append(name)                        # Pantry's repo tidied this away
+        elif theirs is None or (theirs != mine and last == theirs):
+            send.append(name)
+        elif theirs != mine:
+            (newer if last == mine else clash).append(name)
+    # A repo is one thing. A leftover ref or object from the other side can bring
+    # back an old branch, so match its files exactly instead of merging them.
+    repos = {in_git(n) for n in here if in_git(n)}
+    for name, path in there_files.items():
+        if name not in here and in_git(name) in repos:
+            (retired if base.get(key(shelf, name)) == fingerprint(path) else newer).append(name)
+    if newer and (retired or any(base.get(key(shelf, n)) != here[n] for n in send)):
+        clash += newer
+    if clash:
+        listed = '\n'.join('  ' + (n or local.name) for n in clash[:8])
+        more = f'\n  and {len(clash) - 8} more' if len(clash) > 8 else ''
+        raise Stop(f'Both copies changed, so nothing was touched:\n{listed}{more}\n'
+                   f'Compare them, or keep both with --as <another path>.')
+    need = need_room(target, [files[n] for n in send])
+
+    if args.dry_run:
+        print(f'Would copy {len(send)} files ({size(need)}) to Pantry/{shelf}, then move {local} to the Trash.')
+        for name in skipped:
+            print(f'  would skip {name}')
+        return
+    archive = root / '.versions' / time.strftime('%Y-%m-%d-%H%M%S') / shelf
+    if local.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        for name in dirs:
+            (target / name).mkdir(parents=True, exist_ok=True)
+    for name in send:
+        goal = there_files.get(name, target / name if name else target)
+        if name in there:
+            old = archive / name if name else archive
+            old.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(goal, old, follow_symlinks=False)
+        copy(files[name], goal, here[name])
+
+    for name in retired:
+        old = archive / name
+        old.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(there_files[name], old)
+        base.pop(key(shelf, name), None)
+
+    # Read Pantry's copy back before letting go of ours.
+    final_files = scan(target)[0]
+    final = fingerprints({n: p for n, p in final_files.items() if n in here})
+    wrong = [n for n in here if final.get(n) != here[n] and n not in newer]
+    if wrong:
+        raise Stop(f'{len(wrong)} files do not match in Pantry. Your copy is untouched.')
+    base.update({key(shelf, n): final[n] for n in here if n in final})
+    save('base.json', base)
+    remember(root, shelf)
+    print(f'Stored {len(here)} files in Pantry/{shelf} ({len(send)} copied, all checked).')
+    if newer:
+        print(f'Pantry had newer versions of {len(newer)} files and kept them.')
+    if skipped:
+        print(f'Left out {len(skipped)} generated folders that a command can rebuild.')
+    if args.keep:
+        print('Your copy is still here.')
+        return
+    again = scan(local, skip_generated=True)[0]
+    if {n: stamp(p) for n, p in again.items()} != before:
+        raise Stop('Something changed while copying, so your copy stays here. Run it again.')
+    trash = shutil.which('trash')
+    if not trash:
+        print('No trash command on this machine, so your copy is still here.')
+        return
+    if subprocess.run([trash, str(local)]).returncode:
+        raise Stop('Pantry has everything, but the Trash refused your copy, so it is still here.')
+    print('Moved your copy to the Trash. Empty it after the next backup.')
+
+
+def check_worktrees(local):
+    """Moving a repo with linked worktrees would break them."""
+    for parent, names, leaves in os.walk(local):
+        if '.git' in leaves:
+            text = Path(parent, '.git').read_text(errors='replace')
+            if '/worktrees/' in text:
+                raise Stop(f'{parent} is a linked Git worktree. Remove it with git worktree remove first.')
+        if '.git' in names:
+            linked = Path(parent, '.git/worktrees')
+            if linked.is_dir() and any(linked.iterdir()):
+                raise Stop(f'{parent} still has linked worktrees. Remove those with git worktree remove first.')
+        names[:] = [n for n in names if n not in ('.git', 'node_modules', '.venv', 'venv')]
+
+
+def get(args):
+    root = pantry()
+    shelf = clean_shelf(args.path)
+    source = root / shelf
+    if not source.exists() and not source.is_symlink():
+        raise Stop(f'Pantry has nothing at {shelf}.')
+    bring(root, shelf)
+
+
+def bring(root, shelf):
+    source, local = root / shelf, to_local(shelf)
+    files, dirs, _ = scan(source)
+    print(f'Checking {shelf}...', flush=True)
+    there = fingerprints(files)
+    if local.is_symlink() or (local.exists() and local.is_dir() != source.is_dir()):
+        raise Stop(f'Something else is already at {local}.')
+    mine_files = scan(local)[0] if local.exists() else {}
+    mine = fingerprints({n: p for n, p in mine_files.items() if n in files})
+    clash = [n for n in mine if mine[n] != there[n]]
+    if clash:
+        listed = '\n'.join('  ' + (n or shelf.name) for n in clash[:8])
+        raise Stop(f'This machine has different versions of {len(clash)} files, so nothing was touched:\n{listed}\n'
+                   f'Run cook store on {local} first.')
+    want = [n for n in files if n not in mine]
+    if any(in_git(n) and (local / in_git(n)).exists() for n in want):
+        raise Stop(f'{local} already has a repo with different history. Nothing was touched.\nRun cook store on it first.')
+    need = need_room(local, [files[n] for n in want])
+    if source.is_dir():
+        local.mkdir(parents=True, exist_ok=True)
+        for name in dirs:
+            (local / name).mkdir(parents=True, exist_ok=True)
+    for name in want:
+        copy(files[name], local / name if name else local, there[name])
+    base = load('base.json', {})
+    base.update({key(shelf, n): v for n, v in there.items()})
+    save('base.json', base)
+    print(f'{local}\n{len(want)} files copied ({size(need)}). Pantry keeps the original.')
+
+
+def listing(root, below=Path()):
+    """[kind, bytes, path] for everything a person would look for."""
+    rows, top = [], root / below
+    if not top.is_dir():
+        return [['f', os.lstat(top).st_size, nfc(below)]]
+    if below.parts:
+        rows.append(['d', 0, nfc(below)])
+    for parent, names, leaves in os.walk(top):
+        names[:] = sorted(n for n in names if n not in HIDDEN and n != '.git')
+        rel = Path(parent).relative_to(root)
+        rows += [['d', 0, nfc(rel / n)] for n in names]
+        for name in leaves:
+            if name not in HIDDEN and not name.startswith('.cook-part-'):
+                rows.append(['f', os.lstat(os.path.join(parent, name)).st_size, nfc(rel / name)])
+    return [r for r in rows if '\n' not in r[2]]
+
+
+def remember(root, shelf):
+    index = load('index.json', None)
+    if index is None:
+        return
+    inside = str(shelf) + '/'
+    parents = {str(p) for p in shelf.parents if p.parts}
+    index['rows'] = [r for r in index['rows'] if r[2] != str(shelf) and not r[2].startswith(inside) and r[2] not in parents]
+    index['rows'] += [['d', 0, p] for p in parents] + listing(root, shelf)
+    save('index.json', index)
+
+
+def find(args):
+    index, root, note = load('index.json', None), None, ''
+    try:
+        root = pantry()
+    except Stop as reason:
+        if index is None:
+            raise
+        note = f'Pantry is offline. This list is from {time.strftime("%b %d, %H:%M", time.localtime(index["time"]))}.'
+        if args.refresh:
+            raise reason
+    if root and (args.refresh or index is None or time.time() - index['time'] > 86400):
+        print('Updating the Pantry list...', file=sys.stderr, flush=True)
+        index = {'time': time.time(), 'rows': listing(root)}
+        save('index.json', index)
+    words = [nfc(w).lower() for w in args.words]
+    rows = sorted((r for r in index['rows'] if all(w in r[2].lower() for w in words)), key=lambda r: r[2].lower())
+    if args.json:
+        print(json.dumps([{'path': p, 'kind': 'folder' if k == 'd' else 'file', 'bytes': None if k == 'd' else b,
+                           'here': to_local(Path(p)).exists()} for k, b, p in rows], ensure_ascii=False))
+        return
+    if note:
+        print(note, file=sys.stderr)
+    if not rows:
+        raise Stop('Nothing in Pantry matches that.')
+    if args.list or not sys.stdin.isatty() or not sys.stdout.isatty() or not shutil.which('fzf'):
+        for kind, count, path in rows:
+            print(f'{"folder" if kind == "d" else size(count):>8}  {path}{"/" if kind == "d" else ""}')
+        return
+    env = dict(os.environ, FZF_DEFAULT_OPTS_FILE=str(ROOT / 'terminal/forge/fzfrc'))
+    env.pop('FZF_DEFAULT_OPTS', None)
+    lines = '\n'.join(f'{"folder" if k == "d" else size(b):>8}\t{p}' for k, b, p in rows)
+    header = note or 'Enter brings it here. Pantry keeps the original.'
+    picked = subprocess.run(['fzf', '--no-multi', '--delimiter=\t', '--nth=2', '--prompt=Pantry › ', '--header=' + header],
+                            input=lines, stdout=subprocess.PIPE, text=True, env=env)
+    if picked.returncode in (1, 130):
+        return
+    if picked.returncode:
+        raise Stop('fzf could not open the list.')
+    if not root:
+        raise Stop('Pantry is offline, so it cannot be copied yet.')
+    bring(root, Path(picked.stdout.rstrip('\n').split('\t', 1)[1]))
+
+
+def git(path, *command):
+    return subprocess.run(['git', '-C', str(path), *command], capture_output=True, text=True).stdout.strip()
+
+
+def look(path):
+    """Describe one thing on the counter."""
+    used = subprocess.run(['du', '-sk', str(path)], capture_output=True, text=True).stdout.split('\t')[0]
+    row = {'path': '~/' + str(path.relative_to(HOME)), 'bytes': int(used or 0) * 1024, 'safe': False}
+    if (path / '.git').exists():
+        changes = len(git(path, 'status', '--porcelain').splitlines())
+        remote = git(path, 'remote')
+        ahead = int(git(path, 'rev-list', '--count', '--branches', '--not', '--remotes') or 0)
+        stashes = len(git(path, 'stash', 'list').splitlines())
+        notes = [f'{n} {word}{"s" if n != 1 else ""}' for n, word in
+                 ((changes, 'uncommitted file'), (ahead, 'unpushed commit'), (stashes, 'stash')) if n]
+        if not remote:
+            notes.insert(0, 'no remote')
+        row.update(safe=not notes, state=', '.join(notes) or 'on ' + ('GitHub' if 'github' in git(path, 'remote', '-v') else 'its remote'))
+        row['used'] = int(git(path, 'log', '-1', '--format=%ct') or os.lstat(path).st_mtime)
+        if changes:
+            row['used'] = max(row['used'], int(newest(path)))
+        return row
+    row['used'] = int(newest(path))
+    shelf = to_shelf(path)
+    base = load('base.json', {})
+    files = scan(path, skip_generated=True)[0]
+    known = [n for n in files if key(shelf, n) in base]
+    if not known:
+        row['state'] = 'only here'
+    elif len(known) == len(files) and all(base[key(shelf, n)] == v for n, v in fingerprints(files).items()):
+        row.update(safe=True, state='in Pantry')
+    else:
+        row['state'] = 'changed since Pantry'
+    return row
+
+
+def newest(path):
+    latest = os.lstat(path).st_mtime if not path.is_dir() else 0
+    for parent, names, leaves in os.walk(path):
+        names[:] = [n for n in names if n not in ('.git', 'node_modules', '.venv', 'venv', 'target', '.next', 'build')]
+        for name in leaves:
+            if name != '.DS_Store':
+                latest = max(latest, os.lstat(os.path.join(parent, name)).st_mtime)
+    return latest or os.lstat(path).st_mtime
+
+
+def counter(args):
+    places = [p for pattern in ('Developer/*', 'School/*/*', BORROWED + '/*') for p in HOME.glob(pattern)
+              if not p.is_symlink() and not p.name.startswith('.')]
+    with ThreadPoolExecutor(6) as pool:
+        rows = sorted(pool.map(look, places), key=lambda r: -r['bytes'])
+    disk = shutil.disk_usage(HOME)
+    if args.json:
+        print(json.dumps({'free': disk.free, 'items': rows}))
+        return
+    print(f'The Counter  /  {len(rows)} things out, {size(sum(r["bytes"] for r in rows))}  /  {size(disk.free)} free\n')
+    wide = max([len(r['path']) for r in rows] + [4])
+    now = time.time()
+    for r in rows:
+        days = int((now - r['used']) / 86400)
+        ago = 'today' if days < 1 else f'{days}d ago'
+        print(f'  {"✓" if r["safe"] else "•"} {r["path"]:<{wide}}  {size(r["bytes"]):>7}  {ago:>8}  {r["state"]}')
+    print('\n✓ is saved somewhere else too. • has something that exists only on this machine.')
+
+
+def setup(args):
+    if not args.path:
+        root = pantry()
+        use = shutil.disk_usage(root)
+        print(f'Pantry  {root}\n{size(use.used)} used, {size(use.free)} free')
+        return
+    root = Path(os.path.realpath(Path(args.path).expanduser()))
+    if not root.is_dir():
+        raise Stop(f'Not a folder: {args.path}')
+    if '\n' in str(root) or root == HOME or root in HOME.parents:
+        raise Stop('Choose a folder made for Pantry.')
+    if not (root / MARK).exists():
+        if any(p.name not in HIDDEN for p in root.iterdir()) and not args.adopt:
+            raise Stop('That folder already has things in it. Add --adopt if it really is Pantry.')
+        (root / MARK).write_text('CookOS Pantry. Keep this file: it proves the share is mounted.\n')
+    previous = CONFIG.read_text().strip() if CONFIG.exists() else None
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(str(root) + '\n')
+    if previous != str(root):
+        for name in ('index.json', 'base.json'):      # they described the old one
+            if (STATE / name).exists():
+                (STATE / name).unlink()
+    print(f'Pantry is {root}')
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='cook')
+    commands = parser.add_subparsers(dest='command', required=True)
+    p = commands.add_parser('find', help='search Pantry and bring something here')
+    p.add_argument('words', nargs='*')
+    p.add_argument('--list', action='store_true', help='print matches instead of opening the picker')
+    p.add_argument('--json', action='store_true')
+    p.add_argument('--refresh', action='store_true', help='reread Pantry first')
+    p.set_defaults(run=find)
+    p = commands.add_parser('get', help='bring one path here')
+    p.add_argument('path', help='path inside Pantry')
+    p.set_defaults(run=get)
+    p = commands.add_parser('store', help='put a file or folder away in Pantry')
+    p.add_argument('path')
+    p.add_argument('--as', dest='shelf', metavar='PATH', help='where it goes inside Pantry')
+    p.add_argument('--keep', action='store_true', help='leave the copy here too')
+    p.add_argument('--dry-run', action='store_true')
+    p.set_defaults(run=store)
+    p = commands.add_parser('counter', help='show what is out on this machine')
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(run=counter)
+    p = commands.add_parser('pantry', help='show Pantry, or set where it is')
+    p.add_argument('path', nargs='?')
+    p.add_argument('--adopt', action='store_true')
+    p.set_defaults(run=setup)
+    args = parser.parse_args()
+    lock = None
+    if args.command in ('get', 'store', 'find', 'pantry'):
+        STATE.mkdir(parents=True, exist_ok=True)
+        lock = open(STATE / 'lock', 'w')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Stop('Another Pantry command is running.')
+    args.run(args)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Stop as reason:
+        print(reason, file=sys.stderr)
+        sys.exit(1)
+    except OSError as error:
+        print(f'{error}\nNothing here was removed.', file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print('\nStopped. Nothing here was removed.', file=sys.stderr)
+        sys.exit(130)

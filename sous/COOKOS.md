@@ -2,6 +2,8 @@
 
 Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online.
 
+Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives.
+
 ## Machine map
 
 | Name | Role | Architecture | What belongs here |
@@ -10,8 +12,8 @@ Short operating manual for AI coding agents (**Sous**) working in Will Cook's Co
 | **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
 | **Stove** | Ubuntu LTS dev VM | Linux x86_64 | Docker containers, Linux/x86_64 class builds (e.g., xv6, C/C++, databases), heavy agent worktrees, overnight runs |
 | **Oven** | Public hosting guest | Linux x86_64 | Deployed web apps and services |
-| **Pantry** | Private storage | Linux x86_64 | Large datasets, archives, synced school files (Syncthing / SMB) |
-| **Freezer** | Backups | Proxmox / off-box | Automated VM snapshots and storage backups |
+| **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
+| **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
 
 Unrelated projects/vaults: **Brain** and the old iCloud vault named **The Kitchen** are separate — leave them untouched unless explicitly asked.
 
@@ -20,7 +22,7 @@ Unrelated projects/vaults: **Brain** and the old iCloud vault named **The Kitche
 Mirror the same paths on both The Counter and Stove:
 
 - `~/Developer/<project>` — active code checkouts (including `~/Developer/cookos`)
-- `~/School/<term>/<course>` — coursework notes, PDFs, and class repos (local-first; synced via Syncthing once Stove/Pantry are online)
+- `~/School/<term>/<course>` — `work/` for assignments (synced via Syncthing once Pantry is online) and `code/` for class repos (Git only). Slides, readings and notes belong in Brain.
 - `~/.ssh/config.d/` — local-only SSH host configs (never commit to Git)
 
 ## Non-interactive CLI contract for agents
@@ -30,6 +32,9 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
+- `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
+- `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
+- `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
 ## Hygiene and safety rules

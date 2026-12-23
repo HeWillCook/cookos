@@ -35,6 +35,8 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | Oven | Public hosting guest | Planned |
 | Pantry | Private storage | Deferred |
 
+[HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up.
+
 These names describe roles. We have not renamed any computer. Brain stays independent. The existing vault named The Kitchen is unrelated.
 
 ## Next small extension
@@ -212,10 +214,25 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Storage `[folder]` | Open `cook storage` in Ghostty (defaults to `~`) |
 | Cook: Workspaces | Start or reload AeroSpace and Workspace Bar |
 | Cook: Voice | Start or stop a voice note and copy the audio file to clipboard |
+| Cook: Counter | Show what is out on this Mac |
+| Cook: Find in Pantry `[words]` | Open `cook find` in Ghostty |
 | Cook: Keys | Show `cook keys` shortcuts inside Raycast |
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 
 Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.
+
+## Pantry
+
+[bin/cook-pantry](bin/cook-pantry) keeps The Counter small. Pantry can be any folder this Mac can reach, such as a mounted share. Set it once with `cook pantry /Volumes/<share>/Library`.
+
+| Command | What it does |
+| --- | --- |
+| `cook counter` | Lists what is out in `~/Developer` and `~/School`, and whether it is saved anywhere else |
+| `cook find [words]` | Searches Pantry, even offline. Enter copies the choice to its usual place |
+| `cook get <path>` | Copies one Pantry path here without the picker |
+| `cook store <path>` | Copies to Pantry, checks every file, then moves the local copy to the Trash |
+
+`cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
 
 ## Remote prep (The Kitchen and Stove)
 

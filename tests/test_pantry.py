@@ -1,0 +1,248 @@
+"""Run: python3 tests/test_pantry.py   Uses a throwaway home and Pantry."""
+import json, os, shutil, subprocess, tempfile, unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parent.parent / 'bin/cook-pantry'
+
+
+class Pantry(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.home, self.shelf, self.bin = (self.tmp / n for n in ('home', 'pantry', 'bin'))
+        for d in (self.home, self.shelf, self.bin, self.tmp / 'trash'):
+            d.mkdir()
+        # A stand-in, so tests never reach the real Trash.
+        (self.bin / 'trash').write_text(f'#!/bin/sh\nrm -rf "{self.tmp}/trash/${{1##*/}}"; exec mv "$1" "{self.tmp}/trash/"\n')
+        (self.bin / 'trash').chmod(0o755)
+        self.course = self.home / 'School/2026-fall/CS-3210'
+        self.cook('pantry', self.shelf)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def cook(self, *args, ok=True):
+        env = dict(os.environ, HOME=str(self.home), PATH=f'{self.bin}:{os.environ["PATH"]}')
+        r = subprocess.run([str(TOOL), *map(str, args)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def write(self, name, text, base=None):
+        path = (base or self.course) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def repo(self, name):
+        path = self.home / 'Developer' / name
+        self.write('a.txt', 'a', path)
+        self.git(path, 'init', '-q', '-b', 'main')
+        self.git(path, 'add', '.')
+        self.git(path, 'commit', '-qm', 'one')
+        return path
+
+    def git(self, path, *args):
+        subprocess.run(['git', '-C', str(path), '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True, capture_output=True)
+
+    def test_round_trip(self):
+        self.write('work/é notes.md', 'hello')
+        self.write('run.sh', 'x').chmod(0o755)
+        (self.course / 'empty').mkdir()
+        os.symlink('run.sh', self.course / 'link')
+        self.cook('store', self.course)
+        self.assertFalse(self.course.exists())
+        self.assertTrue((self.tmp / 'trash/CS-3210/work/é notes.md').exists())
+        self.assertEqual((self.shelf / 'School/2026-fall/CS-3210/work/é notes.md').read_text(), 'hello')
+        self.cook('get', 'School/2026-fall/CS-3210')
+        self.assertEqual((self.course / 'work/é notes.md').read_text(), 'hello')
+        self.assertTrue(os.access(self.course / 'run.sh', os.X_OK))
+        self.assertEqual(os.readlink(self.course / 'link'), 'run.sh')
+        self.assertTrue((self.course / 'empty').is_dir())
+        self.assertTrue((self.shelf / 'School/2026-fall/CS-3210/run.sh').exists())
+
+    def test_edit_after_borrowing_keeps_the_old_version(self):
+        self.write('a.md', 'one')
+        self.cook('store', self.course)
+        self.cook('get', 'School/2026-fall/CS-3210')
+        self.write('a.md', 'two')
+        self.cook('store', self.course)
+        self.assertEqual((self.shelf / 'School/2026-fall/CS-3210/a.md').read_text(), 'two')
+        self.assertEqual([p.read_text() for p in (self.shelf / '.versions').rglob('a.md')], ['one'])
+
+    def test_both_changed_touches_nothing(self):
+        self.write('a.md', 'one')
+        self.cook('store', '--keep', self.course)
+        self.write('a.md', 'mine')
+        self.write('new.md', 'new')
+        self.write('a.md', 'theirs', self.shelf / 'School/2026-fall/CS-3210')
+        self.assertIn('Both copies changed', self.cook('store', self.course, ok=False))
+        self.assertEqual((self.course / 'a.md').read_text(), 'mine')
+        self.assertEqual((self.shelf / 'School/2026-fall/CS-3210/a.md').read_text(), 'theirs')
+        self.assertFalse((self.shelf / 'School/2026-fall/CS-3210/new.md').exists())
+        self.cook('get', 'School/2026-fall/CS-3210', ok=False)
+        self.assertEqual((self.course / 'a.md').read_text(), 'mine')
+
+    def test_unknown_existing_copy_is_a_conflict(self):
+        self.write('a.md', 'mine')
+        self.write('a.md', 'theirs', self.shelf / 'School/2026-fall/CS-3210')
+        self.cook('store', self.course, ok=False)
+        self.assertTrue(self.course.exists())
+
+    def test_newer_pantry_copy_wins_over_an_unchanged_one(self):
+        self.write('a.md', 'one')
+        self.cook('store', '--keep', self.course)
+        self.write('a.md', 'newer', self.shelf / 'School/2026-fall/CS-3210')
+        self.cook('store', self.course)
+        self.assertEqual((self.shelf / 'School/2026-fall/CS-3210/a.md').read_text(), 'newer')
+
+    def test_deleting_here_never_deletes_in_pantry(self):
+        self.write('a.md', 'one')
+        self.write('b.md', 'two')
+        self.cook('store', '--keep', self.course)
+        (self.course / 'b.md').unlink()
+        self.cook('store', self.course)
+        self.assertTrue((self.shelf / 'School/2026-fall/CS-3210/b.md').exists())
+
+    def test_unmounted_pantry_is_never_written(self):
+        self.write('a.md', 'one')
+        (self.shelf / '.pantry').unlink()
+        self.assertIn('not reachable', self.cook('store', self.course, ok=False))
+        self.assertEqual(list(self.shelf.iterdir()), [])
+        self.assertTrue(self.course.exists())
+
+    def test_generated_folders_are_skipped_unless_committed(self):
+        repo = self.repo('app')
+        self.write('package.json', '{}', repo)
+        self.write('node_modules/x/i.js', 'junk', repo)
+        self.write('build/mine.txt', 'not generated: no gradle file here', repo)
+        self.cook('store', '--keep', repo)
+        self.assertFalse((self.shelf / 'Developer/app/node_modules').exists())
+        self.assertTrue((self.shelf / 'Developer/app/build/mine.txt').exists())
+        self.git(repo, 'add', '-f', 'node_modules')
+        self.cook('store', '--keep', repo)
+        self.assertTrue((self.shelf / 'Developer/app/node_modules/x/i.js').exists())
+
+    def test_repo_still_works_after_a_round_trip(self):
+        repo = self.repo('app')
+        self.write('a.txt', 'uncommitted', repo)
+        self.cook('store', repo)
+        self.cook('get', 'Developer/app')
+        self.git(repo, 'fsck', '--strict')
+        out = subprocess.run(['git', '-C', str(repo), 'status', '--porcelain'], capture_output=True, text=True).stdout
+        self.assertEqual(out, ' M a.txt\n')
+
+    def tip(self, repo, ref):
+        return subprocess.run(['git', '-C', str(repo), 'rev-parse', ref], capture_output=True, text=True).stdout.strip()
+
+    def test_packed_refs_do_not_bring_back_an_old_branch(self):
+        repo = self.repo('app')
+        self.cook('store', '--keep', repo)
+        self.write('a.txt', 'two', repo)
+        self.git(repo, 'commit', '-qam', 'two')
+        self.git(repo, 'gc', '-q', '--prune=now')          # moves refs/heads/main into packed-refs
+        new = self.tip(repo, 'main')
+        self.cook('store', repo)
+        self.assertEqual(self.tip(self.shelf / 'Developer/app', 'main'), new)
+        self.cook('get', 'Developer/app')
+        self.assertEqual(self.tip(repo, 'main'), new)
+        self.git(repo, 'fsck', '--strict')
+
+    def test_two_changed_repos_are_never_mixed(self):
+        repo, far = self.repo('app'), self.shelf / 'Developer/app'
+        self.cook('store', '--keep', repo)
+        self.git(far, 'commit', '-q', '--allow-empty', '-m', 'there')
+        self.git(repo, 'branch', 'only-here')
+        a, b = self.tip(repo, 'main'), self.tip(far, 'main')
+        self.cook('store', repo, ok=False)
+        self.cook('get', 'Developer/app', ok=False)
+        self.assertEqual((self.tip(repo, 'main'), self.tip(far, 'main')), (a, b))
+        self.assertFalse((far / '.git/refs/heads/only-here').exists())
+
+    def test_newer_pantry_repo_wins_over_an_unchanged_one(self):
+        repo, far = self.repo('app'), self.shelf / 'Developer/app'
+        self.cook('store', '--keep', repo)
+        self.git(far, 'commit', '-q', '--allow-empty', '-m', 'there')
+        self.git(far, 'gc', '-q', '--prune=now')
+        tip = self.tip(far, 'main')
+        self.cook('store', repo)
+        self.assertFalse(repo.exists())
+        self.assertEqual(self.tip(far, 'main'), tip)
+        self.git(far, 'fsck', '--strict')
+
+    def test_a_refusing_trash_leaves_the_copy(self):
+        self.write('a.md', 'one')
+        (self.bin / 'trash').write_text('#!/bin/sh\nexit 1\n')
+        self.assertIn('still here', self.cook('store', self.course, ok=False))
+        self.assertTrue(self.course.exists())
+
+    def test_linked_worktrees_are_refused(self):
+        repo = self.repo('app')
+        self.git(repo, 'worktree', 'add', '-q', str(self.home / 'Developer/side'), '-b', 'side')
+        self.assertIn('worktree', self.cook('store', repo, ok=False))
+        self.assertIn('worktree', self.cook('store', self.home / 'Developer/side', ok=False))
+        self.assertTrue(repo.exists())
+
+    def test_refuses_whole_homes_and_strangers(self):
+        self.write('a.md', 'one')
+        self.write('x', 'x', self.home / 'Brain')
+        for path in (self.home, self.home / 'School', self.home / 'Brain', self.home / 'Brain/x', '/etc/hosts', self.home / 'nope'):
+            self.cook('store', path, ok=False)
+        for shelf in ('../out', '/abs', '.versions/x'):
+            self.cook('store', self.course, '--as', shelf, ok=False)
+            self.cook('get', shelf, ok=False)
+        self.assertTrue(self.course.exists())
+
+    def test_box_and_borrowed_paths(self):
+        box = self.home / 'Documents/To Pantry/Screenshots/2025'
+        self.write('s.png', 'png', box)
+        self.cook('store', box)
+        self.assertTrue((self.shelf / 'Screenshots/2025/s.png').exists())
+        self.cook('get', 'Screenshots/2025')
+        back = self.home / 'Downloads/From Pantry/Screenshots/2025'
+        self.assertTrue((back / 's.png').exists())
+        self.cook('store', back)
+        self.assertFalse(back.exists())
+
+    def test_renaming_on_the_way_in(self):
+        old = self.home / 'Documents/To Pantry/School/GT Y1S1'
+        self.write('a.md', 'one', old)
+        self.cook('store', old, '--as', 'School/2024-fall')
+        self.cook('get', 'School/2024-fall')
+        self.assertTrue((self.home / 'School/2024-fall/a.md').exists())
+
+    def test_find_works_offline_and_after_storing(self):
+        self.write('report.md', 'one')
+        self.cook('find', '--refresh', '--json')
+        self.cook('store', self.course)
+        (self.shelf / '.pantry').rename(self.tmp / 'mark')
+        out = self.cook('find', 'cs-3210', 'REPORT')
+        self.assertIn('offline', out)
+        self.assertIn('School/2026-fall/CS-3210/report.md', out)
+        self.cook('find', 'nothing-like-this', ok=False)
+
+    def test_single_file_and_dry_run(self):
+        paper = self.write('taxes.pdf', 'pdf', self.home / 'Documents')
+        self.assertIn('Would copy 1', self.cook('store', '--dry-run', paper))
+        self.assertFalse((self.shelf / 'Documents').exists())
+        self.cook('store', paper)
+        self.cook('get', 'Documents/taxes.pdf')
+        self.assertEqual(paper.read_text(), 'pdf')
+
+    def test_counter_says_what_is_safe(self):
+        self.write('a.md', 'one')
+        repo = self.repo('app')
+
+        def state():
+            return {i['path']: (i['safe'], i['state']) for i in json.loads(self.cook('counter', '--json'))['items']}
+        self.assertEqual(state(), {'~/School/2026-fall/CS-3210': (False, 'only here'),
+                                   '~/Developer/app': (False, 'no remote, 1 unpushed commit')})
+        self.cook('store', '--keep', self.course)
+        self.git(self.tmp, 'init', '-q', '--bare', 'far.git')
+        self.git(repo, 'remote', 'add', 'origin', str(self.tmp / 'far.git'))
+        self.git(repo, 'push', '-q', 'origin', 'main')
+        self.assertEqual(state(), {'~/School/2026-fall/CS-3210': (True, 'in Pantry'), '~/Developer/app': (True, 'on its remote')})
+        self.write('a.md', 'changed')
+        self.assertEqual(state()['~/School/2026-fall/CS-3210'], (False, 'changed since Pantry'))
+
+
+if __name__ == '__main__':
+    unittest.main()
