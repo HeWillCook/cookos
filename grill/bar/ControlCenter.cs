@@ -72,12 +72,13 @@ namespace CookOS
             return Copy(i);
         }
 
-        static ImageSource FromFile(string path)
+        public static ImageSource FromFile(string path)
         {
             if (path == null || path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)) return null;
             try { using (var i = System.Drawing.Icon.ExtractAssociatedIcon(path)) return i == null ? null : Copy(i.Handle); }
             catch (ArgumentException) { return null; }
             catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         static ImageSource Copy(IntPtr icon)
@@ -336,7 +337,7 @@ namespace CookOS
             return row;
         }
 
-        static Border Link(string title, Brush color, Action action)
+        public static Border Link(string title, Brush color, Action action)
         {
             TextBlock t = Forge.Text(title, 12, color, false);
             t.FontWeight = FontWeights.Medium;
@@ -417,24 +418,14 @@ namespace CookOS
 
     static class Machine
     {
-        static long lastIdle, lastBusy;
-
-        public static int Memory()
+        public static Native.MEMORYSTATUSEX Status()
         {
             var m = new Native.MEMORYSTATUSEX { dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX)) };
             Native.GlobalMemoryStatusEx(ref m);
-            return (int)m.dwMemoryLoad;
+            return m;
         }
 
-        public static int Cpu()
-        {
-            long idle, kernel, user;
-            Native.GetSystemTimes(out idle, out kernel, out user);
-            long busy = kernel + user;                         // Kernel time includes idle time.
-            long total = busy - lastBusy, rest = idle - lastIdle;
-            lastBusy = busy; lastIdle = idle;
-            return total <= 0 ? 0 : (int)Math.Max(0, Math.Min(100, 100 * (total - rest) / total));
-        }
+        public static int Memory() { return (int)Status().dwMemoryLoad; }
 
         public static int Disk()
         {

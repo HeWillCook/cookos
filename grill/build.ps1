@@ -15,7 +15,7 @@ foreach ($app in "$root\local\CookOS.exe", "$root\local\Stop CookOS.exe") {
 $source = Get-ChildItem "$PSScriptRoot\bar\*.cs"
 if ((Test-Path $exe) -and -not ($source | Where-Object LastWriteTime -gt (Get-Item $exe).LastWriteTime)) { return $exe }
 $refs = 'WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll','System.Xaml.dll','System.Drawing.dll',
-        'System.Windows.Forms.dll','System.Web.Extensions.dll' | ForEach-Object { "/r:$net\$_" }
+        'System.Windows.Forms.dll','System.Web.Extensions.dll','System.Management.dll' | ForEach-Object { "/r:$net\$_" }
 $log = & "$net\csc.exe" /nologo /utf8output /target:winexe /optimize+ /platform:x64 "/win32icon:$root\brand\exports\favicon.ico" "/out:$exe" $refs $source.FullName
 if ($LASTEXITCODE) { throw ($log -join "`n") }
 $exe

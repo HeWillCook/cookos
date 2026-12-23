@@ -120,6 +120,7 @@ The Windows PC runs the same theme, keys and commands. Its files are in [grill](
 | AeroSpace | GlazeWM |
 | Workspace Bar, Control Center, shortcut keyboard | CookBar, a native bar in [grill/bar](grill/bar) |
 | Ghostty, zsh, tmux | Windows Terminal, PowerShell 7, psmux |
+| Stats | The CPU, GPU, MEM and SSD numbers in CookBar |
 | Zen, Raycast, Obsidian, T3 Code | The same apps |
 | ncdu, btop | WizTree, btop4win |
 
@@ -134,6 +135,12 @@ Workspaces 1, 3, 4, 5 and 9 live on the main screen. 2, 6, 7 and 8 live on the r
 | O | Go to the other screen |
 | Shift + O | Send the window to the other screen and follow it |
 | S | Swap what the two screens show |
+
+### CPU, GPU, memory and SSD
+
+Click **CPU**, **GPU**, **MEM** or **SSD** in the bar for a breakdown like the ones Stats shows on the Mac: what makes up the number, the last three minutes, details, and the apps using the most. Point at a chart to read a moment. Click the number again, click elsewhere or press `Esc` to close it. The per-app read and write speeds are what Windows counts for each app, which includes files served from memory.
+
+GPU readings, temperature included, come from the library in NVIDIA's own driver. There is no CPU or SSD temperature, because reading those on Windows takes another driver or admin rights. The readings are in [Meter.cs](grill/bar/Meter.cs) and [Graphics.cs](grill/bar/Graphics.cs), and the panels are in [Breakdown.cs](grill/bar/Breakdown.cs).
 
 ### Games
 

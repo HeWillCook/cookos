@@ -54,6 +54,8 @@ namespace CookOS
         Glaze glaze;
         Process wm;
         ControlCenter center;
+        Meter meter;
+        Breakdown breakdown;
         Shortcuts keys;
         Voice voice;
         Snapshot state = new Snapshot();
@@ -92,6 +94,8 @@ namespace CookOS
             keys = new Shortcuts();
             center = new ControlCenter { Go = n => glaze.Do("focus --workspace " + n), Open = Open, Changed = Render,
                                          ToggleVoice = () => voice.Toggle(Here()) };
+            meter = new Meter();
+            breakdown = new Breakdown(meter) { Open = Open };
             BuildBars();
             glaze.Event += delegate(string name, Dictionary<string, object> data) { Dispatcher.InvokeAsync(() => On(name, data)); };
             glaze.Closed += delegate { Dispatcher.InvokeAsync(() => End("GlazeWM closed")); };
@@ -103,9 +107,15 @@ namespace CookOS
             clock.Tick += delegate
             {
                 foreach (Bar b in bars) b.Tick(DateTime.Now);
-                if (ticks++ % 3 != 0) return;
-                int cpu = Machine.Cpu(), memory = Machine.Memory(), disk = Machine.Disk();
-                foreach (Bar b in bars) b.ShowStats(cpu, memory, disk);
+                meter.Tick();
+                breakdown.Tick();
+                // The bar moves every three seconds, or along with an open breakdown so the two agree.
+                if (ticks++ % 3 != 0 && !breakdown.IsVisible) return;
+                Func<List<double>, int> now = of => (int)Math.Round(Meter.Average(of, breakdown.IsVisible ? 1 : 3) ?? Meter.Average(of, 1) ?? 0);
+                int cpu = now(meter.Cpu);
+                int? gpu = meter.HasCard ? now(meter.Gpu) : (int?)null;
+                int memory = Machine.Memory(), disk = Machine.Disk();
+                foreach (Bar b in bars) b.ShowStats(cpu, gpu, memory, disk);
             };
             clock.Start();
 
@@ -149,6 +159,7 @@ namespace CookOS
             Settings.Log("Stopped: " + why);
             if (voice != null) voice.Finish();
             if (center != null) center.Dismiss();
+            if (breakdown != null) breakdown.Dismiss();
             if (keys != null) keys.Hide();
             foreach (Bar b in bars) b.Close();
             Taskbar.Restore();
@@ -163,12 +174,14 @@ namespace CookOS
 
         void BuildBars()
         {
+            breakdown.Dismiss();
             foreach (Bar b in bars) b.Close();
             bars.Clear();
             foreach (var screen in System.Windows.Forms.Screen.AllScreens)
             {
                 var bar = new Bar(screen.Bounds);
                 bar.Clicked += delegate(Bar b) { center.Toggle(b, state, voice.Recording); };
+                bar.StatClicked += delegate(Bar b, FrameworkElement under, int which) { breakdown.Toggle(under, b.Screen, which); };
                 bar.Show();
                 bars.Add(bar);
             }
@@ -295,6 +308,12 @@ namespace CookOS
         {
             if (what == "quit") { End("Quit"); return; }
             if (what == "keys") { keys.Toggle(Here()); return; }
+            if (what == "tasks")
+            {
+                try { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception e) { Settings.Log("Task Manager did not open: " + e.Message); }   // Or permission was declined.
+                return;
+            }
             if (what == "recordings") { Directory.CreateDirectory(Voice.Folder); Process.Start(Voice.Folder); return; }
             Process.Start(new ProcessStartInfo("pwsh.exe", "-NoLogo -NoProfile -File \"" + Path.Combine(root, @"grill\cook.ps1") + "\" open " + what)
                 { UseShellExecute = false, CreateNoWindow = true });
@@ -320,7 +339,7 @@ namespace CookOS
                 bar.Indicator.BeginAnimation(Indicator.BlockProperty, null);
                 bar.Indicator.SetValue(Indicator.BlockProperty, s.On(i) - 1.0);
                 bar.ShowApp(Apps.Name(s.Front(s.On(i))), i == 0);
-                bar.ShowStats(7, 61, 78);
+                bar.ShowStats(7, 42, 61, 78);
                 body = (FrameworkElement)bar.Content;
                 bar.Content = null;
                 Save(body, 1920, Path.Combine(folder, i == 0 ? "bar.png" : "bar-right.png"));
@@ -329,10 +348,38 @@ namespace CookOS
             c.Refresh(s, false);
             body = (FrameworkElement)c.Content; c.Content = null;
             Save(body, 0, Path.Combine(folder, "center.png"));
+            Breakdowns(folder);
             var k = new Shortcuts();
             body = k.Draw(); k.Content = null;
             Save(body, 0, Path.Combine(folder, "keys.png"));
             return 0;
+        }
+
+        static void Breakdowns(string folder)
+        {
+            var meter = new Meter { User = 9, Kernel = 4, Busy = 6, TotalRead = 41700000000, TotalWritten = 31000000000,
+                                    Cores = Enumerable.Range(0, 16).Select(i => i % 2 == 0 ? 34.0 - i * 2 : 6.0).ToArray() };
+            for (int i = 0; i < 400; i++)
+            {
+                meter.Cpu.Add(14 + 9 * Math.Sin(i / 9.0) + (i % 47 == 0 ? 40 : 0) + i % 5);
+                meter.Memory.Add(58 + 4 * Math.Sin(i / 60.0));
+                meter.Gpu.Add(i < 300 ? 4 + i % 3 : 92 + i % 7);
+                meter.GpuMemory.Add(i < 300 ? 11 : 38);
+                meter.Read.Add(i % 31 < 4 ? 9e7 : 1e6);
+                meter.Write.Add(i % 23 < 3 ? 5e7 : 3e6);
+            }
+            meter.Cpu.Add(13);
+            Graphics g = meter.Card;
+            g.Name = "Sample card"; g.Driver = "600.00"; g.Heat = 57; g.Fan = 83; g.Watts = 126; g.WattLimit = 170; g.Clock = 1.96; g.Total = 12L << 30; g.Used = 9L << 29;
+            const long G = 1L << 30;
+            var top = new[] { "T3 Code", "Zen", "Spotify", "Discord", "Windows services" }
+                .Select((n, i) => new AppUse { Name = n, Cpu = 5.2 / (i + 1), Memory = G * 3 / (i + 2), Read = 4e6 / (i + 1), Write = 9e6 / (i + 1), Gpu = 90 / (i * 6 + 1), GpuMemory = G * 3 / (i + 1) }).ToList();
+            var panel = new Breakdown(meter);
+            panel.Pretend(new Detail { Processes = 312, Threads = 4812, Clock = 4.66, Total = 16 * G, Used = 10 * G, Apps = 6 * G, Compressed = G, Cached = 4 * G, Free = 2 * G,
+                                       Committed = 19 * G, CommitLimit = 24 * G, PageFile = 8 * G, PageFileUsed = G / 4, Rates = true, TopCpu = top, TopMemory = top, TopDisk = top, TopGpu = top, GpuRates = true },
+                          new Drive { Model = "Sample SSD", Health = "Good" });
+            string[] names = { "cpu.png", "gpu.png", "memory.png", "ssd.png" };
+            for (int i = 0; i < names.Length; i++) Save(panel.Build(i), 0, Path.Combine(folder, names[i]));
         }
 
         static void Save(FrameworkElement e, double width, string path)

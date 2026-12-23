@@ -25,6 +25,7 @@ namespace CookOS
         public static readonly Brush Steel = Hex("#9BB4CE");
         public static readonly Brush Cobalt = Hex("#4F8DFF");
         public static readonly Brush Cyan = Hex("#68C7E8");
+        public static readonly Brush Violet = Hex("#9B8AFF");
         public static readonly Brush Brass = Hex("#F0B84A");
         public static readonly Brush White = Hex("#FFFFFF");
         public static readonly Brush Clear = Hex("#01000000");   // Invisible, but still takes clicks.
@@ -151,7 +152,7 @@ namespace CookOS
         public struct MEMORYSTATUSEX
         {
             public uint dwLength, dwMemoryLoad;
-            public ulong ullTotalPhys, ullAvailPhys, a, b, c, d, e;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, c, d, e;
         }
         [StructLayout(LayoutKind.Sequential)]
         public struct JOBLIMITS
@@ -178,7 +179,7 @@ namespace CookOS
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         public static extern bool QueryFullProcessImageName(IntPtr h, uint flags, System.Text.StringBuilder s, ref uint size);
-        [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+        [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
         [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateJobObject(IntPtr a, string name);
         [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr job, int cls, ref JOBLIMITS info, int size);
