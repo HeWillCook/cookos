@@ -1,0 +1,225 @@
+# The Grill. The Windows match for counter/aerospace.toml. Keep the two in step.
+# grill/bar starts GlazeWM with this file and quits it when a game opens.
+#
+# Caps Lock arrives as F24 (see grill/admin.ps1). Reserve Shift for moving.
+
+general:
+  startup_commands: []
+  shutdown_commands: []
+  config_reload_commands: []
+  focus_follows_cursor: false
+  toggle_workspace_on_refocus: false
+  # The pointer comes along when a key moves you to the other screen.
+  cursor_jump:
+    enabled: true
+    trigger: 'monitor_focus'
+  # Not 'cloak'. If GlazeWM is ever cut off, its cleanup only brings back windows hidden this way.
+  hide_method: 'hide'
+  show_all_in_taskbar: false
+
+# Edge to edge, like the Mac. The bar reserves its own strip at the top.
+gaps:
+  scale_with_dpi: true
+  inner_gap: '0px'
+  outer_gap:
+    top: '0px'
+    right: '0px'
+    bottom: '0px'
+    left: '0px'
+
+window_effects:
+  focused_window:
+    border:
+      enabled: false
+      color: '#4f8dff'
+  other_windows:
+    border:
+      enabled: false
+      color: '#2d343e'
+
+window_behavior:
+  initial_state: 'tiling'
+  state_defaults:
+    floating:
+      centered: true
+      shown_on_top: false
+    fullscreen:
+      maximized: true
+      shown_on_top: false
+
+# The main screen holds what you make, the right screen what you look at. 1 and 2 open side by side.
+# These are homes. Caps Lock + S or O can move things, and one screen alone gets all nine.
+workspaces:
+  - name: '1'
+    display_name: 'Development'
+    bind_to_monitor: 0
+  - name: '2'
+    display_name: 'Web'
+    bind_to_monitor: 1
+  - name: '3'
+    display_name: 'Terminal'
+    bind_to_monitor: 0
+  - name: '4'
+    display_name: 'Knowledge'
+    bind_to_monitor: 0
+  - name: '5'
+    display_name: 'School'
+    bind_to_monitor: 0
+  - name: '6'
+    display_name: 'Communication'
+    bind_to_monitor: 1
+  - name: '7'
+    display_name: 'Research'
+    bind_to_monitor: 1
+  - name: '8'
+    display_name: 'Media'
+    bind_to_monitor: 1
+  - name: '9'
+    display_name: 'Miscellaneous'
+    bind_to_monitor: 0
+
+window_rules:
+  - commands: ['ignore']
+    match:
+      - window_process: { equals: 'CookBar' }
+      - window_process: { regex: '^Raycast' }
+      - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
+        window_class: { regex: 'Chrome_WidgetWin_1|MozillaDialogClass' }
+      # Office opens helper windows that are not documents.
+      - window_process: { equals: 'EXCEL' }
+        window_class: { not_regex: 'XLMAIN' }
+      - window_process: { equals: 'WINWORD' }
+        window_class: { not_regex: 'OpusApp' }
+      - window_process: { equals: 'POWERPNT' }
+        window_class: { not_regex: 'PPTFrameClass' }
+      # Hardware panels that draw their own fixed-size windows.
+      - window_process: { regex: '^(USBLCD.*|Camera Hub|NVIDIA Broadcast.*|NVIDIA Overlay)$' }
+
+  # Small fixed windows stay as they are.
+  - commands: ['set-floating --centered']
+    match:
+      - window_class: { equals: '#32770' }
+      - window_process: { regex: '^(CalculatorApp|SnippingTool|WizTree.*|Taskmgr)$' }
+
+  # Assign new windows once. Manual moves remain in effect for this session.
+  # 1 · Development
+  - commands: ['move --workspace 1']
+    match:
+      - window_process: { regex: '^(T3 Code.*|Code|pycharm64)$' }
+  # 2 · Web
+  - commands: ['move --workspace 2']
+    match:
+      - window_process: { regex: '^(zen|brave|chrome|msedge|firefox)$' }
+  # 3 · Terminal
+  - commands: ['move --workspace 3']
+    match:
+      - window_process: { regex: '^(WindowsTerminal)$' }
+  # 4 · Knowledge
+  - commands: ['move --workspace 4']
+    match:
+      - window_process: { regex: '^(Obsidian|ONENOTE.*)$' }
+  # 5 · School
+  - commands: ['move --workspace 5']
+    match:
+      - window_process: { regex: '^(WINWORD|EXCEL|POWERPNT|Acrobat)$' }
+  # 6 · Communication
+  - commands: ['move --workspace 6']
+    match:
+      - window_process: { regex: '^(Discord|olk|OUTLOOK|ms-teams|Slack|Zoom)$' }
+  # 7 · Research
+  - commands: ['move --workspace 7']
+    match:
+      - window_process: { regex: '^(ChatGPT|Codex)$' }
+  # 8 · Media
+  - commands: ['move --workspace 8']
+    match:
+      - window_process: { regex: '^(Spotify|steam|steamwebhelper|obs64|EpicGamesLauncher|Battle\.net|RiotClientUx|Riot Client)$' }
+
+# The bar listens for these names, does the job and leaves the mode at once.
+# That keeps the shortcuts instant without starting a program for each press.
+binding_modes:
+  - name: 'cook-keys'
+    keybindings: []
+  - name: 'cook-voice'
+    keybindings: []
+  - name: 'cook-next'
+    keybindings: []
+  - name: 'cook-screen'
+    keybindings: []
+  - name: 'cook-send'
+    keybindings: []
+  - name: 'cook-swap'
+    keybindings: []
+
+keybindings:
+  - commands: ['focus --direction left']
+    bindings: ['f24+h']
+  - commands: ['focus --direction down']
+    bindings: ['f24+j']
+  - commands: ['focus --direction up']
+    bindings: ['f24+k']
+  - commands: ['focus --direction right']
+    bindings: ['f24+l']
+  - commands: ['move --direction left']
+    bindings: ['f24+shift+h']
+  - commands: ['move --direction down']
+    bindings: ['f24+shift+j']
+  - commands: ['move --direction up']
+    bindings: ['f24+shift+k']
+  - commands: ['move --direction right']
+    bindings: ['f24+shift+l']
+  - commands: ['toggle-fullscreen --maximized=true']
+    bindings: ['f24+f']
+  - commands: ['focus --workspace 1']
+    bindings: ['f24+1']
+  - commands: ['focus --workspace 2']
+    bindings: ['f24+2']
+  - commands: ['focus --workspace 3']
+    bindings: ['f24+3']
+  - commands: ['focus --workspace 4']
+    bindings: ['f24+4']
+  - commands: ['focus --workspace 5']
+    bindings: ['f24+5']
+  - commands: ['focus --workspace 6']
+    bindings: ['f24+6']
+  - commands: ['focus --workspace 7']
+    bindings: ['f24+7']
+  - commands: ['focus --workspace 8']
+    bindings: ['f24+8']
+  - commands: ['focus --workspace 9']
+    bindings: ['f24+9']
+  - commands: ['move --workspace 1']
+    bindings: ['f24+shift+1']
+  - commands: ['move --workspace 2']
+    bindings: ['f24+shift+2']
+  - commands: ['move --workspace 3']
+    bindings: ['f24+shift+3']
+  - commands: ['move --workspace 4']
+    bindings: ['f24+shift+4']
+  - commands: ['move --workspace 5']
+    bindings: ['f24+shift+5']
+  - commands: ['move --workspace 6']
+    bindings: ['f24+shift+6']
+  - commands: ['move --workspace 7']
+    bindings: ['f24+shift+7']
+  - commands: ['move --workspace 8']
+    bindings: ['f24+shift+8']
+  - commands: ['move --workspace 9']
+    bindings: ['f24+shift+9']
+  - commands: ['focus --recent-workspace']
+    bindings: ['f24+space']
+  - commands: ['toggle-floating --centered']
+    bindings: ['f24+a']
+  - commands: ['wm-enable-binding-mode --name cook-next']
+    bindings: ['f24+tab']
+  - commands: ['wm-enable-binding-mode --name cook-voice']
+    bindings: ['f24+v']
+  - commands: ['wm-enable-binding-mode --name cook-keys']
+    bindings: ['f24+oem_question']
+  # Two screens: jump to the other one, send this window there, or swap what they show.
+  - commands: ['wm-enable-binding-mode --name cook-screen']
+    bindings: ['f24+o']
+  - commands: ['wm-enable-binding-mode --name cook-send']
+    bindings: ['f24+shift+o']
+  - commands: ['wm-enable-binding-mode --name cook-swap']
+    bindings: ['f24+s']
