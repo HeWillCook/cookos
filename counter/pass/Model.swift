@@ -157,7 +157,11 @@ struct Sous: Decodable {
         /// What is left, rounded once, here, so the number, its color and its warning always agree. Nothing is left only when all of it is used.
         var left: Int? { percent.map { $0 >= 100 ? 0 : max(1, Int((100 - $0).rounded())) } }
         var low: Bool { left.map { $0 <= 20 } ?? false }
-        var span: String { window.isEmpty ? "" : window.lowercased().replacingOccurrences(of: "rolling ", with: "") }
+        var span: String {
+            guard !window.isEmpty else { return "" }
+            let trimmed = window.replacingOccurrences(of: "Rolling ", with: "", options: [.anchored, .caseInsensitive])
+            return ["weekly", "monthly", "daily", "session"].contains(trimmed.lowercased()) ? trimmed.lowercased() : trimmed
+        }
         var name: String { span.isEmpty ? who : "\(who), \(span)" }
         var amount: String { left.map { (exact ? "" : "~") + "\($0)%" } ?? "Unknown" }
         /// "~18% left this week" in as few words as there are: "weekly ~18% left".
