@@ -1,6 +1,6 @@
 """Cut the pictures The Pass uses out of the two renders. From this folder: uv run --with pillow cut.py <folder with parts.jpg and metal.jpg>
 
-The renders come from brand/design-review/dashboard/src, on the Grill:
+The renders come from counter/pass/art/src, on the Grill:
   cook grill run --name "Dashboard metal sheet, full quality" run.bat 2 160 metal
   cook grill run --name "Dashboard chips and screws, full quality" run.bat 8 120 parts
 """

@@ -113,7 +113,7 @@ Church, clubs and jobs follow the same rules: papers in Documents, large media i
 
 ## The machines
 
-The Beelink has 32 GB of memory, a 1 TB internal drive and a separate 1 TB SSD for backups.
+The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate 1 TB SSD for backups. Follow [remote/stove-setup.md](remote/stove-setup.md) to bring up The Kitchen, Stove, Pantry, Freezer, and Oven.
 
 | Machine | Job | Memory | Starting disk | If it dies |
 | --- | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ Syncing is not backup: a deletion syncs too.
 | 3 | **Off-site**, encrypted | Theft, fire, or losing the whole box |
 
 - **The Counter to Pantry, daily:** Developer, School, Brain and app settings, including uncommitted work.
-- **Pantry to Freezer, nightly.** Stove and Oven get weekly VM backups.
+- **Pantry to Freezer, nightly.** Stove and Oven get weekly VM backups. Give each VM its own Proxmox backup job so The Pass tracks every VM's last good backup individually.
 - **Pantry to off-site, nightly:** only what can't be replaced.
 - Freezer connects to the Proxmox host. Stove and Oven never see it.
 - The off-site password also lives somewhere other than these machines. Without it, the backup can't be opened.

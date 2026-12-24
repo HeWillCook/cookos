@@ -2,7 +2,7 @@
 
 Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online.
 
-Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives.
+Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives. When bringing up or troubleshooting **The Kitchen**, **Stove**, **Pantry**, **Freezer**, or **Oven**, follow [remote/stove-setup.md](../remote/stove-setup.md) and [remote/stove-tune.sh](../remote/stove-tune.sh).
 
 ## Machine map
 
@@ -45,10 +45,12 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
 2. **Containers and heavy builds go on Stove.** Once Stove is online, prefer Stove for Docker, x86_64 Linux toolchains, and large build caches rather than filling The Counter's 256 GB SSD.
-3. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
-4. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
-5. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
-6. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.
+3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash` (Bash avoids Zsh quoting/newline failures in agent shell calls), and never install a full desktop environment on Stove—use `t3 browser` / headless Chromium when web verification is needed. Put `PATH` updates in `~/.profile` / `~/.bashrc` (or `~/.t3/service.env`), not only `~/.zshrc`.
+4. **Watch Stove's 200 GB disk and shared RAM.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
+5. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
+6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
+7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
+8. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.
 
 ## Naming jobs
 

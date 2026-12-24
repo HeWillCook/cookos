@@ -2,9 +2,13 @@
 # Install base packages with:
 #   grep -vE '^\s*(#|$)' remote/apt-packages.txt | xargs sudo apt install -y
 #
+# Keep /bin/bash as the user's login shell so AI agents never hit Zsh
+# newline/quoting quirks. Launch zsh only inside interactive tmux if wanted.
+#
 # Optional tools installed separately on Ubuntu (official scripts or Homebrew):
-#   tailscale, starship, yazi, lazygit, neovim
+#   tailscale, t3, starship, yazi, lazygit, neovim, gh, uv
 
+# Core dev & search
 git
 tmux
 fzf
@@ -13,9 +17,19 @@ ripgrep
 fd-find
 bat
 zoxide
-zsh
+jq
+unzip
+build-essential
 curl
 ca-certificates
 openssh-server
 htop
 btop
+
+# Interactive shell only (do not chsh away from /bin/bash)
+zsh
+
+# Proxmox guest integration & memory/OOM guardrails
+qemu-guest-agent
+systemd-zram-generator
+earlyoom

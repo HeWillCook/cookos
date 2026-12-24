@@ -159,7 +159,10 @@ if [ "$os" = Darwin ]; then
     sync_line "$HOME/.tmux.conf" "tmux/yazi.conf" "source-file \"$root/tmux/yazi.conf\"" "tmux yazi"
 fi
 
-# Shell includes (always on macOS; on Linux when zsh is present)
+# Shell includes (always on macOS; on Linux keep ~/.local/bin in ~/.profile for bash/agents)
+if [ "$os" != Darwin ]; then
+    sync_line "$HOME/.profile" '.local/bin' 'export PATH="$HOME/.local/bin:$PATH"' "bash local bin PATH"
+fi
 if [ "$os" = Darwin ] || command -v zsh >/dev/null 2>&1 || [ -f "$HOME/.zshrc" ]; then
     sync_line "$HOME/.zshrc" "terminal/fzf.zsh" "[[ -r \"$root/terminal/fzf.zsh\" ]] && source \"$root/terminal/fzf.zsh\"" "zsh fzf"
     sync_line "$HOME/.zshrc" "terminal/yazi.zsh" "[[ -r \"$root/terminal/yazi.zsh\" ]] && source \"$root/terminal/yazi.zsh\"" "zsh yazi"
