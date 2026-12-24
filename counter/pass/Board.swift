@@ -18,9 +18,9 @@ extension PassModel {
         case .agents:
             guard let all = agents?.working, stale("agents") == nil else { return (agents == nil ? "Checking" : "No answer", agents == nil ? Ink.soft : Ink.look) }
             let asks = all.filter(\.asks).count, busy = all.filter(\.active).count
-            return asks > 0 ? ("\(asks) waiting for you", Ink.look) : busy > 0 ? ("\(busy) working", Ink.work) : all.isEmpty ? ("None working", Ink.soft) : ("\(all.count) on hold", Ink.soft)
+            return asks > 0 ? ("\(asks) waiting for you", Ink.look) : busy > 0 ? ("\(busy) working", Ink.work) : all.isEmpty ? ("None working", Ink.soft) : ("\(all.count) waiting", Ink.soft)
         case .grill:
-            if let job = running.first, doubt(job) == nil { return (Say.doing(job) + (job.stage == "running" ? job.fraction.map { ", \(Say.percent($0))" } ?? "" : ""), stalled(job) == nil ? Ink.work : Ink.look) }
+            if let job = running.first, doubt(job) == nil { return (Say.doing(job) + (job.stage == "running" ? job.fraction.map { ", \(Say.done($0))" } ?? "" : ""), stalled(job) == nil ? Ink.work : Ink.look) }
             return health("grill").first.map { ($0.short, $0.color) } ?? opening
         case .kitchen:
             guard let kitchen, stale("kitchen") == nil || kitchen.state == "unset" else { return (self.kitchen == nil ? "Checking" : "No answer", self.kitchen == nil ? Ink.soft : Ink.look) }
@@ -79,6 +79,7 @@ struct TopBar: View {
                             .lineLimit(1).frame(height: 38).padding(.trailing, 6)
                             .background(LinearGradient(colors: [lit.hue.opacity(0.30 * lit.glow), .clear], startPoint: .leading, endPoint: .trailing), ignoresSafeAreaEdges: [])
                             .animation(.easeInOut(duration: 1.2), value: lit)
+                            .geometryGroup()
                         }
                         .buttonStyle(RowStyle()).glass()
                         .keyboardShortcut(KeyEquivalent(Character("\(place.rawValue + 1)")))
@@ -302,6 +303,7 @@ struct AgentsPlate: View {
             .lineLimit(1)
             who(thread).padding(.bottom, 2)
             if let parent = thread.parent { fact("For", parent, 1) }
+            if let on = thread.on, !on.isEmpty, thread.state == "waiting" { fact("Waits on", on, 2, Ink.ink) }
             if let told = thread.asked_for, !told.isEmpty { fact("You asked", told, 2) }
             if let step = thread.step, !step.isEmpty { fact("Plan", step, 2, Ink.ink) }
             if let said = thread.said, !said.isEmpty { fact("Said", said, 3, Ink.ink) }

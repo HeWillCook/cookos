@@ -72,7 +72,7 @@ struct AllAgents: View {
         if thread.asks { return "Waits for your answer" }
         switch thread.state {
         case "running": return Say.agent(thread)
-        case "waiting": return "Waits for something"
+        case "waiting": return "Waiting"
         case "starting": return "Starting"
         default: return "\(thread.failed ? "Stopped with an error" : "Finished") \(Say.when(thread.at))"
         }
@@ -95,7 +95,8 @@ struct AllAgents: View {
                     Text(Self.state(thread)).font(Face.small).foregroundStyle(thread.asks ? Ink.look : thread.failed ? Ink.fail : Ink.soft)
                 }
                 .lineLimit(1)
-                if let words = [thread.question, thread.why, thread.said].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                let on = thread.state == "waiting" ? thread.on.flatMap { $0.isEmpty ? nil : "Waits on: \($0)" } : nil
+                if let words = [thread.question, thread.why, on, thread.said].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
                     Text(words).foregroundStyle(thread.asks ? Ink.look : thread.failed ? Ink.fail : Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 if let act = [thread.step, thread.act].compactMap({ $0 }).first(where: { !$0.isEmpty }) { Text(act).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).truncationMode(.middle) }
@@ -120,6 +121,7 @@ struct AllAgents: View {
                 }
             }
             if let why = thread.why, !why.isEmpty { part("Why it stopped", why, Ink.fail) }
+            if thread.state == "waiting", let on = thread.on, !on.isEmpty { part("Waits on", on) }
             if let told = thread.asked_for, !told.isEmpty { part("You asked", told, Ink.soft) }
             if let step = thread.step, !step.isEmpty { part("Where it is in its plan", step) }
             if thread.state != nil, let act = thread.act, !act.isEmpty { part("Newest action" + (thread.act_at.map { ", \(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? ""), act) }

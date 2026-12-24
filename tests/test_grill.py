@@ -184,9 +184,23 @@ class Grill(unittest.TestCase):
             self.assertEqual(about['picture'], 'new.png')
             self.assertTrue((self.grill.JOBS / f'{about["id"]}.jpg').read_bytes().startswith(b'\xff\xd8'))
 
-    def test_dark_formats_are_brightened(self):
-        self.assertEqual(self.grill.small('a.png'), 'scale=960:-2')
-        self.assertIn('pow(', self.grill.small('a.EXR'))
+    def test_the_grill_shrinks_what_the_mac_cannot_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'out').mkdir()
+            Path(folder, 'out', 'a.EXR').write_bytes(b'dwaa')
+            ticket = self.grill.Ticket(Path(folder), r'jobs\film', ['blender'])
+            answer = subprocess.CompletedProcess([], 0, b'\xff\xd8x')
+            with mock.patch.object(self.grill.subprocess, 'run', return_value=answer) as run:
+                ticket.picture(['./out/a.EXR'])
+            ticket.now('done', ended=1)
+            self.assertEqual(run.call_args[0][0][-1], r'python - "jobs\film\out\a.EXR"')
+            [about] = self.tickets()
+            self.assertEqual((about['picture'], (self.grill.JOBS / f'{about["id"]}.jpg').read_bytes()), ('a.EXR', b'\xff\xd8x'))
+
+    def test_what_the_grill_is_sent_compiles(self):
+        sent = {}
+        exec(compile(self.grill.shrink('a.exr')[1].decode().split('\nfound = ')[0], 'sent', 'exec'), sent)
+        compile(sent['CODE'], 'code', 'exec')
 
     def test_a_bad_picture_does_not_stop_a_job(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -183,6 +183,8 @@ struct Agents: Decodable {
         let at: Double
         /// asks, waiting, starting or running. Then its question, and whose helper it is.
         var state, question, parent: String?
+        /// What a waiting one waits for.
+        var on: String?
         var maker: String?
         var group: ThreadGroup?
         /// The last thing it said, on one line and as it wrote it, what the user asked for, what it does now, and where it is in its plan.
@@ -850,7 +852,7 @@ enum Say {
     static func agent(_ thread: Agents.Thread) -> String {
         let now = Date().timeIntervalSince1970
         if thread.state == "starting" { return "Starting" }
-        if thread.state == "waiting" { return "On hold" }
+        if thread.state == "waiting" { return "Waiting" }
         if let quiet = quiet(thread), quiet > 180 { return "Quiet for \(rough(quiet))" }
         return "Working \(rough(max(60, now - thread.at)))"
     }
@@ -949,4 +951,6 @@ enum Say {
     }
 
     static func percent(_ part: Double) -> String { "\(Int((part * 100).rounded()))%" }
+    /// How far a job is. Always rounded down, so 411 of 412 frames is not yet 100%. The little extra keeps 0.29 from showing as 28%.
+    static func done(_ part: Double) -> String { "\(Int((part * 100 + 1e-9).rounded(.down)))%" }
 }

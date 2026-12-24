@@ -93,6 +93,14 @@ class Jobs(Base):
         self.assertIn(r'-ss 30 -i "%USERPROFILE%\jobs\film-abc123\clips\in.mov"', self.app.remote.call_args[0][0])
         self.assertTrue(self.one()['preview'].endswith('.jpg'))
 
+    def test_exr_frame_is_not_given_to_ffmpeg(self):
+        self.held(['blender', '-a'], BLENDER.replace('.png', '.exr'))
+        self.app.remote = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=b'\xff\xd8x'))
+        self.assertEqual(self.main('preview', '20261223-010203-000001-1')[0], 0)
+        self.assertRegex(self.app.remote.call_args[0][0], r'^python - ".*\.exr"$')
+        self.assertIn(b'OpenImageIO', self.app.remote.call_args[1]['input'])
+        self.assertTrue(self.one()['preview'].endswith('.jpg'))
+
     def test_video_from_outside_the_job_has_no_picture(self):
         job = {'there': r'jobs\film-abc123'}
         for source in [r'C:\secret.mov', '../other/in.mov', 'frame_%04d.png', 'https://x.test/a.mp4', r'\\nas\in.mov']:
@@ -518,7 +526,8 @@ class Here(Base):
             book.executescript('''CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, archived_at, deleted_at, payload_json);
                 CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, completed_at, payload_json);
                 CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status, runtime_request_id);
-                CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, updated_at, payload_json);
+                CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, updated_at, payload_json, status);
+                CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json);
                 CREATE TABLE projection_projects (project_id, title); INSERT INTO projection_projects VALUES ('p', 'CookOS');
                 INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('asks', 'resolved', 'r1'), ('asks', 'pending', 'r2'), ('asks', 'resolved', 'r3'), ('works', 'resolved', 'r4')''')
             for id, status, seen, by in [('works', 'running', 5, 'user'), ('asks', 'running', 5, 'user'), ('unread', 'completed', 90, 'user'),
@@ -535,7 +544,7 @@ class Here(Base):
                                                  ('asks', 1, 'user_input_request', {'requestId': 'r1', 'questions': [{'question': 'An old one?'}]}),
                                                  ('asks', 2, 'user_input_request', {'requestId': 'r2', 'questions': [{'question': 'Which one? Both work.'}]}),
                                                  ('asks', 3, 'user_input_request', {'requestId': 'r3', 'questions': [{'question': 'A newer one?'}]})]:
-                book.execute('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?)', (thread, thread + '2', ordinal, kind, when(3), json.dumps(about)))
+                book.execute('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, "completed")', (thread, thread + '2', ordinal, kind, when(3), json.dumps(about)))
             book.commit()
         said = self.app.agents()
         self.assertEqual([(row['state'], row['said'], row['question']) for row in said['working']], [('asks', '', 'Which one? Both work.'), ('running', 'The graph is fixed. Next is the rest. More', '')])
@@ -552,6 +561,24 @@ class Here(Base):
         self.assertEqual([row['id'] for row in said['unread']], ['unread'])
         self.assertEqual({row['id'] for row in said['recent']}, {'unread', 'read', 'broke'})
 
+        # A run that ended is not done while its thread waits on something. A server left running does not count.
+        def pend(thread, *tasks):
+            with self.app.contextlib.closing(sqlite3.connect(self.app.T3)) as book:
+                book.execute("UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.activeProviderThreadId', ?) WHERE thread_id = ?", (f'p-{thread}', thread))
+                book.execute('DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ?', (thread,))
+                book.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)', (f'p-{thread}', thread, json.dumps({'pendingBackgroundTasks': tasks})))
+                book.commit()
+        pend('unread', {'kind': 'command', 'description': 'A dev server'})
+        self.assertEqual([row['id'] for row in self.app.agents()['unread']], ['unread'])
+        pend('unread', {'kind': 'command', 'description': 'Render the whole film', 'awaited': True})
+        said = self.app.agents()
+        self.assertEqual([(row['id'], row['state']) for row in said['working']], [('asks', 'asks'), ('works', 'running'), ('unread', 'waiting')])
+        self.assertEqual((said['working'][2]['on'], said['unread'], [row['id'] for row in said['recent']].count('unread')), ('Render the whole film', [], 0))
+        pend('unread', {'kind': 'command', 'description': 'Sign in', 'needsUserAction': True})
+        self.assertEqual([(row['state'], row['question']) for row in self.app.agents()['working'] if row['id'] == 'unread'], [('asks', 'It waits for you: Sign in')])
+        pend('unread')
+        self.assertEqual([row['id'] for row in self.app.agents()['unread']], ['unread'])
+
         # What is left stays when the thread gets old, when its agent goes on and when the user writes there, until the thread is archived.
         left = lambda: [(row['text'], row['title'], row['answered']) for row in self.app.agents()['owed']]
         both = [('You need to restart the Mac once.', 'Read', False), ('You need to sign in again too.', 'Read', False)]
@@ -565,7 +592,7 @@ class Here(Base):
         self.assertEqual((sorted(left()), {row['id'] for row in self.app.agents()['owed']}), (both, ids))
         tell('INSERT INTO orchestration_v2_projection_runs VALUES ("read3", "read", 3, "running", ?, NULL, "{}")', (when(2),))
         self.assertEqual(sorted(left()), both)
-        tell('INSERT INTO orchestration_v2_projection_turn_items VALUES ("read", "read3", 9, "user_message", ?, ?)', (when(2), json.dumps({'text': 'Did that.'})))
+        tell('INSERT INTO orchestration_v2_projection_turn_items VALUES ("read", "read3", 9, "user_message", ?, ?, "completed")', (when(2), json.dumps({'text': 'Did that.'})))
         self.assertEqual([row[2] for row in left()], [True, True])
         tell('UPDATE orchestration_v2_projection_threads SET archived_at = ? WHERE thread_id = "read"', (when(1),))
         self.assertEqual(left(), [])
