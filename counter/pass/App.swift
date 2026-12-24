@@ -127,7 +127,7 @@ final class Light: NSObject, NSMenuDelegate {
             item?.menu = menu
         }
         // Only a job's own progress is a percentage. Moving files or a silent script is a word.
-        let says = PassModel.shared.doubt(first) != nil ? "no word" : first.stage == "sending" ? "sending" : first.stage == "returning" ? "returning" : PassModel.shared.stalled(first) != nil ? "stuck?" : first.fraction.map(Say.percent) ?? "running"
+        let says = PassModel.shared.doubt(first) != nil ? "no word" : first.stage == "sending" ? "sending" : first.stage == "returning" ? "returning" : PassModel.shared.stalled(first) != nil ? "stuck?" : first.fraction.map(Say.done) ?? "running"
         if item?.button?.title != " " + says { item?.button?.title = " " + says }
         item?.button?.toolTip = Say.brief(first)
     }

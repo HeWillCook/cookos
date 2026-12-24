@@ -104,7 +104,7 @@ struct Lead: View {
             Spacer(minLength: 8).frame(maxHeight: 30)
             HStack(alignment: .bottom) {
                 if job.stage == "running", let part = job.fraction {
-                    Text(Say.percent(part)).font(Face.big).foregroundStyle(model.doubt(job) == nil ? Ink.work : Ink.soft)
+                    Text(Say.done(part)).font(Face.big).foregroundStyle(model.doubt(job) == nil ? Ink.work : Ink.soft)
                 } else {
                     Text(Say.doing(job)).font(Face.card).foregroundStyle(Ink.work)
                 }
@@ -338,7 +338,7 @@ struct JobRow: View {
     @MainActor private var going: String {
         let model = PassModel.shared
         if job.waiting { return model.turn(job) }
-        return [Say.stage(job), job.fraction.map(Say.percent), model.stalled(job) ?? model.ready(job)].compactMap { $0 }.joined(separator: ", ")
+        return [Say.stage(job), job.fraction.map(Say.done), model.stalled(job) ?? model.ready(job)].compactMap { $0 }.joined(separator: ", ")
     }
     @MainActor private var what: String { !job.over ? going : job.unsure ? (wide ? Say.ending(job) : "End not confirmed") : job.bad ? (wide ? Say.ending(job) : "Failed") : job.stage == "stopped" ? "Stopped" : Say.files(job) }
     @MainActor private var about: String { wide || tall || !job.over ? what : "\(what), \(Say.moment(job.ended ?? job.started))" }

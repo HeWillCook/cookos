@@ -66,11 +66,46 @@ class Busy(Stop):
     pass
 
 
-def small(name):
-    """The ffmpeg filter that makes a picture 960 wide, and bright enough to look at."""
-    if Path(name).suffix.lower() not in LINEAR:
-        return 'scale=960:-2'
-    return 'scale=960:-2,format=gbrpf32le,geq=' + ':'.join(f"{c}='pow(clip({c}(X,Y),0,1),1/2.2)'" for c in 'rgb')
+# ffmpeg cannot read the DWAA that Blender writes into EXR files. The OpenImageIO in Blender's own Python can.
+# The Grill's Python gets this, finds the newest Blender and hands it the work.
+SHRINK = r'''
+import glob, re, subprocess, sys
+CODE = """
+import os, sys, tempfile
+import numpy, OpenImageIO as oiio
+path = sys.argv[1]
+source, parts = oiio.ImageInput.open(path), []
+while source.seek_subimage(len(parts), 0):
+    parts.append(source.spec().channelnames)
+source.close()
+# Blender can put each pass in a part of its own. The finished picture is the combined one.
+part = next((i for i, names in enumerate(parts) if any('Combined' in name for name in names)), 0)
+colors = [next((name for name in parts[part] if name.split('.')[-1] == color), None) for color in 'RGB']
+if None in colors:                  # Depth or a mask has no colors.
+    colors = [parts[part][0]] * 3
+image = oiio.ImageBufAlgo.channels(oiio.ImageBuf(path, part, 0), tuple(colors), ('R', 'G', 'B'))
+high = max(1, round(image.spec().height * 960 / image.spec().width))
+image = oiio.ImageBufAlgo.resize(image, roi=oiio.ROI(0, 960, 0, high, 0, 1, 0, 3))
+# These files hold linear light, which looks far too dark as it is.
+light = numpy.clip(numpy.nan_to_num(image.get_pixels(oiio.FLOAT)), 0, 1) ** (1 / 2.2)
+out = oiio.ImageBuf(oiio.ImageSpec(960, high, 3, oiio.UINT8))
+out.set_pixels(out.roi, light)
+with tempfile.TemporaryDirectory() as folder:
+    shot = os.path.join(folder, 'shot.jpg')
+    if not out.write(shot):
+        sys.exit(out.geterror())
+    with open(shot, 'rb') as file:
+        sys.stdout.buffer.write(file.read())
+"""
+found = glob.glob(r'C:\Program Files\Blender Foundation\*\*\python\bin\python.exe')
+newest = max(found, key=lambda path: [int(number) for number in re.findall(r'\d+', path)])
+sys.exit(subprocess.run([newest, '-c', CODE, sys.argv[1]]).returncode)
+'''
+
+
+def shrink(path):
+    """What to ask the Grill, and what to send it, for a small JPEG of an EXR or HDR file there."""
+    return f'python - "{path}"', SHRINK.encode()
 
 
 NAMES = 3000                            # How many names of what came back a ticket holds.
@@ -190,13 +225,21 @@ class Ticket:
             newest = max(main, key=lambda file: file.stat().st_mtime, default=None)
             if not newest:
                 return
-            if newest.suffix.lower() in STILLS - LINEAR:
-                make = ['sips', '-s', 'format', 'jpeg', '-Z', '960', str(newest), '--out', str(new)]
-            else:                               # For a video, the most typical of its first frames.
-                pick = 'thumbnail,' if newest.suffix.lower() in VIDEOS else ''
-                make = [shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(newest),
-                        '-vf', pick + small(newest.name), '-frames:v', '1', '-pix_fmt', 'yuvj420p', str(new)]
-            done = subprocess.run(make, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            if newest.suffix.lower() in LINEAR:     # The Mac cannot read these, and the Grill still has them.
+                parts = newest.relative_to(self.about['folder']).parts
+                if any(re.search(r'["%&|<>^!:*?]', part) for part in parts):
+                    return                          # Not a name to put in a Windows command.
+                ask, script = shrink('\\'.join([self.about['there'], *parts]))
+                done = subprocess.run([*BATCH_SSH, ask], input=script, capture_output=True, timeout=20)
+                if not done.returncode and done.stdout.startswith(b'\xff\xd8'):
+                    new.write_bytes(done.stdout)
+            else:
+                if newest.suffix.lower() in STILLS:
+                    make = ['sips', '-s', 'format', 'jpeg', '-Z', '960', str(newest), '--out', str(new)]
+                else:                               # For a video, the most typical of its first frames.
+                    make = [shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(newest),
+                            '-vf', 'thumbnail,scale=960:-2', '-frames:v', '1', '-pix_fmt', 'yuvj420p', str(new)]
+                done = subprocess.run(make, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
             if not done.returncode and new.is_file():
                 new.replace(shot)
                 self.about['picture'] = newest.name

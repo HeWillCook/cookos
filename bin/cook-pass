@@ -479,8 +479,12 @@ def preview(id):
     if not parts:
         raise Stop('No picture yet')
     path = '\\'.join([job['there'], *parts])
-    when = '' if at is None else f'-ss {at} '
-    made = remote(f'ffmpeg -v error -nostdin {when}-i "{path}" -vf "{grill.small(parts[-1])}" -frames:v 1 -q:v 3 -pix_fmt yuvj420p -f mjpeg -', text=False)
+    if Path(parts[-1]).suffix.lower() in grill.LINEAR:
+        ask, script = grill.shrink(path)
+        made = remote(ask, input=script, text=False)
+    else:
+        when = '' if at is None else f'-ss {at} '
+        made = remote(f'ffmpeg -v error -nostdin {when}-i "{path}" -vf scale=960:-2 -frames:v 1 -q:v 3 -pix_fmt yuvj420p -f mjpeg -', text=False)
     if made.returncode or not made.stdout.startswith(b'\xff\xd8'):
         raise Stop('That frame could not be read')
     shot = grill.JOBS / f'{id}.jpg'
@@ -901,11 +905,14 @@ def moment(text):
 
 def agents(now=None):
     """What the agents in T3 Code are doing, which of them wait for an answer, and what they finished that nobody has opened yet."""
-    names = 'thread_id, title, project, by, seen, settled, parent, group, model, status, asked, ended, waits, run_id'
+    names = 'thread_id, title, project, by, seen, settled, parent, group, model, status, asked, ended, waits, run_id, tasks, pulls, helpers'
     ask = """
         SELECT t.thread_id, t.title, p.title, json_extract(t.payload_json, '$.createdBy'), json_extract(t.payload_json, '$.lastVisitedAt'),
                json_extract(t.payload_json, '$.settledAt'), json_extract(t.payload_json, '$.lineage.parentThreadId'), json_extract(t.payload_json, '$.group'), json_extract(r.payload_json, '$.modelSelection.model'), r.status, r.requested_at, r.completed_at,
-               EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'), r.run_id
+               EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'), r.run_id,
+               (SELECT json_extract(h.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads h
+                WHERE h.provider_thread_id = json_extract(t.payload_json, '$.activeProviderThreadId')), json_extract(t.payload_json, '$.pullRequests'),
+               EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id = t.thread_id AND i.type = 'subagent' AND i.status IN ('pending', 'running', 'waiting'))
         FROM orchestration_v2_projection_threads t
         JOIN orchestration_v2_projection_runs r ON r.run_id = (
             SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status NOT IN ('queued', 'rolled_back')
@@ -919,7 +926,8 @@ def agents(now=None):
         with contextlib.closing(sqlite3.connect(f'file:{T3}?mode=ro', uri=True, timeout=2)) as book:
             rows = [dict(zip(names.split(', '), row)) for row in book.execute(ask, (since, json.dumps([item['thread'] for item in kept.values()])))]
             for row in rows:
-                if row['status'] in WORKING:
+                row['on'], row['needs'] = waits_on(row) if row['status'] in (*WORKING, 'completed') else ([], False)
+                if row['status'] in WORKING or row['on']:
                     row.update(doing(book, row))
             out = {'working': [], 'unread': [], 'recent': [], 'older': [], 'owed': []}
             sort_out(book, rows, out)
@@ -937,17 +945,41 @@ WORKING = ('preparing', 'starting', 'running', 'waiting')
 RECENT = 8                              # Finished agents to list, opened or not.
 
 
+def waits_on(row):
+    """What a thread still waits for, and whether that is the user. A run can end while its thread goes on: T3 Code wakes it when a
+    background task, a helper or a watched pull request is ready. These are T3 Code's own rules, so a server left running does not count."""
+    names = {'command': 'A command', 'monitor': 'A monitor', 'subagent': 'A helper', 'background_task': 'A background task'}
+    tasks = [task for task in json.loads(row['tasks'] or '[]')
+             if task.get('awaited') or task.get('needsUserAction') or task.get('kind') in ('subagent', 'background_task')]
+    on = [plain(task.get('description'))[:200] or names.get(task.get('kind'), 'A background task') for task in tasks]
+    if row['helpers'] and not any(task.get('kind') == 'subagent' for task in tasks):
+        on.append(names['subagent'])
+    for pull in json.loads(row['pulls'] or '[]'):
+        watch = pull.get('watch')
+        if watch is None or pull.get('source') == 'stack-dismissed':
+            continue
+        if watch.get('checksPending') is False and watch.get('until') != 'merged' and (pull.get('snapshot') or {}).get('state') != 'merged':
+            continue                        # Nothing runs on it now.
+        on.append(f'Pull request #{pull.get("number")}')
+    return on, any(task.get('needsUserAction') for task in tasks)
+
+
 def sort_out(book, rows, out):
-    """Who works, who finished that nobody has opened yet, and the newest finished ones with what they said at the end."""
+    """Who works or waits, who finished that nobody has opened yet, and the newest finished ones with what they said at the end."""
     over = []
     for row in rows:
         busy = row['status'] in WORKING
+        held = not busy and bool(row['on'])     # Its run ended, and it is not done.
         said = {'id': row['thread_id'], 'title': row['title'], 'project': row['project'] or '', 'model': model(row['model']), **badge(row), 'helper': row['by'] == 'agent',
-                'at': moment(row['asked'] if busy else row['ended']), 'asks': bool(row['waits']), 'failed': row['status'] == 'failed'}
-        if busy:
+                'at': moment(row['asked'] if busy else row['ended']), 'asks': bool(row['waits']) or row['needs'], 'failed': row['status'] == 'failed'}
+        if busy or held:
             parent = next((other['title'] for other in rows if other['thread_id'] == row['parent']), None) if row['by'] == 'agent' else None
-            said.update(state='asks' if said['asks'] else 'waiting' if row['status'] == 'waiting' else 'starting' if row['status'] != 'running' else 'running',
-                        parent=parent, **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved')})
+            said.update(state='asks' if said['asks'] else 'waiting' if held or row['status'] == 'waiting' else 'starting' if row['status'] != 'running' else 'running',
+                        parent=parent, on=', '.join(row['on']), **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved')})
+            if row['needs'] and not said['question']:
+                said['question'] = f'It waits for you: {said["on"]}'
+            if held:
+                said['left'] = row['left']      # What it left for the user holds while it waits.
             out['working'].append(said)
         elif row['by'] != 'agent' and row['status'] in ('completed', 'failed', 'cancelled'):
             said['why'] = why(book, row) if row['status'] != 'completed' else ''
@@ -955,7 +987,7 @@ def sort_out(book, rows, out):
                 continue                # The user stopped it.
             said['failed'] = row['status'] != 'completed'
             over.append((said, not row['settled'] and said['at'] > moment(row['seen']), row))
-    out['working'].sort(key=lambda row: (not row['asks'], row['helper'], row['at']))
+    out['working'].sort(key=lambda row: (not row['asks'], row['state'] == 'waiting', row['helper'], row['at']))
     over.sort(key=lambda each: -each[0]['at'])
     for i, (said, new, row) in enumerate(over):
         about = doing(book, row)
@@ -979,7 +1011,7 @@ def left_now(book, rows, out, kept, now):
     """Everything agents left for the user, one by one and newest first. T3 Code only shows the end of a thread, so each is written down here:
     it stays when the agent goes on or the thread gets old. An archived thread takes its own with it, and so do 30 days."""
     titles, items = {row['thread_id']: row for row in rows}, dict(kept)
-    over = {said['id']: said for part in ('unread', 'recent', 'older') for said in out[part]}
+    over = {said['id']: said for part in ('working', 'unread', 'recent', 'older') for said in out[part] if 'left' in said}
     for said in over.values():
         for text in said['left']:
             mark = hashlib.sha256(f'{said["id"]} {text}'.encode()).hexdigest()[:12]

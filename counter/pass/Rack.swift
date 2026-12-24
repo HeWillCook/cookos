@@ -90,6 +90,7 @@ struct Plate<Content: View>: View {
                     }
                 }
                 .animation(.easeInOut(duration: 1.2), value: lit)
+                .geometryGroup()            // Only the light fades. When the plate moves, this is there at once.
                 .clipped()
                 .accessibilityHidden(true)
             }
@@ -103,6 +104,7 @@ struct Plate<Content: View>: View {
                             .overlay { if lit.moving, !still { Sweep(color: lit.hue, time: 5 - 2 * (lit.glow * 4).rounded() / 4) } }
                             .frame(maxHeight: .infinity, alignment: .top)
                             .animation(.easeInOut(duration: 1.2), value: lit)
+                            .geometryGroup()
                     }
                     if left { screws(.leading, 0) }
                     if right { screws(.trailing, 2) }
@@ -175,6 +177,7 @@ struct Chip: View {
             .overlay { Rectangle().strokeBorder(color ?? Ink.rim, lineWidth: 2) }
             .shadow(color: (color ?? .clear).opacity(0.5 + 0.4 * glow), radius: 5 + 9 * glow)
             .animation(.easeInOut(duration: 1.2), value: glow)
+            .geometryGroup()
             .accessibilityHidden(true)
     }
 }
