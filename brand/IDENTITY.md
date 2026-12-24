@@ -28,8 +28,8 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 
 ## 3. Locked Wallpaper & Production Export Kit
 
-- **Wallpaper (`2880×1864`, Chip City):** [counter/Chip-City.png](../counter/Chip-City.png), made by [s_city.py](wallpapers/src/s_city.py). [counter/Chip-City-Wide.png](../counter/Chip-City-Wide.png) (`2880×1620`) is the same render cropped for the Grill's screens. The other 13 are in [wallpapers/gallery](wallpapers/gallery).
-- **Banner and share card background (C3 Stepped Steel Terraces):** [brand/wallpapers/stepped-steel-terraces.svg](wallpapers/stepped-steel-terraces.svg), also the previous wallpaper at [counter/Stepped-Steel.png](../counter/Stepped-Steel.png)
+- **Wallpaper (`2880×1864`, Chip City):** [counter/Chip-City.png](../counter/Chip-City.png), made by [s_city.py](wallpapers/src/s_city.py). [counter/Chip-City-Wide.png](../counter/Chip-City-Wide.png) (`2880×1620`) is the same render cropped for the Grill's screens. All 14 render scripts live in [wallpapers/src](wallpapers/src) so any alternate can be re-rendered on demand.
+- **Banner and share card background (C3 Stepped Steel Terraces):** [brand/wallpapers/stepped-steel-terraces.svg](wallpapers/stepped-steel-terraces.svg) (regenerates banners, icons, and an optional 4K Stepped Steel render via `export-brand-kit.swift`)
 - **Interactive Multi-Use-Case Lookbook:** [brand/showcase.html](showcase.html)
 - **Regenerate the production exports and Stepped Steel anytime:** `swift brand/scripts/export-brand-kit.swift`. Chip City has [its own scripts](wallpapers/src/README.md).
 - **Production Exports (`brand/exports/`):**

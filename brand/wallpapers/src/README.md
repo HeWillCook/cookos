@@ -1,6 +1,6 @@
 # Wallpaper sources
 
-These scripts make the 14 images in [../gallery](../gallery). `s_*.py` are Blender scenes. The rest are shaders and simulations. Every image comes from code, so colors, camera and size can change.
+These scripts render the 14 CookOS wallpapers (including the active Chip City preview in [../gallery/02-chip-city.webp](../gallery/02-chip-city.webp)). `s_*.py` are Blender scenes. The rest are shaders and simulations. Every image comes from code, so colors, camera and size can change.
 
 Setup, from this folder:
 

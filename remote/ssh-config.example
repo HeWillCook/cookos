@@ -13,6 +13,17 @@
 #     ServerAliveInterval 30
 #     ServerAliveCountMax 3
 
+# Private storage, Syncthing hub, and archive guest on The Kitchen.
+# Host pantry
+#     HostName pantry.your-tailnet.ts.net
+#     User will
+#     IdentityFile ~/.ssh/cook_pantry_ed25519
+#     IdentitiesOnly yes
+#     AddKeysToAgent yes
+#     UseKeychain yes
+#     ServerAliveInterval 30
+#     ServerAliveCountMax 3
+
 # The Grill, for GPU jobs. Its account has no admin rights.
 # Host grill
 #     HostName grill.your-tailnet.ts.net
@@ -35,3 +46,7 @@
 #     UseKeychain no
 #     ServerAliveInterval 30
 #     ServerAliveCountMax 3
+
+# Note: Oven (public hosting VM) stays isolated from private machines.
+# If you add an SSH entry for Oven later, give it its own key and never
+# forward your SSH agent to it.

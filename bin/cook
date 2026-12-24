@@ -223,7 +223,7 @@ if [ "$#" -gt 1 ]; then
 fi
 case "${1:-help}" in
     help|-h|--help) usage ;;
-    intro) exec "$(dirname "$(realpath "$0")")/../terminal/afterglow/welcome" ;;
+    intro) exec "$(dirname "$(realpath "$0")")/../terminal/forge/welcome" ;;
     keys) keys ;;
     doctor) doctor ;;
     workspaces|bar) workspaces "$1" ;;

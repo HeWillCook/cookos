@@ -27,16 +27,17 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 
 ## Which machine does what?
 
-| Name | Role | State at bootstrap |
+| Name | Role | State |
 | --- | --- | --- |
-| The Counter | MacBook, daily interface | Local checks available |
-| The Kitchen | Physical Proxmox host | Planned |
-| Stove | Ubuntu development guest | Planned first remote target |
-| Oven | Public hosting guest | Planned |
-| Pantry | Private storage | Deferred |
-| The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Set up, see [The Grill](#the-grill) |
+| The Counter | MacBook, daily interface | Active |
+| The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Bring-up ready — see [remote/stove-setup.md](remote/stove-setup.md) |
+| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (16 GB, 200 GB) | Bring-up ready |
+| Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Bring-up ready |
+| Oven | Isolated public hosting VM (4 GB, 40 GB) | Planned |
+| Freezer | Separate 1 TB backup SSD attached to The Kitchen | Bring-up ready |
+| The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
 
-[HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up.
+[HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up. [remote/stove-setup.md](remote/stove-setup.md) is the step-by-step bring-up runbook for The Kitchen, Stove, Pantry, Freezer, and Oven.
 
 These names describe roles. We have not renamed any computer. Brain stays independent. The existing vault named The Kitchen is unrelated.
 
@@ -85,7 +86,7 @@ Workspace 9 starts in accordion layout so only one stacked window takes most of 
 
 With AeroSpace running, use `cook bar` to compile and open the native macOS menu bar indicator ([WorkspaceBar.swift](counter/WorkspaceBar.swift), [ControlCenter.swift](counter/ControlCenter.swift), [ShortcutHUD.swift](counter/ShortcutHUD.swift), [VoiceRecorder.swift](counter/VoiceRecorder.swift)). The red block slides to the workspace you switch to. Click the menu bar indicator to open the **CookOS Control Center**. It draws all nine workspaces as small floor plans ([FloorPlan.swift](counter/FloorPlan.swift)), with each window where it sits on screen. A small arrow marks an expanded window, and floating windows sit in the corner. Hidden workspaces use their real window sizes and the positions from your last visit. Below are one line of health (disk, memory, and any machine that is offline), voice notes, and quick launchers. **Options** holds the menu bar styles, the pane outline, voice formats, recordings, and Quit. Press **Caps Lock + V** anywhere to start recording a raw voice message, then tap **Esc** (or quick-tap **Caps Lock** / **Caps Lock + V**) to finish — the audio file is saved to `~/Documents/Voice2File/` and copied to your clipboard ready to `⌘V` directly into T3 Code. Press **Caps Lock + /** anywhere to open the shortcut keyboard, a US MacBook Air layout with the keys you can press lit up. Hold Caps Lock, Option or Control, or press Control + A or Space, to switch layers. Press or point at a key to read what it does (`Esc` or click outside to dismiss). It does not launch at login.
 
-The wallpaper is [Chip City](counter/Chip-City.png), a circuit-board city with the HeWillCook mark on the processor. The Grill uses [a 16:9 version](counter/Chip-City-Wide.png), and its bar is see-through like the menu bar here. Chip City is one of 14 in [brand/wallpapers/gallery](brand/wallpapers/gallery), and [the scripts that made them](brand/wallpapers/src/README.md) can render any of them again. The lossless originals are in Pantry under `Media/Wallpapers/CookOS`, or in `~/Documents/To Pantry` until Pantry is running. [Stepped Steel](counter/Stepped-Steel.png) and [Mocha Hills](counter/Mocha-Hills.png) are the earlier wallpapers. To switch back to stock macOS, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
+The wallpaper is [Chip City](counter/Chip-City.png), a circuit-board city with the HeWillCook mark on the processor. The Grill uses [a 16:9 version](counter/Chip-City-Wide.png), and its bar is see-through like the menu bar here. All 14 wallpaper scenes can be re-rendered anytime from [brand/wallpapers/src](brand/wallpapers/src/README.md). The lossless originals live in Pantry under `Media/Wallpapers/CookOS`, or in `~/Documents/To Pantry` until Pantry is running. To switch back to stock macOS, choose Big Sur Graphic in System Settings → Wallpaper. System Settings → Menu Bar controls the visible icons. The original setup showed Siri, Spotlight, Bluetooth, DisplayLink Manager, ChatGPT, Raycast, T3 Code (Nightly) and Zen, with Focus always visible and clock seconds enabled.
 
 
 If tiling stops, run `cook workspaces`, then `cook bar`. On this Mac, suppressing AeroSpace’s own menu item caused it to quit on launch. The launcher restores its visibility flag when needed and checks for a live connection. Leave the AeroSpace switch alone in Menu Bar settings. Stats shows CPU, memory and disk usage percentages in three mini widgets.
@@ -120,7 +121,7 @@ While a job runs, its progress is in the menu bar (Command-drag it to the right 
 
 To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
 
-[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](brand/design-review/dashboard/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json`, and the readings behind the graphs are in `history` beside it.
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json`, and the readings behind the graphs are in `history` beside it.
 
 ## The Grill
 
