@@ -475,7 +475,7 @@ struct SousPlate: View {
                                 HStack(spacing: 7) { Glyph(sign: .plan(limit.who), size: 14); Text(limit.name).foregroundStyle(Ink.ink) }.fixedSize()
                                 Bar(part: Double(limit.left ?? 0) / 100, color: limit.low ? Ink.look : Sign.plan(limit.who).color).frame(minWidth: 24)
                                 Text(limit.amount).font(limit.left == nil ? Face.small : Face.strong).foregroundStyle(limit.low ? Ink.look : limit.left == nil ? Ink.soft : Ink.ink)
-                                Text(limit.resets.flatMap(Say.reset) ?? "Unknown").foregroundStyle(Ink.soft).fixedSize()
+                                Text(limit.resets.flatMap(Say.reset) ?? (limit.percent == 0 ? "—" : "Unknown")).foregroundStyle(Ink.soft).fixedSize()
                             }
                         }
                     }
@@ -498,11 +498,20 @@ struct SousPlate: View {
 
     private func visit(_ link: String) { if let url = URL(string: link), url.scheme == "https" { NSWorkspace.shared.open(url) } }
 
-    /// Each agent's limits together, the shortest window first.
+    /// Each agent's limits together, keeping pools together and the shortest window first.
     private func inOrder(_ limits: [Sous.Limit]) -> [Sous.Limit] {
         let who = limits.map(\.who), windows = ["hour", "da", "week", "month"]
+        func pool(_ window: String) -> String {
+            var lower = window.lowercased()
+            for token in ["rolling ", "5-hour", "weekly", "monthly", "daily", "session"] { lower = lower.replacingOccurrences(of: token, with: "") }
+            return lower.trimmingCharacters(in: .whitespaces)
+        }
+        let pools = limits.map { ($0.who, pool($0.window)) }
         func place(_ limit: Sous.Limit) -> Int {
-            (who.firstIndex(of: limit.who) ?? 0) * 10 + (windows.firstIndex { limit.window.lowercased().contains($0) } ?? windows.count)
+            let group = who.firstIndex(of: limit.who) ?? 0
+            let sub = pools.firstIndex { $0.0 == limit.who && $0.1 == pool(limit.window) } ?? 0
+            let span = windows.firstIndex { limit.window.lowercased().contains($0) } ?? windows.count
+            return group * 1000 + sub * 10 + span
         }
         return limits.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element)
     }

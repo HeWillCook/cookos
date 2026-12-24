@@ -685,6 +685,15 @@ class Usage(Base):
             said = self.app.limit({'id': 'codex', 'name': 'Codex'}, {'id': 'w', 'label': 'Weekly', 'percent': 40, 'resetAt': ends * 1000, 'updatedAt': at * 1000}, now=1000)
             self.assertEqual((said['percent'], said['exact']), want)
 
+    def test_antigravity_limits_from_usage_dash(self):
+        card = {'id': 'antigravity', 'name': 'Antigravity'}
+        live = self.app.limit(card, {'id': 'gemini-5h', 'label': 'Gemini 5-hour', 'percent': 25.6, 'resetAt': 2_000_000, 'updatedAt': 990_000, 'confidence': 'exact'}, now=1000)
+        unused = self.app.limit(card, {'id': '3p-5h', 'label': 'Claude/GPT 5-hour', 'percent': 0, 'resetAt': None, 'updatedAt': 990_000, 'confidence': 'exact'}, now=1000)
+        stale = self.app.limit(card, {'id': 'gemini-weekly', 'label': 'Gemini weekly', 'percent': 69.3, 'resetAt': 2_000_000, 'updatedAt': 0, 'confidence': 'stale'}, now=1000)
+        self.assertEqual((live['who'], live['window'], live['percent'], live['exact']), ('Antigravity', 'Gemini 5-hour', 25.6, True))
+        self.assertEqual((unused['percent'], unused['resets'], unused['exact']), (0, None, True))
+        self.assertEqual((stale['percent'], stale['exact']), (69.3, False))
+
     def test_usage(self):
         self.assertEqual(self.main('--help')[0], 0)
         self.assertEqual(self.main('nonsense')[0], 2)

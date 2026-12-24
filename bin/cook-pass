@@ -827,7 +827,7 @@ def limit(card, window, now=None):
     now, resets, at = now or time.time(), (window.get('resetAt') or 0) / 1000, (window.get('updatedAt') or 0) / 1000
     over = bool(resets and resets <= now)
     return {'id': f'{card["id"]} {window.get("id")}', 'who': card['name'], 'window': window.get('label') or '', 'percent': None if over else window.get('percent'),
-            'resets': None if over or not resets else resets, 'exact': window.get('confidence') != 'estimated' and (not at or now - at < 600), 'at': at or None}
+            'resets': None if over or not resets else resets, 'exact': window.get('confidence') not in ('estimated', 'stale') and (not at or now - at < 600), 'at': at or None}
 
 
 def sous():
@@ -882,7 +882,7 @@ def model(name):
     return ' '.join({'gpt': 'GPT', 'glm': 'GLM'}.get(word, word[:1].upper() + word[1:]) for word in words if word)
 
 
-MAKERS = {'claude': 'claude', 'gpt': 'openai', 'codex': 'openai', 'gemini': 'gemini', 'deepseek': 'deepseek'}
+MAKERS = {'claude': 'claude', 'gpt': 'openai', 'codex': 'openai', 'gemini': 'gemini', 'antigravity': 'gemini', 'deepseek': 'deepseek'}
 
 
 def maker(name):
