@@ -88,6 +88,19 @@ struct Grill: Decodable {
     var memory, disk: [Double]?
 }
 
+/// What cook store is putting away from this Mac, or did lately.
+struct Moves: Decodable {
+    struct Move: Decodable, Identifiable {
+        let id, name, to, stage: String
+        /// Files and bytes of the stage it is in.
+        let done, of: Int
+        let bytes, size, started: Double
+        var ended: Double?
+        var note: String?
+    }
+    let moves: [Move]
+}
+
 struct Kitchen: Decodable {
     struct Node: Decodable { let name: String; let on: Bool; let cpu, cores: Double; let memory: [Double]; let up: Double }
     struct Guest: Decodable, Identifiable {
@@ -316,6 +329,7 @@ final class PassModel: ObservableObject {
     @Published var jobs: [Job]?
     @Published var grill: Grill?
     @Published var kitchen: Kitchen?
+    @Published var moves: [Moves.Move]?
     @Published var counter: Counter?
     @Published var unsaved: Unsaved?
     @Published var sous: Sous?
@@ -366,6 +380,7 @@ final class PassModel: ObservableObject {
     private func pace(_ part: String, visible: Bool) -> Double? {
         if part == "jobs" { return visible ? 2 : 10 }       // Hidden, it still drives the menu bar and notifications.
         if part == "history" { return heard[part] == nil ? 5 : nil }
+        if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
             return ["counter": 120, "agents": 60, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
@@ -388,7 +403,7 @@ final class PassModel: ObservableObject {
     private func tick() {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
-        for part in ["jobs", "history", "grill", "kitchen", "counter", "agents", "sous", "unsaved"] {
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "counter", "agents", "sous", "unsaved"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -439,6 +454,7 @@ final class PassModel: ObservableObject {
                 past[name] = old.filter { $0.at < start } + live
             }
         case "kitchen": kitchen = try decoder.decode(Kitchen.self, from: data)
+        case "moves": moves = try decoder.decode(Moves.self, from: data).moves
         case "unsaved": unsaved = try decoder.decode(Unsaved.self, from: data)
         case "agents": agents = try decoder.decode(Agents.self, from: data)
         case "sous": sous = try decoder.decode(Sous.self, from: data)
@@ -549,7 +565,7 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "grill": 100, "kitchen": 90, "counter": 150, "agents": 90, "sous": 1000, "unsaved": 1500]
+    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "agents": 90, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
     func stale(_ part: String) -> String? {
@@ -581,7 +597,7 @@ final class PassModel: ObservableObject {
         }
     }
 
-    static let parts = ["jobs": "Jobs", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "agents": "T3 Code", "sous": "AI limits and pull requests",
+    static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "agents": "T3 Code", "sous": "AI limits and pull requests",
                         "unsaved": "Unsaved work", "history": "The graphs' past"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
@@ -720,6 +736,9 @@ final class PassModel: ObservableObject {
             all.append(Matter(id: thread.id, title: "\(thread.title) stopped", note: "\(Say.moment(thread.at)). \(thread.why?.isEmpty == false ? thread.why! : "This agent ended with an error")", rank: .failure, go: .agent(thread.id)))
         }
         for one in owed { all.append(Matter(id: one.id, title: one.text, note: "Left by \(one.title)", rank: .left, go: .agent(one.thread))) }
+        for move in moves ?? [] where move.stage == "failed" {
+            all.append(Matter(id: move.id, title: "\(move.name) did not move to Pantry", note: move.note ?? "It stopped before it finished", rank: .failure))
+        }
         for machine in ["kitchen", "grill", "counter"] { all += health(machine) }
         for pull in sous?.pulls ?? [] {
             guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || pull.ready == true else { continue }

@@ -252,6 +252,8 @@ struct KitchenPlate: View {
         let color = old != nil || up < guests.count ? Ink.look : guests.isEmpty ? Ink.soft : Ink.good
         return Plate(cut: 2, lit: model.light(on: .kitchen)) {
             let layout = width >= 860 ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            VStack(spacing: 10) {
+            ForEach(model.moves ?? []) { MoveRow(move: $0) }
             layout {
                 Machine(name: "Kitchen", chip: "kitchen", about: ["Beelink, Proxmox", node.map { "On for \(Say.span($0.up))" } ?? ""],
                         state: old == nil && !model.health("kitchen").isEmpty ? "" : state, color: color, health: old == nil ? model.health("kitchen") : [], glow: model.glow(.kitchen)) {
@@ -275,6 +277,7 @@ struct KitchenPlate: View {
                     }
                 }
                 .frame(width: width >= 860 ? min(304, width * 0.22) : nil).padding(.top, 4)
+            }
             }
             .padding(.horizontal, 26).padding(.vertical, 12)
         }
@@ -310,6 +313,39 @@ struct KitchenPlate: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glass()
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Something on its way from this Mac to Pantry: how far it is, or how it ended.
+private struct MoveRow: View {
+    let move: Moves.Move
+
+    var body: some View {
+        let failed = move.stage == "failed", going = move.ended == nil, part = move.size > 0 ? min(1, move.bytes / move.size) : 0
+        let color = failed ? Ink.fail : going ? Ink.work : Ink.good
+        VStack(spacing: 7) {
+            HStack(spacing: 10) {
+                Glyph(sign: Sign(symbol: "externaldrive.fill", color: Brand.violet), size: 14)
+                Text(going ? "Moving \(move.name) to Pantry" : failed ? "\(move.name) did not move" : "\(move.name) is in Pantry").font(Face.strong).foregroundStyle(Ink.ink)
+                Text(detail).font(Face.small).foregroundStyle(failed ? Ink.fail : Ink.soft).help(move.note ?? "")
+                Spacer(minLength: 8)
+                Text(going ? Say.percent(part) : "\(failed ? "Stopped" : "Done") \(Say.when(move.ended ?? move.started))").font(Face.strong).foregroundStyle(color)
+            }
+            .lineLimit(1)
+            if going { Bar(part: part, color: color) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .slot()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        let size = Int64(move.size).formatted(.byteCount(style: .file))
+        if move.stage == "failed" { return move.note ?? "" }
+        if move.ended != nil { return "\(move.of) files, \(size). \(move.note ?? "")" }
+        let step = ["reading": "Step 1 of 3, reading. What is only in iCloud downloads now", "comparing": "Step 2 of 3, comparing with Pantry",
+                    "copying": "Step 2 of 3, copying", "checking": "Step 3 of 3, checking Pantry's copy"][move.stage] ?? move.stage
+        return "\(step). \(move.done) of \(move.of) files, \(size)"
     }
 }
 

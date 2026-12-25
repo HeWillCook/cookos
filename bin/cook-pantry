@@ -6,7 +6,7 @@ match on both sides: Pantry's School/2026-fall/CS-3210 is ~/School/2026-fall/CS-
 Nothing here erases a file. Replaced Pantry files go to .versions, and local
 copies go to the Trash.
 """
-import argparse, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, time, unicodedata
+import argparse, contextlib, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -146,14 +146,65 @@ def fingerprint(path):
     return ('x:' if info.st_mode & 0o100 else 'f:') + digest.hexdigest()
 
 
-def fingerprints(files):
+def fingerprints(files, each=lambda name: None):
+    def one(name):
+        mark = fingerprint(files[name])
+        each(name)
+        return mark
     with ThreadPoolExecutor(4) as pool:
-        return dict(zip(files, pool.map(fingerprint, files.values())))
+        return dict(zip(files, pool.map(one, files)))
+
+
+class Move:
+    """How far a cook store has got, written where The Pass can read it. Trouble writing it never stops the move."""
+
+    def __init__(self, name, to, quiet=False):
+        self.file = STATE / 'moves' / f'{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.json'
+        self.said = {'id': self.file.stem, 'name': name, 'to': to, 'pid': os.getpid(), 'started': time.time(),
+                     'stage': 'reading', 'done': 0, 'of': 0, 'bytes': 0, 'size': 0}
+        self.quiet, self.sizes, self.wrote, self.lock = quiet, {}, 0, threading.Lock()
+
+    def at(self, stage, files):
+        """Start a stage that goes through these files."""
+        self.sizes = {name: os.lstat(path).st_size for name, path in files.items()}
+        self.said.update(stage=stage, done=0, of=len(files), bytes=0, size=sum(self.sizes.values()))
+        self.write()
+
+    def step(self, name):
+        with self.lock:
+            self.said['done'] += 1
+            self.said['bytes'] += self.sizes.get(name, 0)
+            if time.time() - self.wrote >= 0.5:
+                self.write()
+
+    def end(self, stage, note):
+        self.said.update(stage=stage, note=note, ended=time.time())
+        self.write()
+
+    def write(self):
+        if self.quiet:
+            return
+        self.wrote = time.time()
+        with contextlib.suppress(OSError):
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            part = self.file.with_suffix('.part')
+            part.write_text(json.dumps(self.said))
+            os.replace(part, self.file)
+            for old in sorted(self.file.parent.glob('*.json'))[:-20]:
+                old.unlink()
 
 
 def stamp(path):
     info = os.lstat(path)
     return info.st_size, info.st_mtime_ns
+
+
+def carry_over(source, target):
+    """Give a copy its original's dates and permissions. Not Mac file flags, such as the one iCloud leaves:
+    a network share refuses them."""
+    info = os.stat(source)
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    os.chmod(target, stat.S_IMODE(info.st_mode))
 
 
 def copy(source, target, expected):
@@ -166,9 +217,10 @@ def copy(source, target, expected):
         if source.is_symlink():
             os.symlink(os.readlink(source), part)
         else:
-            shutil.copy2(source, part)
-            with open(part, 'rb') as written:
+            shutil.copyfile(source, part)
+            with open(part, 'rb+') as written:          # A network share only flushes a file open for writing.
                 os.fsync(written.fileno())
+            carry_over(source, part)
         if fingerprint(part) != expected:
             raise Stop(f'{target.name} did not copy correctly. Nothing was removed.')
         os.replace(part, target)
@@ -214,15 +266,28 @@ def store(args):
         raise Stop('That is Pantry itself.')
     check_worktrees(local)
 
+    move = Move(local.name, str(shelf), quiet=args.dry_run)
+    try:
+        put_away(args, root, local, shelf, move)
+    except (Stop, OSError, KeyboardInterrupt) as error:
+        move.end('failed', str(error) or 'Stopped by hand. Nothing was removed.')
+        raise
+    move.end('done', 'The Mac copy is still here' if local.exists() else 'The Mac copy is in the Trash')
+
+
+def put_away(args, root, local, shelf, move):
     print(f'Checking {local.name}...', flush=True)
     files, dirs, skipped = scan(local, skip_generated=True)
     before = {n: stamp(p) for n, p in files.items()}
-    here = fingerprints(files)
+    move.at('reading', files)                   # What is only in iCloud comes down as it is read.
+    here = fingerprints(files, move.step)
     target = root / shelf
     if target.exists() and target.is_dir() != local.is_dir():
         raise Stop(f'Pantry already has a different kind of item at {shelf}.')
     there_files = scan(target)[0] if target.exists() or target.is_symlink() else {}
-    there = fingerprints({n: p for n, p in there_files.items() if n in files})
+    already = {n: p for n, p in there_files.items() if n in files}
+    move.at('comparing', already)
+    there = fingerprints(already, move.step)
     base = load('base.json', {})
 
     send, newer, clash, retired = [], [], [], []
@@ -259,13 +324,17 @@ def store(args):
         target.mkdir(parents=True, exist_ok=True)
         for name in dirs:
             (target / name).mkdir(parents=True, exist_ok=True)
+    move.at('copying', {n: files[n] for n in send})
     for name in send:
         goal = there_files.get(name, target / name if name else target)
         if name in there:
             old = archive / name if name else archive
             old.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(goal, old, follow_symlinks=False)
+            shutil.copyfile(goal, old, follow_symlinks=False)
+            if not old.is_symlink():
+                carry_over(goal, old)
         copy(files[name], goal, here[name])
+        move.step(name)
 
     for name in retired:
         old = archive / name
@@ -275,7 +344,9 @@ def store(args):
 
     # Read Pantry's copy back before letting go of ours.
     final_files = scan(target)[0]
-    final = fingerprints({n: p for n, p in final_files.items() if n in here})
+    arrived = {n: p for n, p in final_files.items() if n in here}
+    move.at('checking', arrived)
+    final = fingerprints(arrived, move.step)
     wrong = [n for n in here if final.get(n) != here[n] and n not in newer]
     if wrong:
         raise Stop(f'{len(wrong)} files do not match in Pantry. Your copy is untouched.')
