@@ -18,3 +18,6 @@ restic backup --exclude .stversions "$HOME/Pantry/Library" "$HOME/Pantry/Sync" "
 restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 # Once a week, make sure the stored copy is still whole
 [ "$(date +%u)" != 7 ] || restic check
+# Only a run that got this far counts. The Pass reads this and warns when it grows old.
+mkdir -p "$HOME/.local/state/cookos"
+date +%s > "$HOME/.local/state/cookos/offsite-ok"
