@@ -362,6 +362,74 @@ class Grill(Base):
         self.assertEqual(self.app.the_grill(), {'state': 'silent', 'note': 'timed out'})
 
 
+class Tailnet(Base):
+    def setUp(self):
+        super().setUp()
+        self.app.TAILNET, self.app.SOMETIMES = self.home / 'tailnet.json', self.home / 'sometimes'
+        self.backend, self.online, self.peers, self.served, self.asked = 'Running', True, {}, {}, []
+        self.app.tailscale = self.said
+        self.peer('kitchen'), self.peer('t3os', Tags=['tag:trial'], KeyExpiry=None), self.peer('attic')
+        self.peer('grill', OS='windows'), self.peer('stove', Online=False, LastSeen='2026-12-01T10:00:00.123456789Z')
+        (self.home / 'sometimes').write_text('# may be off\nattic aa:bb:cc:dd:ee:ff\n')
+
+    def peer(self, name, **more):
+        self.peers[name] = {'ID': f'n-{name}', 'DNSName': f'{name}.tail0000.ts.net.', 'OS': 'linux', 'Online': True,
+                            'TailscaleIPs': [f'100.64.0.{len(self.peers) + 2}'], **more}
+
+    def said(self, *args, **how):
+        self.asked.append(args[0])
+        if args[0] == 'ping':
+            via = {'100.64.0.2': '192.168.1.9:41641', '100.64.0.3': 'DERP(mia)'}.get(args[-1])
+            return SimpleNamespace(stdout=f'pong from x (100.64.0.9) via DERP(mia) in 90ms\npong from x (100.64.0.9) via {via} in 8ms\n' if via else 'no reply\n')
+        out = {'status': {'BackendState': self.backend, 'Version': '1.2.3-tabc', 'MagicDNSSuffix': 'tail0000.ts.net', 'Peer': self.peers,
+                          'Self': {'ID': 'n-mac', 'DNSName': 'mac.tail0000.ts.net.', 'OS': 'macOS', 'Online': self.online, 'KeyExpiry': '2027-04-30T19:45:37Z'}},
+               'serve': self.served, 'version': {'upstream': '1.10.0'}}[args[0]]
+        return SimpleNamespace(stdout=json.dumps(out))
+
+    def look(self):
+        out = self.app.the_tailnet()
+        return out, {device['name']: device for device in out['devices']}
+
+    def test_devices(self):
+        out, devices = self.look()
+        self.assertEqual((out['state'], out['version'], out['newer']), ('on', '1.2.3', '1.10.0'))
+        # Only servers that are not on trial and not listed as sometimes on should always be there.
+        self.assertEqual([name for name, device in devices.items() if device['always']], ['kitchen', 'stove'])
+        self.assertEqual((devices['kitchen']['path'], devices['kitchen']['ms'], devices['t3os']['path'], devices['t3os']['via']), ('local', 8.0, 'relay', 'MIA'))
+        self.assertNotIn('path', devices['stove'])
+        self.assertNotIn('path', devices['grill'])
+        self.assertEqual((devices['stove']['seen'], devices['mac']['expires'], devices['mac']['this']), (1796119200.0, 1809114337.0, True))
+
+    def test_only_a_later_device_is_new(self):
+        self.assertFalse(any(device['new'] for device in self.look()[1].values()))
+        self.peer('phone', OS='iOS')
+        self.assertEqual([name for name, device in self.look()[1].items() if device['new']], ['phone'])
+        self.assertEqual([name for name, device in self.look()[1].items() if device['new']], ['phone'])
+        self.assertEqual(self.asked.count('version'), 1)
+
+    def test_off_says_so_and_remembers_nothing(self):
+        for self.backend, self.online, state in [('Stopped', False, 'off'), ('NeedsLogin', False, 'signed out'), ('Running', False, 'unreachable')]:
+            out = self.look()[0]
+            self.assertEqual((out['state'], out['devices']), (state, []))
+        self.assertFalse(self.app.TAILNET.exists())
+        self.app.tailscale = lambda *args, **how: None
+        with mock.patch.object(self.app.shutil, 'which', return_value='/usr/local/bin/tailscale'):
+            self.assertEqual(self.app.the_tailnet()['state'], 'silent')
+
+    def test_what_is_open_to_the_internet(self):
+        web = lambda at, to: {at: {'Handlers': {'/': {'Proxy': to}}}}
+        self.served = {'TCP': {'443': {'HTTPS': True}, '22': {'TCPForward': '127.0.0.1:22'}}, 'Web': web('mac.ts.net:443', 'http://127.0.0.1:3773'),
+                       'Foreground': {'abc': {'Web': web('mac.ts.net:8443', 'http://127.0.0.1:3000'), 'AllowFunnel': {'mac.ts.net:8443': True}}}}
+        self.assertEqual([(one['url'], one['public']) for one in self.look()[0]['serving']],
+                         [('https://mac.ts.net', False), ('Port 22', False), ('https://mac.ts.net:8443', True)])
+
+    def test_how_a_ping_got_there(self):
+        mine = ['2601:db8:1:2::5']
+        for via, want in [('10.0.0.4:41641', 'local'), ('[2601:db8:1:2::9]:41641', 'local'), ('[2601:db8:9:9::9]:41641', 'direct'),
+                          ('8.8.8.8:41641', 'direct'), ('DERP(lax)', 'relay'), ('peer-relay(8.8.8.8:1:vni:2)', 'peer')]:
+            self.assertEqual(self.app.route(via, mine)['path'], want, via)
+
+
 class Moves(Base):
     def move(self, id, **said):
         self.app.MOVES.mkdir(exist_ok=True)

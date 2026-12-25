@@ -71,6 +71,7 @@ struct Sign: Equatable {
         default: break
         }
         if matter.id.hasPrefix("limit ") { return plan(matter.id) }
+        if matter.id.hasPrefix("tailnet ") || matter.id.hasPrefix("device ") { return Place.tailnet.sign }
         if case .link(let url) = matter.go, url.host() == "github.com" { return pull }
         if let symbol = ["battery": "battery.25percent", "memory": "memorychip", "disk": "internaldrive"][matter.id] { return Sign(symbol: symbol, color: Brand.steel, name: "Counter") }
         if matter.id.hasPrefix("grill") { return Sign(symbol: matter.id == "grill disk" ? "internaldrive" : "thermometer.high", color: Hue.ember, name: "Grill") }
@@ -96,6 +97,7 @@ extension Place {
         case .grill: Sign(symbol: "cpu.fill", color: Hue.ember)
         case .kitchen: Sign(symbol: "server.rack", color: Brand.steel)
         case .counter: Sign(symbol: "laptopcomputer", color: Brand.scarlet)
+        case .tailnet: Sign(symbol: "point.3.connected.trianglepath.dotted", color: Brand.frost)
         case .sous: Sign(symbol: "gauge.with.dots.needle.67percent", color: Brand.violet)
         }
     }

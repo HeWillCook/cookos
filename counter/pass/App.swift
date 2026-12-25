@@ -28,6 +28,7 @@ struct PassView: View {
                             GrillPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.grill)
                             KitchenPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.kitchen)
                             CounterPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.counter)
+                            TailnetPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
                             SousPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.sous)
                         }
                         .padding(.horizontal, 8).padding(.bottom, 6)
