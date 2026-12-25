@@ -140,6 +140,11 @@ In the Stove VM console:
 5. On The Counter, uncomment `Host stove` in `~/.ssh/config.d/cookos.conf`, run `ssh stove` in a fresh Ghostty tab (outside local tmux), and verify the fingerprint before typing `yes`.
 
 ### 2.3 Bootstrap & tune CookOS on Stove `[You]` or `[Agent]`
+Ubuntu does not know Ghostty's terminal type, so teach it once from The Counter:
+```sh
+TERMINFO=/Applications/Ghostty.app/Contents/Resources/terminfo infocmp -x xterm-ghostty | ssh stove 'tic -x -'
+```
+
 Once `ssh stove` works, run inside Stove:
 ```sh
 mkdir -p ~/Developer ~/School
@@ -268,7 +273,7 @@ Use synthetic data only until every check passes:
 - [ ] **`[Agent]` The Pass & status:** run `cook status` on both Counter and Stove, open `cook pass` on The Counter, and confirm **Kitchen** shows every VM, storage pool, and individual backup timestamp.
 - [ ] **`[You]` Restore test:** run one manual Proxmox backup to **Freezer** and confirm a file/VM restores cleanly—per House Rules, a backup counts only after a restore succeeds.
 
-Only after `ssh stove` is verified, add `cook dev` as a shortcut in [bin/cook](../bin/cook) and a `Cook: Stove` script in [counter/raycast](../counter/raycast).
+From The Counter, `cook dev` (or **Cook: Stove** in Raycast) then opens a project session on Stove.
 
 ---
 

@@ -30,20 +30,20 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | Name | Role | State |
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
-| The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Bring-up ready — see [remote/stove-setup.md](remote/stove-setup.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (16 GB, 200 GB) | Bring-up ready |
-| Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Bring-up ready |
+| The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
+| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (16 GB, 200 GB) | Active |
+| Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
 | Oven | Isolated public hosting VM (4 GB, 40 GB) | Planned |
-| Freezer | Separate 1 TB backup SSD attached to The Kitchen | Bring-up ready |
+| Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
 
 [HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up. [remote/stove-setup.md](remote/stove-setup.md) is the step-by-step bring-up runbook for The Kitchen, Stove, Pantry, Freezer, and Oven.
 
 These names describe roles. We have not renamed any computer. Brain stays independent. The existing vault named The Kitchen is unrelated.
 
-## Next small extension
+## Working on Stove
 
-Once Stove exists, verify its SSH host key from the guest console and test `ssh stove` directly. Only then add `cook dev` as a shortcut. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
+`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one folder in its `~/Developer`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
 Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. Updating a checkout is an explicit operation on each machine.
 
@@ -287,6 +287,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Command | Action |
 | --- | --- |
 | Cook: Project `[name]` | Jump into a project session in Ghostty + tmux, or open the picker |
+| Cook: Stove `[name]` | The same on Stove, over SSH (`cook dev`) |
 | Cook: Files `[folder]` | Open Yazi in Ghostty (defaults to `~`) |
 | Cook: Git | Open Lazygit for the active Ghostty pane's repository |
 | Cook: Storage `[folder]` | Open `cook storage` in Ghostty (defaults to `~`) |
@@ -299,7 +300,7 @@ The [Raycast script commands](counter/raycast) expose CookOS from Raycast withou
 | Cook: Grill | Show whether the Grill's GPU is on and free |
 | Cook: Doctor | Check CookOS tools, free disk space, and active tmux sessions |
 
-Each script sets `PATH` explicitly because Raycast runs commands outside your login shell. Future remote targets like Stove can be added as one more script in the same folder.
+Each script sets `PATH` explicitly because Raycast runs commands outside your login shell.
 
 ## Pantry
 
