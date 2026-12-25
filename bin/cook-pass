@@ -17,6 +17,8 @@ ROOT = HERE.parent
 KITCHEN = Path.home() / '.config/cookos/kitchen.json'      # Address and certificate. The token is in Keychain.
 KEYCHAIN = 'cookos-kitchen'
 MOVES = Path.home() / '.local/state/cookos/pantry/moves'     # Written by cook store.
+BACKUP = Path.home() / '.local/state/cookos/backup.json'      # Written by cook backup.
+BACKUP_DAILY = Path.home() / 'Library/LaunchAgents/local.cookos.backup.plist'
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
 LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done.
@@ -1437,12 +1439,25 @@ def commit(home=None):
     return best
 
 
+def backed_up():
+    """When the daily cook backup last finished and since when it has been on. None on a Mac where it is off."""
+    try:
+        since = BACKUP_DAILY.stat().st_mtime
+    except OSError:
+        return None
+    try:
+        known = json.loads(BACKUP.read_text())
+    except (OSError, ValueError):
+        known = {}
+    return {'at': known.get('at'), 'since': since, 'error': known.get('error')}
+
+
 def the_counter():
     said = subprocess.run([str(HERE / 'cook-status'), '--json'], capture_output=True, text=True, timeout=20)
     out = json.loads(said.stdout)
     load, memory = re.match(r'[\d.]+', out.get('load') or ''), ram()
     remember('counter', float(load[0]) if load else None, memory and memory[0] / memory[1])
-    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), **out}
+    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), 'backup': backed_up(), **out}
 
 
 PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'sous': sous, 'history': history}

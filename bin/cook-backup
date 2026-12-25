@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Copy what this Mac would lose to Pantry, once a day.
+
+Developer, School, Brain and a short list of settings go to Pantry's Backups/Counter, uncommitted work included.
+It is a mirror: what you delete here goes from it on the next run. Older versions come from Pantry's off-site
+copy and the Kitchen's backups of Pantry, which both keep several.
+"""
+import argparse, fcntl, importlib.util, json, os, plistlib, re, shlex, subprocess, sys, tempfile, time
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+HOME = Path(os.path.realpath(Path.home()))
+CONFIG = HOME / '.config/cookos/backup'              # host:folder, or a folder. Only needed to send it elsewhere.
+TO = 'pantry:Pantry/Backups/Counter'
+STATE = HOME / '.local/state/cookos/backup.json'     # The Pass reads this.
+LOCK = HOME / '.local/state/cookos/backup.lock'
+STORING = HOME / '.local/state/cookos/pantry/lock'   # Held by cook store.
+AGENT = HOME / 'Library/LaunchAgents/local.cookos.backup.plist'
+LOG = HOME / 'Library/Logs/cook-backup.log'
+DUE = 20 * 3600
+SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30']
+
+# Paths from your home folder. A folder ends in /, and * stands for one name. Private SSH keys and sign-ins stay out.
+SETTINGS = (
+    '.zshrc', '.zprofile', '.gitconfig', '.tmux.conf', '.ssh/config', '.ssh/config.d/',
+    '.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/', '.claude/agents/', '.claude/commands/',
+    '.claude/projects/*/memory/',
+    '.codex/AGENTS.md', '.codex/config.toml', '.codex/hooks.json', '.codex/rules/', '.codex/skills/', '.codex/memories/',
+    '.gemini/GEMINI.md', '.gemini/settings.json', '.agents/',
+    '.config/brain/', '.config/btop/', '.config/cookos/', '.config/ghostty/', '.config/nvim', '.config/opencode/',
+    '.config/starship.toml', '.config/usage-dash/', '.config/yazi/',
+    '.t3/userdata/settings.json', '.t3/userdata/client-settings.json', '.t3/userdata/keybindings.json',
+    'Library/LaunchAgents/', 'Library/Application Support/lazygit/config.yml',
+)
+NEVER = ('.DS_Store', 'node_modules', 'auth.json', '.credentials.json', '*.pem', '*.key')     # Among the settings.
+
+
+class Stop(Exception):
+    pass
+
+
+def pantry_tools():
+    """cook store already knows which folders a command can rebuild."""
+    loader = SourceFileLoader('cook_pantry', str(Path(os.path.realpath(__file__)).parent / 'cook-pantry'))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def literal(path):
+    """An rsync pattern that means this exact path. Backslashes only count in a pattern with wildcards."""
+    return re.sub(r'([*?\[\\])', r'\\\1', path) if re.search(r'[*?\[]', path) else path
+
+
+def browser(path):
+    """A browser profile an automation signs in with. It is mostly cache, and signing in again rebuilds it."""
+    return os.path.isfile(os.path.join(path, 'Local State')) and os.path.isdir(os.path.join(path, 'Default'))
+
+
+def rebuilt(top):
+    """Exclude patterns for dependencies, build output and browser profiles under top, and for folders that cannot
+    be read, so their copies are left alone. Also says whether top holds any file at all, and what could not be read."""
+    generated, skipped, found, unread = pantry_tools().generated, ['.DS_Store'], False, []
+    for parent, names, leaves in os.walk(top, onerror=lambda error: unread.append(error.filename)):
+        found = found or any(name != '.DS_Store' for name in leaves)
+        for name in list(names):
+            if '.git' in Path(parent).relative_to(top).parts or name == '.git':
+                continue
+            path = os.path.join(parent, name)
+            if (generated(parent, name, leaves) or name == 'DerivedData' or name == '.build' and 'Package.swift' in leaves
+                    or browser(path)):
+                names.remove(name)
+                skipped.append('/' + literal(os.path.relpath(path, top)))
+    skipped += ['/' + literal(os.path.relpath(path, top)) for path in unread]
+    return skipped, found, unread
+
+
+def settings_filters():
+    """rsync rules that pick SETTINGS out of the home folder and nothing else."""
+    rules = [f'- {name}' for name in NEVER]
+    for entry in SETTINGS:
+        parts = entry.rstrip('/').split('/')
+        rules += ['+ /' + '/'.join(parts[:i]) + '/' for i in range(1, len(parts))]
+        rules += ['+ /' + entry, '+ /' + entry + '**'] if entry.endswith('/') else ['+ /' + entry]
+    return list(dict.fromkeys(rules)) + ['- *']
+
+
+def sources():
+    """(name in Pantry, folder here, rsync filter lines, unreadable folders) for each part. A part with nothing to
+    copy has no folder, so an emptied or moved folder never empties its copy."""
+    brain = next((p for p in (HOME / 'Brain', HOME / 'Documents/Brain') if p.is_dir()), None)
+    for name, top in (('Developer', HOME / 'Developer'), ('School', HOME / 'School'), ('Brain', brain)):
+        if top is None or not top.is_dir():
+            yield name, None, [], []
+            continue
+        top = Path(os.path.realpath(top))
+        skipped, found, unread = rebuilt(top)
+        yield name, top if found else None, [f'- {pattern}' for pattern in skipped], unread
+    yield 'Settings', HOME, settings_filters(), []
+
+
+def destination():
+    to = os.environ.get('COOK_BACKUP_TO') or (CONFIG.read_text().strip() if CONFIG.exists() else TO)
+    host, colon, folder = to.partition(':')
+    if colon and '/' not in host:
+        return host, folder.rstrip('/')
+    return None, str(Path(to).expanduser())
+
+
+def prepare(host, folder):
+    """Make the folders, readable by their owner only: settings and .env files are in there."""
+    if not host:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        return
+    there = shlex.quote(folder)
+    said = subprocess.run([*SSH, host, f'mkdir -p {there} && chmod 700 {there}'], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL)
+    if said.returncode:
+        raise Stop(f'{host} did not answer: {said.stderr.strip() or said.returncode}')
+
+
+def counted(said, label):
+    found = re.search(rf'{label}[^:]*:\s*([\d,]+)', said)
+    return int(found[1].replace(',', '')) if found else 0
+
+
+def send(name, top, rules, host, folder, dry):
+    """Mirror one part. Returns (files now there, files sent, bytes sent)."""
+    goal = f'{folder}/{name}/'
+    with tempfile.NamedTemporaryFile('w', prefix='cook-backup-') as listed:
+        listed.write(''.join(rule + '\n' for rule in rules))
+        listed.flush()
+        command = ['rsync', '-a', '-z', '--delete', '--stats', f'--exclude-from={listed.name}']
+        if host:
+            command += ['-e', ' '.join(SSH)]
+        if dry:
+            command += ['-n', '-v']
+        said = subprocess.run([*command, f'{top}/', f'{host}:{goal}' if host else goal],
+                              capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
+    if dry:
+        print(said.stdout.rstrip())
+    # 24: a file went away while it was being read, which a working folder does.
+    if said.returncode not in (0, 24):
+        why = '\n'.join(said.stderr.strip().splitlines()[:5]) or f'rsync stopped with {said.returncode}'
+        raise Stop(f'{name} did not finish:\n{why}')
+    return (counted(said.stdout, 'Number of files'), counted(said.stdout, r'Number of (?:regular )?files transferred'),
+            counted(said.stdout, 'Total transferred file size'))
+
+
+def remembered():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(**news):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    part = STATE.with_suffix('.part')
+    part.write_text(json.dumps({**remembered(), **news}))
+    os.replace(part, STATE)
+
+
+def held(path):
+    """The open lock file, or None when another run holds it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, 'a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
+def storing():
+    lock = held(STORING)
+    if lock:
+        lock.close()
+    return not lock
+
+
+def run(dry=False, scheduled=False):
+    if scheduled and (time.time() - remembered().get('at', 0) < DUE or storing()):
+        return                      # Done for today, or cook store has the network. It looks again in an hour.
+    lock = held(LOCK)
+    if not lock:
+        if scheduled:
+            return
+        raise Stop('A backup is already running.')
+    with lock:
+        started, total, sent, moved, failed = time.time(), 0, 0, 0, []
+        if not dry:
+            remember(tried=started)
+        try:
+            host, folder = destination()
+            prepare(host, folder)
+            for name, top, rules, unread in sources():
+                if unread:
+                    failed.append(f'{name} did not finish:\nCould not read {", ".join(unread[:3])}')
+                if top is None and unread:
+                    continue
+                if top is None:
+                    print(f'{name:<10} nothing here, so its copy is left as it is', flush=True)
+                    continue
+                try:
+                    files, changed, size = send(name, top, rules, host, folder, dry)
+                except Stop as reason:          # The other parts still deserve their copy.
+                    failed.append(str(reason))
+                    continue
+                total, sent, moved = total + files, sent + changed, moved + size
+                print(f'{name:<10} {"would send" if dry else "sent"} {changed} of {files} files', flush=True)
+            if failed:
+                raise Stop('\n'.join(failed))
+        except (Stop, OSError, KeyboardInterrupt) as error:
+            if not dry:
+                remember(error=str(error) or 'Stopped by hand.')
+            raise
+        if not dry:
+            remember(at=time.time(), error=None, took=time.time() - started, files=total, sent=sent, bytes=moved)
+            print(f'Backed up in {time.time() - started:.0f} s.')
+
+
+def turn_on():
+    script = Path(os.path.realpath(__file__))
+    if '/.t3/worktrees/' in str(script):
+        raise Stop('This checkout is a T3 worktree, which gets removed. Turn it on from ~/Developer/cookos.')
+    AGENT.parent.mkdir(parents=True, exist_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    AGENT.write_bytes(plistlib.dumps({
+        'Label': AGENT.stem, 'ProgramArguments': ['/usr/bin/env', 'python3', str(script), '--scheduled'],
+        # It looks every hour and copies once a day, so a night asleep or away from a network is made up.
+        'StartInterval': 3600, 'RunAtLoad': True, 'ProcessType': 'Background', 'LowPriorityIO': True,
+        'StandardOutPath': str(LOG), 'StandardErrorPath': str(LOG),
+        'EnvironmentVariables': {'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'}}))
+    domain = f'gui/{os.getuid()}'
+    subprocess.run(['launchctl', 'bootout', f'{domain}/{AGENT.stem}'], capture_output=True)
+    said = subprocess.run(['launchctl', 'bootstrap', domain, str(AGENT)], capture_output=True, text=True)
+    if said.returncode:
+        raise Stop(f'macOS did not take the schedule: {said.stderr.strip()}')
+    print(f'On. It backs up once a day while this Mac is awake. Log: {LOG}')
+
+
+def turn_off():
+    subprocess.run(['launchctl', 'bootout', f'gui/{os.getuid()}/{AGENT.stem}'], capture_output=True)
+    AGENT.unlink(missing_ok=True)
+    print('Off. What is already in Pantry stays there.')
+
+
+def status():
+    known = remembered()
+    host, folder = destination()
+    print(f'To        {host + ":" if host else ""}{folder}')
+    print(f'Daily     {"on" if AGENT.exists() else "off. Turn it on with: cook backup on"}')
+    at = known.get('at')
+    print('Last      ' + (f'{time.strftime("%b %d, %H:%M", time.localtime(at))}, {known.get("files", 0)} files' if at else 'never'))
+    if known.get('error'):
+        print(f'Problem   {known["error"]}')
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='cook backup', description=__doc__.splitlines()[0])
+    parser.add_argument('do', nargs='?', choices=('on', 'off', 'status'), help='daily runs on or off. Nothing: back up now')
+    parser.add_argument('--dry-run', action='store_true', help='list what would be sent')
+    parser.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.do:
+        {'on': turn_on, 'off': turn_off, 'status': status}[args.do]()
+    else:
+        run(args.dry_run, args.scheduled)
+
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    try:
+        main()
+    except (Stop, OSError) as error:
+        print(f'{time.strftime("%b %d %H:%M")}  {error}', file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

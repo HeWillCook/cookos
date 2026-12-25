@@ -167,6 +167,20 @@ Caps Lock is remapped to F24 by Windows itself through the Scancode Map in [admi
 
 From PowerShell 7 in the checkout, run `grill\cook.ps1 setup`. Windows asks once for permission, for the Caps Lock change and two installs. Restart afterward. `cook setup --check` verifies it and `cook setup --undo` puts the earlier settings back. The profile and links point at this checkout, so keep it on a branch that has the `grill` folder.
 
+## Backing up The Counter
+
+`cook backup` copies what this Mac would lose to Pantry's `Backups/Counter`: `~/Developer` with its Git history and uncommitted work, `~/School`, Brain and a short list of settings, listed at the top of [bin/cook-backup](bin/cook-backup). Dependencies, build output, browser profiles and T3 worktrees stay out. So do private SSH keys and Codex and Claude sign-in files. `.env` files in projects do go, so treat Pantry as holding secrets. It reaches Pantry over `ssh pantry`, and `cook backup --dry-run` lists what would be sent.
+
+Turn the daily run on from `~/Developer/cookos` with `cook backup on`. It looks every hour and copies once a day, and waits while `cook store` runs. The Pass warns when two days pass without a finished backup. The log is `~/Library/Logs/cook-backup.log`. `cook backup off` stops it.
+
+It is a mirror, so a file deleted here leaves it on the next run. To get back the newest copy:
+
+```sh
+rsync -a pantry:Pantry/Backups/Counter/Developer/<project>/ ~/Downloads/<project>/
+```
+
+An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 4 weeks and 6 months. On Pantry, `pantry-offsite.sh snapshots` lists them and `pantry-offsite.sh restore <snapshot> --target /tmp/back --include <path>` brings one back.
+
 ## Project sessions
 
 Run `cook project` in Ghostty to search the folders directly under `~/Developer` and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.

@@ -536,6 +536,15 @@ class Kitchen(Base):
             self.assertEqual(self.app.allowed([{'vmid': '100,101', 'schedule': schedule}], '101'), days * 86400, schedule)
         self.assertIsNone(self.app.allowed([{'vmid': '100', 'schedule': '02:00', 'enabled': 0}], '100'))
 
+    def test_mac_backup(self):
+        self.app.BACKUP, self.app.BACKUP_DAILY = self.home / 'backup.json', self.home / 'daily.plist'
+        self.assertIsNone(self.app.backed_up())                     # Off, so nothing to warn about.
+        self.app.BACKUP_DAILY.write_text('')
+        self.assertIsNone(self.app.backed_up()['at'])
+        self.app.BACKUP.write_text(json.dumps({'at': 500, 'error': 'pantry did not answer'}))
+        said = self.app.backed_up()
+        self.assertEqual((said['at'], said['error']), (500, 'pantry did not answer'))
+
     def test_offsite_copy(self):
         def answer(code, out):
             return mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=code, stdout=out))
