@@ -219,7 +219,7 @@ mkdir -p ~/Pantry/Backups/Counter ~/Pantry/Services
 ```
 
 ### 3.3 Wire up `cook pantry` (SMB share over Tailscale) `[You]` + `[Agent]`
-1. **`[You]`** Install Samba (`sudo apt install -y samba`) on Pantry, create a Samba password (`sudo smbpasswd -a "$USER"`), and expose `~/Pantry/Library` as a Tailscale-only share (`interfaces = tailscale0`, `bind interfaces only = yes`).
+1. **`[You]`** Install Samba (`sudo apt install -y samba`) on Pantry, create a Samba password (`sudo smbpasswd -a "$USER"`), and share `~/Pantry/Library` on Tailscale only: `interfaces = 127.0.0.1/8 <pantry tailscale ip>/24` with `bind interfaces only = yes`. Samba skips `tailscale0` by name, and rejects a `/32`. Make `smbd` start after `tailscaled`, then check that port 445 answers on `pantry` and not on its home network address.
 2. **`[You]`** On The Counter, mount `smb://pantry/Library` in Finder (it appears at `/Volumes/Library` or `/Volumes/Pantry`), then register it once:
    ```sh
    cook pantry /Volumes/Library
@@ -233,7 +233,12 @@ mkdir -p ~/Pantry/Backups/Counter ~/Pantry/Services
 ### 3.4 Syncthing & Backups `[You]`
 1. **Syncthing:** install Syncthing on Pantry (always-on hub), The Counter, and Stove over Tailscale to sync `~/School/<term>` (and `~/Brain/raw` between Counter & Pantry). Add `code` / `**/code` to Syncthing ignore patterns **on every machine** because Git handles `code/` repos.
 2. **Nightly Pantry backup to Freezer:** in Proxmox UI (**Datacenter → Backup → Add**), create a **dedicated nightly job for `pantry` only** → `freezer` (`Snapshot` mode).
-3. **Nightly encrypted off-site backup:** configure `restic` or `borg` from Pantry to your off-site bucket for `Library/`, `Sync/`, and `Backups/Counter/`, storing the encryption password outside the Kitchen (in your password manager + emergency copy).
+3. **Nightly encrypted off-site backup to Cloudflare R2:** [pantry-offsite.sh](pantry-offsite.sh) uses `restic` for `Library/`, `Sync/` and `Backups/`.
+   - Turn on R2, create the bucket `cookos-pantry`, and make an **Object Read & Write** token for that bucket only.
+   - On Pantry, `sudo apt install -y restic`. In `~/.config/cookos/` (mode `600`) write `offsite.env` with `RESTIC_REPOSITORY=s3:https://<account id>.r2.cloudflarestorage.com/cookos-pantry`, `AWS_DEFAULT_REGION=auto`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD_FILE`, and the password file itself. Keep the password in your password manager and a second place: without it the copy cannot be opened.
+   - Copy the script to `~/.local/bin/`, and [cook-offsite.service](cook-offsite.service) and [cook-offsite.timer](cook-offsite.timer) to `~/.config/systemd/user/`. Run `pantry-offsite.sh init` once, then `sudo loginctl enable-linger "$USER"` and `systemctl --user enable --now cook-offsite.timer`.
+   - Restore a file to check it: `pantry-offsite.sh restore latest --target /tmp/check --include <path>`. Nothing warns you if a night fails, so look now and then with `pantry-offsite.sh snapshots`.
+   - Set Pantry's time zone (`sudo timedatectl set-timezone America/New_York`), or 03:30 means UTC.
 
 ---
 

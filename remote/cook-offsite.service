@@ -1,0 +1,11 @@
+[Unit]
+Description=Encrypted off-site copy of Pantry
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/pantry-offsite.sh
+# A network that is not up yet, or a brief outage, gets another try
+Restart=on-failure
+RestartSec=15min
