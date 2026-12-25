@@ -304,7 +304,7 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 
 ## Pantry
 
-[bin/cook-pantry](bin/cook-pantry) keeps The Counter small. Pantry can be any folder this Mac can reach, such as a mounted share. Set it once with `cook pantry /Volumes/<share>/Library`.
+[bin/cook-pantry](bin/cook-pantry) keeps The Counter small. Pantry can be any folder this Mac can reach, such as a mounted share. Set it once with `cook pantry /Volumes/<share>/Library`. When Pantry is another machine, add `cook pantry --ssh <host>:<folder>` for the same folder: `cook store` then has that machine check the copies from its own disk, which is quick and does not trust this Mac's memory of the share.
 
 | Command | What it does |
 | --- | --- |

@@ -65,6 +65,36 @@ class Pantry(unittest.TestCase):
         self.assertEqual((said['stage'], said['name'], said['done'], said['of'], said['bytes']), ('done', 'CS-3210', 1, 1, 5))
         self.assertIn('Trash', said['note'])
 
+    def over_ssh(self, before=':'):
+        """A stand-in for SSH to Pantry: runs the command here, after doing something to Pantry."""
+        (self.bin / 'ssh').write_text(f'#!/bin/sh\necho asked >> "{self.tmp}/asked"\n{before}\nfor last; do :; done\nexec sh -c "$last"\n')
+        (self.bin / 'ssh').chmod(0o755)
+
+    def test_pantry_checks_its_own_copies(self):
+        self.over_ssh()
+        self.cook('pantry', '--ssh', f'pantry:{self.shelf}')
+        self.write('é a:b?.txt', 'hello')
+        out = self.cook('store', self.course, '--keep')
+        self.assertNotIn('over the share', out)
+        self.assertGreaterEqual((self.tmp / 'asked').read_text().count('asked'), 2)
+        self.assertEqual(list(self.shelf.rglob('.cook-part-*')), [])
+
+    def test_a_copy_pantry_reads_differently_is_not_trusted(self):
+        self.over_ssh()
+        self.cook('pantry', '--ssh', f'pantry:{self.shelf}')
+        kept = self.write('a.txt', 'hello')
+        # What Pantry holds changes after the copy, as a bad write would.
+        self.over_ssh(f'[ ! -f "{self.shelf}/School/2026-fall/CS-3210/a.txt" ] || echo junk >> "{self.shelf}/School/2026-fall/CS-3210/a.txt"')
+        self.assertIn('do not match', self.cook('store', self.course, ok=False))
+        self.assertTrue(kept.exists())
+
+    def test_the_wrong_folder_over_ssh(self):
+        other = self.tmp / 'other'
+        other.mkdir()
+        self.over_ssh()
+        self.assertIn('did not answer', self.cook('pantry', '--ssh', f'pantry:{other}', ok=False))
+        self.assertFalse((self.home / '.config/cookos/pantry-ssh').exists())
+
     def test_round_trip(self):
         self.write('work/é notes.md', 'hello')
         self.write('run.sh', 'x').chmod(0o755)
