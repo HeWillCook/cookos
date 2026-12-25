@@ -92,6 +92,7 @@ struct Plate<Content: View>: View {
                 .animation(.easeInOut(duration: 1.2), value: lit)
                 .geometryGroup()            // Only the light fades. When the plate moves, this is there at once.
                 .clipped()
+                .allowsHitTesting(false)    // Clipping hides what hangs over the next plate, but it would still take that plate's clicks.
                 .accessibilityHidden(true)
             }
             .overlay {
