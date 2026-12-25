@@ -1,5 +1,5 @@
 """Run: python3 tests/test_pass.py   Talks to no machine but this one."""
-import fcntl, importlib.machinery, importlib.util, io, json, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest
+import fcntl, importlib.machinery, importlib.util, io, json, os, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -35,6 +35,7 @@ class Base(unittest.TestCase):
         self.app.KITCHEN = self.home / 'kitchen.json'
         self.app.CLAUDE = self.home / 'claude.json'
         self.app.LEFT = self.home / 'left.json'
+        self.app.MOVES = self.home / 'moves'
 
     def main(self, *args):
         out = io.StringIO()
@@ -359,6 +360,21 @@ class Grill(Base):
         self.app.tailnet = lambda: {'grill': True}
         self.app.remote = mock.Mock(return_value=SimpleNamespace(returncode=255, stdout='', stderr='banner\ntimed out\n'))
         self.assertEqual(self.app.the_grill(), {'state': 'silent', 'note': 'timed out'})
+
+
+class Moves(Base):
+    def move(self, id, **said):
+        self.app.MOVES.mkdir(exist_ok=True)
+        (self.app.MOVES / f'{id}.json').write_text(json.dumps({'id': id, 'to': 'School/a', 'pid': os.getpid(), 'stage': 'copying', **said}))
+
+    def test_what_is_moving_and_what_ended(self):
+        now = time.time()
+        self.move('1', stage='failed', ended=now - 60)          # Tried again since, so it no longer matters.
+        self.move('2', stage='done', ended=now - 30)
+        self.move('3', to='School/b', stage='done', ended=now - 90000)      # More than a day ago.
+        self.move('4', to='School/c')
+        self.move('5', to='School/d', pid=999999999)            # Its process is gone.
+        self.assertEqual([(m['id'], m['stage']) for m in self.app.moves()['moves']], [('5', 'failed'), ('4', 'copying'), ('2', 'done')])
 
 
 RESOURCES = [

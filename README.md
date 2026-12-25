@@ -105,7 +105,7 @@ The window is a rack that scrolls. What stays at the top is one line about every
 | Plate | Shows |
 | --- | --- |
 | Grill | Whether it takes a job now, by the same checks as `cook grill run`. Its last finished jobs with a picture, what each made and how long that took, in yellow when it was replaced or deleted since. Then GPU, heat and power for up to two hours. Video memory, memory, disk and CPU are bars |
-| Kitchen | One thin plate until it is set up. After that, each Proxmox VM with the last good backup of just that VM, Pantry's off-site copy, tasks and storage |
+| Kitchen | One thin plate until it is set up. After that, each Proxmox VM with the last good backup of just that VM, Pantry's off-site copy, tasks and storage. Above them, how far each `cook store` has got and how it ended |
 | Counter | The newest commit in any project in Developer or School, also in an agent's worktree, load and memory, disk, battery, terminal sessions, and every project with no other copy on a Git remote or in the Pantry, the riskiest first |
 | Sous | How much of each AI limit is left, every open pull request with its state, and the last one merged. Claude's limits are the last ones Claude Code was told, and the others come from [usage-dash](https://github.com/HeWillCook/ai-usage-dashboard). `~` marks one that is an estimate or over 10 minutes old, with the age of the old ones below the list, and one whose window has started again since says "Unknown" |
 

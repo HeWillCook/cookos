@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 KITCHEN = Path.home() / '.config/cookos/kitchen.json'      # Address and certificate. The token is in Keychain.
 KEYCHAIN = 'cookos-kitchen'
+MOVES = Path.home() / '.local/state/cookos/pantry/moves'     # Written by cook store.
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
 LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done.
@@ -23,7 +24,7 @@ ENDED = ('done', 'failed', 'stopped', 'lost')
 PAST = 7200                             # Seconds of history the graphs show.
 PROJECTS = ('Developer/*', 'School/*/*')
 USAGE = """Usage: cook pass                     Open The Pass
-       cook pass --json [part]       Print one part, or all of them: jobs, grill, kitchen, counter, unsaved, agents, sous, history
+       cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, counter, unsaved, agents, sous, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
        cook pass kitchen             Connect to Proxmox with a read-only token
@@ -815,6 +816,26 @@ def offsite(host, now=None):
     return {'checked': 'at' in known, 'at': known.get('at')}
 
 
+def moves(now=None):
+    """What cook store is putting away, and what it did in the last day, newest first."""
+    now, out, seen = now or time.time(), [], set()
+    for file in sorted(MOVES.glob('*.json'), reverse=True):
+        try:
+            move = json.loads(file.read_text())
+            if 'ended' not in move:
+                try:
+                    os.kill(move['pid'], 0)
+                except ProcessLookupError:
+                    move.update(stage='failed', ended=file.stat().st_mtime, note='It stopped before it finished. Run cook store again')
+            again = move['to'] in seen          # A newer try says how this one stands.
+            seen.add(move['to'])
+            if 'ended' not in move or not again and move['ended'] > now - 86400:
+                out.append(move)
+        except (OSError, ValueError, KeyError):
+            continue
+    return {'moves': out[:6]}
+
+
 def battery():
     try:
         said = subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True, timeout=5).stdout
@@ -1220,7 +1241,7 @@ def the_counter():
     return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), **out}
 
 
-PARTS = {'jobs': jobs, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'unsaved': unsaved, 'agents': agents, 'sous': sous, 'history': history}
+PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'unsaved': unsaved, 'agents': agents, 'sous': sous, 'history': history}
 
 
 # Setting up

@@ -277,6 +277,19 @@ From The Counter, `cook dev` (or **Cook: Stove** in Raycast) then opens a projec
 
 ---
 
+## Later — Give the Kitchen its graphics memory back
+The built-in graphics reserves 4 GB (`journalctl -k | grep -i vram` in the Kitchen console), which a headless Proxmox host does not use. Lowering it gives the VMs about 3.5 GB more, and matters before t3os.
+- Shut the Kitchen down from Proxmox, then in the BIOS set **UMA Frame Buffer Size** to `512M` (usually under **Advanced**). Needs a monitor and keyboard.
+- Raise it again if a VM is ever given the graphics chip.
+
+## Later — Make it safer to rely on
+In this order:
+- [ ] **`[You]` Recovery without the Kitchen:** the restic password is in the password manager and one other place, and the R2 bucket can be reached from another machine.
+- [ ] **`[Agent]` Disk health:** The Pass warns when Freezer or the internal drive reports trouble. Proxmox has the readings.
+- [ ] **`[Agent]` Limit what Stove reaches:** Tailscale rules so agents there cannot reach Proxmox or other machines they do not need. Do this before t3os.
+- [ ] **`[Agent]` Restore test every month:** Pantry restores a few files from the off-site copy, and The Pass warns if that fails.
+- [ ] **`[Agent]` `cook update`:** pull CookOS on every machine and rebuild The Pass in one command.
+
 ## Later — Try t3os in its own VM
 
 Only after every Phase 5 check passes. [t3os](https://github.com/pingdotgg/t3os) is an early alpha (0.0.4 on 2026-12-25) that gives agents full control, so try it beside Stove, not in place of it.

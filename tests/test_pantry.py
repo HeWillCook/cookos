@@ -1,6 +1,7 @@
 """Run: python3 tests/test_pantry.py   Uses a throwaway home and Pantry."""
-import json, os, shutil, subprocess, tempfile, unittest
+import importlib.machinery, importlib.util, json, os, shutil, subprocess, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent.parent / 'bin/cook-pantry'
 
@@ -42,6 +43,27 @@ class Pantry(unittest.TestCase):
 
     def git(self, path, *args):
         subprocess.run(['git', '-C', str(path), '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True, capture_output=True)
+
+    def test_a_share_that_refuses_mac_flags(self):
+        # iCloud marks its files, and an SMB share will not take the mark.
+        loader = importlib.machinery.SourceFileLoader('cook_pantry', str(TOOL))
+        tool = importlib.util.module_from_spec(importlib.util.spec_from_loader('cook_pantry', loader))
+        loader.exec_module(tool)
+        source = self.write('a.txt', 'a')
+        source.chmod(0o755)
+        with mock.patch.object(tool.os, 'chflags', side_effect=OSError(22, 'Invalid argument'), create=True):
+            tool.copy(source, self.shelf / 'a.txt', tool.fingerprint(source))
+        self.assertEqual((self.shelf / 'a.txt').stat().st_mode & 0o777, 0o755)
+
+    def test_how_far_a_store_got(self):
+        self.write('a.txt', 'hello')
+        self.cook('store', self.course, '--dry-run')
+        moves = self.home / '.local/state/cookos/pantry/moves'
+        self.assertFalse(moves.exists())                # A dry run moves nothing.
+        self.cook('store', self.course)
+        (said,) = [json.loads(f.read_text()) for f in moves.glob('*.json')]
+        self.assertEqual((said['stage'], said['name'], said['done'], said['of'], said['bytes']), ('done', 'CS-3210', 1, 1, 5))
+        self.assertIn('Trash', said['note'])
 
     def test_round_trip(self):
         self.write('work/é notes.md', 'hello')
