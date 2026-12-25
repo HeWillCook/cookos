@@ -6,12 +6,13 @@ match on both sides: Pantry's School/2026-fall/CS-3210 is ~/School/2026-fall/CS-
 Nothing here erases a file. Replaced Pantry files go to .versions, and local
 copies go to the Trash.
 """
-import argparse, contextlib, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, threading, time, unicodedata
+import argparse, contextlib, fcntl, hashlib, json, os, secrets, shlex, shutil, stat, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOME = Path(os.path.realpath(Path.home()))
 CONFIG = HOME / '.config/cookos/pantry'
+BY_SSH = HOME / '.config/cookos/pantry-ssh'          # host:folder, the same Pantry asked over SSH
 STATE = HOME / '.local/state/cookos/pantry'
 ROOT = Path(os.path.realpath(__file__)).parent.parent
 MARK = '.pantry'
@@ -133,7 +134,8 @@ def scan(top, skip_generated=False):
     return files, dirs, skipped
 
 
-def fingerprint(path):
+def fingerprint(path, fresh=False):
+    """fresh: fetch it from the disk or share again. A share answers from this Mac's memory otherwise."""
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode):
         return 'link:' + os.readlink(path)
@@ -141,14 +143,16 @@ def fingerprint(path):
         raise Stop(f'{path} is not a normal file.')
     digest = hashlib.sha256()
     with open(path, 'rb') as source:
+        if fresh and hasattr(fcntl, 'F_NOCACHE'):
+            fcntl.fcntl(source, fcntl.F_NOCACHE, 1)
         for block in iter(lambda: source.read(1 << 20), b''):
             digest.update(block)
     return ('x:' if info.st_mode & 0o100 else 'f:') + digest.hexdigest()
 
 
-def fingerprints(files, each=lambda name: None):
+def fingerprints(files, each=lambda name: None, fresh=False):
     def one(name):
-        mark = fingerprint(files[name])
+        mark = fingerprint(files[name], fresh)
         each(name)
         return mark
     with ThreadPoolExecutor(4) as pool:
@@ -192,6 +196,79 @@ class Move:
             os.replace(part, self.file)
             for old in sorted(self.file.parent.glob('*.json'))[:-20]:
                 old.unlink()
+
+
+# Runs on the Pantry machine. A share stores characters Windows forbids, like : and ?, as private ones, so names are
+# compared after turning those back.
+ON_PANTRY = r"""
+import hashlib, json, os, sys, unicodedata
+odd = dict(zip(range(0xf020, 0xf02a), '"*:<>?\\| .'))
+odd.update((0xf000 + i, chr(i)) for i in range(1, 32))
+def plain(name):
+    return unicodedata.normalize('NFC', name.translate(odd))
+listed = {}
+top = os.path.expanduser(sys.argv[1])
+for rel in json.load(sys.stdin):
+    try:
+        here = top
+        for part in rel.split('/'):
+            if here not in listed:
+                listed[here] = {plain(name): name for name in os.listdir(here)}
+            here = os.path.join(here, listed[here][plain(part)])
+        if os.path.islink(here) or not os.path.isfile(here):
+            continue
+        digest = hashlib.sha256()
+        with open(here, 'rb') as source:
+            for block in iter(lambda: source.read(1 << 20), b''):
+                digest.update(block)
+        print(json.dumps([rel, digest.hexdigest()]), flush=True)
+    except (OSError, KeyError):
+        continue
+"""
+
+
+def hashed_there(root, rels):
+    """Yield (path inside Pantry, sha256) as Pantry reads its own disk. Nothing when it cannot be asked,
+    or when what answers over SSH is not the folder mounted here."""
+    try:
+        host, folder = BY_SSH.read_text().strip().split(':', 1)
+    except (OSError, ValueError):
+        return
+    token = secrets.token_hex(16)
+    proof = root / f'.cook-part-proof-{token[:8]}'          # A file only this run could have written.
+    try:
+        proof.write_text(token)
+        asked = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', host,
+                                  f'python3 -c {shlex.quote(ON_PANTRY)} {shlex.quote(folder)}'],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        with asked:
+            with contextlib.suppress(BrokenPipeError):
+                asked.stdin.write(json.dumps([proof.name, *rels]))
+                asked.stdin.close()
+            if asked.stdout.readline().strip() == json.dumps([proof.name, hashlib.sha256(token.encode()).hexdigest()]):
+                for line in asked.stdout:
+                    with contextlib.suppress(ValueError):       # A shell that greets is not an answer.
+                        yield json.loads(line)
+            else:
+                asked.kill()
+                print('Could not check on Pantry over SSH, so checking over the share.', flush=True)
+    finally:
+        proof.unlink(missing_ok=True)
+
+
+def read_back(root, files, each):
+    """Marks of what Pantry really holds, never this Mac's memory of it. Pantry reads its own disk when it can,
+    so nothing crosses the network again. The rest is fetched back."""
+    rels = {str(path.relative_to(root)): name for name, path in files.items() if not os.path.islink(path)}
+    marks = {}
+    if rels:
+        for rel, digest in hashed_there(root, list(rels)):
+            name = rels[rel]
+            marks[name] = ('x:' if os.lstat(files[name]).st_mode & 0o100 else 'f:') + digest
+            each(name)
+    rest = {name: path for name, path in files.items() if name not in marks}
+    marks.update(fingerprints(rest, each, fresh=True))
+    return marks
 
 
 def stamp(path):
@@ -287,7 +364,7 @@ def put_away(args, root, local, shelf, move):
     there_files = scan(target)[0] if target.exists() or target.is_symlink() else {}
     already = {n: p for n, p in there_files.items() if n in files}
     move.at('comparing', already)
-    there = fingerprints(already, move.step)
+    there = read_back(root, already, move.step)
     base = load('base.json', {})
 
     send, newer, clash, retired = [], [], [], []
@@ -346,7 +423,7 @@ def put_away(args, root, local, shelf, move):
     final_files = scan(target)[0]
     arrived = {n: p for n, p in final_files.items() if n in here}
     move.at('checking', arrived)
-    final = fingerprints(arrived, move.step)
+    final = read_back(root, arrived, move.step)
     wrong = [n for n in here if final.get(n) != here[n] and n not in newer]
     if wrong:
         raise Stop(f'{len(wrong)} files do not match in Pantry. Your copy is untouched.')
@@ -563,6 +640,17 @@ def counter(args):
 
 
 def setup(args):
+    if args.ssh:
+        if ':' not in args.ssh:
+            raise Stop('Give it as host:folder, like pantry:Pantry/Library.')
+        BY_SSH.parent.mkdir(parents=True, exist_ok=True)
+        BY_SSH.write_text(args.ssh + '\n')
+        root = pantry()
+        if not list(hashed_there(root, [MARK])):
+            BY_SSH.unlink()
+            raise Stop(f'{args.ssh} did not answer as the folder at {root}. Nothing changed.')
+        print(f'Pantry checks its own copies, asked at {args.ssh}')
+        return
     if not args.path:
         root = pantry()
         use = shutil.disk_usage(root)
@@ -611,6 +699,7 @@ def main():
     p = commands.add_parser('pantry', help='show Pantry, or set where it is')
     p.add_argument('path', nargs='?')
     p.add_argument('--adopt', action='store_true')
+    p.add_argument('--ssh', metavar='HOST:FOLDER', help='the same folder over SSH, so Pantry can check its own copies')
     p.set_defaults(run=setup)
     args = parser.parse_args()
     lock = None

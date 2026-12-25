@@ -230,6 +230,7 @@ mkdir -p ~/Pantry/Backups/Counter ~/Pantry/Services
 2. **`[You]`** On The Counter, mount `smb://pantry/Library` in Finder (it appears at `/Volumes/Library` or `/Volumes/Pantry`), then register it once:
    ```sh
    cook pantry /Volumes/Library
+   cook pantry --ssh pantry:Pantry/Library   # Pantry checks its own copies, so they are not fetched back
    cook pantry
    ```
 3. **`[Agent]`** Preview archiving what has been waiting in `~/Documents/To Pantry` (never archive without checking first):
