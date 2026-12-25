@@ -67,7 +67,9 @@ ts_rows=''
 if command -v tailscale >/dev/null 2>&1; then
     ts_out=$(tailscale status 2>/dev/null || true)
     if [ -n "$ts_out" ]; then
-        ts_rows=$(printf '%s\n' "$ts_out" | awk -v sometimes="$sometimes" '
+        # Tailscale shows "-" for any machine that is idle, so this one is found by its address.
+        ts_self=$(tailscale ip -4 2>/dev/null | head -n 1 || true)
+        ts_rows=$(printf '%s\n' "$ts_out" | awk -v sometimes="$sometimes" -v self="$ts_self" '
             NF >= 4 && $1 ~ /^[0-9a-fA-F.:]+$/ {
                 host = $2
                 os = $4
@@ -75,8 +77,11 @@ if command -v tailscale >/dev/null 2>&1; then
                 for (i = 5; i <= NF; i++) {
                     rest = rest (i == 5 ? "" : " ") $i
                 }
-                if (rest == "-") {
+                if ($1 == self) {
                     state = "this host"
+                    online = 1
+                } else if (rest == "-") {
+                    state = "online"
                     online = 1
                 } else if (rest ~ /^offline/) {
                     state = "offline"
