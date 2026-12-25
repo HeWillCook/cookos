@@ -300,6 +300,10 @@ struct KitchenPlate: View {
             let age = guest.backup.map { Date().timeIntervalSince1970 - $0 }
             Fact(name: "Own backup", value: age.map { "\(Say.rough($0)) ago" } ?? "None seen", color: guest.overdue ? Ink.look : Ink.ink)
                 .help("The newest good backup of just this machine among the tasks Proxmox still lists. A backup of several machines at once does not say which, so it does not count here.")
+            if let copy = guest.offsite {
+                Fact(name: "Off-site copy", value: copy.age, color: copy.overdue ? Ink.look : Ink.ink)
+                    .help("The last encrypted copy to leave the house that finished. This Mac asks over SSH every 15 minutes.")
+            }
         }
         .lineLimit(1)
         .padding(12)

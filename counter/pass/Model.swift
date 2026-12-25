@@ -95,9 +95,17 @@ struct Kitchen: Decodable {
         let name, state: String
         let cpu, cores, disk, up: Double
         let memory: [Double]
-        var backup: Double?
-        /// Two days without one. When Proxmox lists none at all, nobody knows.
-        var overdue: Bool { backup.map { Date().timeIntervalSince1970 - $0 > 172_800 } ?? false }
+        var backup, allowed: Double?
+        var offsite: Offsite?
+        /// Older than its job's schedule allows, or two days when no job names it. When Proxmox lists none at all, nobody knows.
+        var overdue: Bool { backup.map { Date().timeIntervalSince1970 - $0 > allowed ?? 172_800 } ?? false }
+    }
+    struct Offsite: Decodable {
+        let checked: Bool
+        var at: Double?
+        /// It runs every night, so a day and a half without one means a night was missed.
+        var overdue: Bool { checked && (at.map { Date().timeIntervalSince1970 - $0 > 129_600 } ?? true) }
+        var age: String { at.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? (checked ? "None seen" : "Not checked") }
     }
     struct Latest: Decodable { let name: String; let at, took: Double }
     struct Store: Decodable { let name: String; let disk: [Double] }
@@ -686,6 +694,10 @@ final class PassModel: ObservableObject {
             if !late.isEmpty {
                 out.append(Matter(id: "backups", title: late.count == 1 ? "\(late[0].name.capitalized) has no recent backup" : "\(late.count) machines have no recent backup",
                                   note: late.map { "\($0.name.capitalized): \($0.backup.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "none seen")" }.joined(separator: ", "), rank: .problem, go: go, short: "Backup overdue"))
+            }
+            for guest in kitchen.guests ?? [] where guest.offsite?.overdue == true {
+                out.append(Matter(id: "offsite \(guest.id)", title: "\(guest.name.capitalized)'s off-site copy is overdue",
+                                  note: "Last one: \(guest.offsite!.age). On \(guest.name.capitalized), run journalctl --user -u cook-offsite to see why", rank: .problem, go: go, short: "Off-site overdue"))
             }
             for store in kitchen.stores ?? [] where share(store.disk) >= Self.full {
                 out.append(Matter(id: "store \(store.name)", title: "\(store.name) is \(Say.percent(share(store.disk))) full", note: "Storage on the Kitchen", rank: .room, go: go, short: "\(store.name) is nearly full"))

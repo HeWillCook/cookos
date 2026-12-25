@@ -384,7 +384,10 @@ class Kitchen(Base):
             def do_GET(self):
                 seen.append((self.path, self.headers['Authorization']))
                 good = self.headers['Authorization'] == f'PVEAPIToken=pass@pve!counter={TOKEN}'
-                body = json.dumps({'data': tasks if self.path.endswith('tasks') else RESOURCES}).encode()
+                path = self.path.split('/api2/json/')[1]
+                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}]}.get(
+                    path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
+                body = json.dumps({'data': data}).encode()
                 self.send_response(200 if good else 401)
                 self.end_headers()
                 self.wfile.write(body if good else b'')
@@ -422,6 +425,8 @@ class Kitchen(Base):
         self.assertEqual([(g['name'], g['state'], g['memory']) for g in out['guests']], [('stove', 'running', [9, 16]), ('oven', 'stopped', [0, 4])])
         self.assertEqual([(t['name'], t['state']) for t in out['tasks']], [('Backup of oven', 'failed'), ('Backup of stove', 'running')])     # Trouble first.
         self.assertEqual(out['stores'], [{'name': 'local-lvm', 'disk': [10, 100]}])
+        # Oven's only good backup is older than the cluster's short list, and the node's history still has it.
+        self.assertEqual([(g['backup'] is not None, g['allowed']) for g in out['guests']], [(False, 8 * 86400), (True, None)])
 
     def test_token_is_never_sent_to_a_stranger(self):
         self.known(mark='0' * 64)
@@ -441,6 +446,25 @@ class Kitchen(Base):
         self.assertEqual({**self.app.the_kitchen(), 'link': ''}, {'state': 'silent', 'note': 'It did not answer', 'link': ''})
         self.app.tailnet = lambda: {'127': False}
         self.assertEqual(self.app.the_kitchen()['state'], 'off')
+
+    def test_how_old_a_backup_may_get(self):
+        for schedule, days in (('02:00', 2), ('sun 03:00', 8), ('mon..fri 02:00', 4), ('sat,sun 01:00', 7)):
+            self.assertEqual(self.app.allowed([{'vmid': '100,101', 'schedule': schedule}], '101'), days * 86400, schedule)
+        self.assertIsNone(self.app.allowed([{'vmid': '100', 'schedule': '02:00', 'enabled': 0}], '100'))
+
+    def test_offsite_copy(self):
+        def answer(code, out):
+            return mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=code, stdout=out))
+        with answer(255, ''):
+            self.assertEqual(self.app.offsite('pantry', now=1000), {'checked': False, 'at': None})
+        with answer(0, '500\n') as asked:
+            self.assertEqual(self.app.offsite('pantry', now=1500), {'checked': False, 'at': None})      # Too soon to ask again.
+            asked.assert_not_called()
+            self.assertEqual(self.app.offsite('pantry', now=2000), {'checked': True, 'at': 500})
+        with answer(255, ''):
+            self.assertEqual(self.app.offsite('pantry', now=9000), {'checked': True, 'at': 500})        # It keeps what it last heard.
+        with answer(0, ''):
+            self.assertEqual(self.app.offsite('pantry', now=18000), {'checked': True, 'at': None})
 
     def test_connect_saves_the_token_out_of_sight(self):
         real, saved = subprocess.run, []

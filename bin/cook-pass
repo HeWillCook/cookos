@@ -704,6 +704,10 @@ def the_kitchen():
         token = secret()
         rows = ask(about, token, 'cluster/resources')
         tasks = ask(about, token, 'cluster/tasks')
+        jobs = ask(about, token, 'cluster/backup')
+        # The cluster's own list holds 25 tasks, which a weekly backup drops off long before the next one.
+        made = [task for row in rows if row['type'] == 'node'
+                for task in ask(about, token, f'nodes/{row["node"]}/tasks?typefilter=vzdump&limit=200')]
     except (Stop, ValueError, KeyError) as error:
         return {'state': 'silent', 'note': str(error), 'link': link}
     except (OSError, http.client.HTTPException):
@@ -711,7 +715,10 @@ def the_kitchen():
         return {'state': 'off' if away else 'silent', 'note': 'It did not answer', 'link': link}
     about = resources(rows)
     for guest in about['guests']:
-        guest['backup'] = backup(tasks, str(guest['id']))
+        guest['backup'] = backup(made + tasks, str(guest['id']))
+        guest['allowed'] = allowed(jobs, str(guest['id']))
+        if guest['name'] == 'pantry' and guest['state'] == 'running':
+            guest['offsite'] = offsite(guest['name'])
     return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}
 
 
@@ -766,6 +773,46 @@ def recent(tasks, rows, now=None):
 def backup(tasks, guest):
     """When the newest good backup of this machine finished. A backup of several at once does not name them, so it does not count."""
     return max((task['endtime'] for task in tasks if task.get('type') == 'vzdump' and str(task.get('id')) == guest and good(task)), default=None)
+
+
+def allowed(jobs, guest):
+    """How old this machine's backup may get: the longest wait its schedule leaves between runs, and a day more.
+    None when no job names it."""
+    week, ages = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'), []
+    for job in jobs:
+        if not job.get('enabled', 1) or not (job.get('all') or guest in str(job.get('vmid', '')).split(',')):
+            continue
+        days = set()
+        for part in str(job.get('schedule', '')).split(' ')[0].split(','):      # "sun", "mon..fri", or a time: every day.
+            ends = [week.index(day) for day in part.split('..') if day in week]
+            if ends:
+                days.update(range(ends[0], ends[-1] + 1))
+        days = sorted(days)
+        gap = max(((later - day - 1) % 7 + 1 for day, later in zip(days, days[1:] + days[:1])), default=1)
+        ages.append((gap + 1) * 86400)
+    return min(ages, default=None)
+
+
+def offsite(host, now=None):
+    """When this machine last finished its off-site copy, asked over SSH at most every 15 minutes.
+    Not checked until it has answered once. After that a silent machine keeps its last answer, which grows old."""
+    now, file = now or time.time(), grill.JOBS.parent / f'offsite-{host}.json'
+    try:
+        known = json.loads(file.read_text())
+    except (OSError, ValueError):
+        known = {}
+    if now - known.get('asked', 0) >= 900:
+        try:
+            said = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', host, 'cat .local/state/cookos/offsite-ok 2>/dev/null || true'],
+                                  capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+            if not said.returncode:
+                known['at'] = int(said.stdout) if said.stdout.strip().isdigit() else None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        known['asked'] = now
+        with contextlib.suppress(OSError):
+            file.write_text(json.dumps(known))
+    return {'checked': 'at' in known, 'at': known.get('at')}
 
 
 def battery():
@@ -1225,6 +1272,21 @@ def forget():
 CARRIES = ['cook-pass', 'cook-grill', 'cook-status', 'cook-wake', 'cook-pantry']
 
 
+def compiled(command, sdks=Path('/Library/Developer/CommandLineTools/SDKs')):
+    """Run swiftc. Command Line Tools can ship a newest SDK they cannot build SwiftUI with, so an older one beside it gets a try."""
+    first = subprocess.run(command, capture_output=True, text=True)
+    if not first.returncode:
+        sys.stderr.write(first.stderr)
+        return True
+    newest = (sdks / 'MacOSX.sdk').resolve()
+    for sdk in sorted(sdks.glob('MacOSX*.sdk'), reverse=True):
+        if not sdk.is_symlink() and sdk.resolve() != newest:
+            if not subprocess.run(command, env={**os.environ, 'SDKROOT': str(sdk)}, capture_output=True).returncode:
+                return True
+    sys.stderr.write(first.stderr)
+    return False
+
+
 def build(app):
     """Compile into a scratch bundle, then swap it in, so a failed build leaves the old app alone."""
     parts = [ROOT / 'counter/Forge.swift', *sorted((ROOT / 'counter/pass').glob('*.swift'))]
@@ -1243,7 +1305,7 @@ def build(app):
         binary = inside / 'MacOS/ThePass'
         # Name the oldest macOS it runs on. Some toolchains assume a newer one than this Mac has, and then it will not open.
         target = f'{os.uname().machine}-apple-macosx14.0'
-        if subprocess.run(['swiftc', '-O', '-target', target, '-parse-as-library', *map(str, parts), '-o', str(binary)]).returncode:
+        if not compiled(['swiftc', '-O', '-target', target, '-parse-as-library', *map(str, parts), '-o', str(binary)]):
             raise Stop('The Pass did not build.')
         icons = Path(scratch) / 'ThePass.iconset'
         icons.mkdir()

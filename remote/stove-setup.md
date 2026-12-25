@@ -105,7 +105,7 @@ Upload the **Ubuntu 24.04 LTS Server** ISO to `local` in Proxmox (**`local` → 
 | Setting | Value | Why |
 | --- | --- | --- |
 | CPU | `host` (4–8 cores) | Full x86_64 instructions (AVX, etc.) for builds & Docker |
-| Memory | `16384` MiB (**Ballooning off**) | Predictable RAM for parallel agents without host shrinking |
+| Memory | `16384` MiB (**Ballooning Device** on, **Minimum memory** the same) | RAM stays fixed, and Proxmox still sees how much is really in use |
 | SCSI Controller | `VirtIO SCSI single` | Required for proper TRIM and per-disk IO threads |
 | Hard Disk | `200` GiB on `local-lvm`, **Discard** ✓, **SSD emulation** ✓, **IO thread** ✓ | Lets `fstrim` return deleted worktree/Docker space to LVM-Thin |
 | Options → QEMU Guest Agent | **Enabled** (freeze FS on backup ✓) | Clean shutdowns, crash-consistent backups, IP reporting |
@@ -239,7 +239,7 @@ mkdir -p ~/Pantry/Backups/Counter ~/Pantry/Services
    - Turn on R2, create the bucket `cookos-pantry`, and make an **Object Read & Write** token for that bucket only.
    - On Pantry, `sudo apt install -y restic`. In `~/.config/cookos/` (mode `600`) write `offsite.env` with `RESTIC_REPOSITORY=s3:https://<account id>.r2.cloudflarestorage.com/cookos-pantry`, `AWS_DEFAULT_REGION=auto`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD_FILE`, and the password file itself. Keep the password in your password manager and a second place: without it the copy cannot be opened.
    - Copy the script to `~/.local/bin/`, and [cook-offsite.service](cook-offsite.service) and [cook-offsite.timer](cook-offsite.timer) to `~/.config/systemd/user/`. Run `pantry-offsite.sh init` once, then `sudo loginctl enable-linger "$USER"` and `systemctl --user enable --now cook-offsite.timer`.
-   - Restore a file to check it: `pantry-offsite.sh restore latest --target /tmp/check --include <path>`. Nothing warns you if a night fails, so look now and then with `pantry-offsite.sh snapshots`.
+   - Restore a file to check it: `pantry-offsite.sh restore latest --target /tmp/check --include <path>`. The Pass warns when no night has succeeded for 36 hours. It reads this over `ssh pantry` from The Counter, so that alias must connect without asking for a passphrase.
    - Set Pantry's time zone (`sudo timedatectl set-timezone America/New_York`), or 03:30 means UTC.
 
 ---
