@@ -60,6 +60,8 @@ That leaves ~8 GB RAM and 350+ GB NVMe free for Proxmox, snapshots, and throwawa
 3. Install **Proxmox VE** onto the 1 TB internal NVMe using default **ext4 / LVM-Thin** (`local` + `local-lvm`). Set hostname to `kitchen` (e.g., `kitchen.home.arpa`), static LAN IP (or DHCP reservation on your router), and a strong root password stored in your password manager.
 4. Unplug the USB stick and reboot. Open `https://<kitchen-lan-ip>:8006` in Zen on The Counter.
 
+> **No network on a Beelink that last ran Windows?** If the port lights are on but the router never answers (the installer shows `192.168.100.2`, or `ip -s link show nic0` counts every packet as missed), shut down, unplug the power for 30 seconds and start again.
+
 ### 1.2 Repositories, SSH key, and Tailscale `[You]`
 In the Proxmox Web UI (**Node `kitchen` → Updates → Repositories**):
 1. Disable `pve-enterprise` (and `ceph` enterprise if present).
@@ -75,9 +77,9 @@ In the Proxmox Web UI (**Node `kitchen` → Updates → Repositories**):
    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
    ```
 
-### 1.3 Attach Freezer (1 TB backup SSD) `[You]`
-1. Plug the separate 1 TB SSD (**Freezer**) into a fast USB port on the Beelink.
-2. In Proxmox UI: **Node `kitchen` → Disks → Directory → Create: Directory** on the Freezer SSD (ext4, name `freezer`), then under **Datacenter → Storage → `freezer` → Edit**, set **Content** to `VZDump backup file`.
+### 1.3 Attach Freezer (1 TB backup drive) `[You]`
+1. Plug the separate 1 TB drive (**Freezer**, ours is a hard drive) into a fast USB port on the Beelink.
+2. In Proxmox UI: **Node `kitchen` → Disks → Directory → Create: Directory** on the Freezer drive (ext4, name `freezer`), then under **Datacenter → Storage → `freezer` → Edit**, set **Content** to `VZDump backup file`.
 3. Never pass Freezer into Stove or Oven.
 
 ### 1.4 Connect The Counter & The Pass `[You]` + `[Agent]`
@@ -114,15 +116,18 @@ During the Ubuntu Server installer:
 - Hostname: `stove`
 - Non-root username (e.g. `will`); keep default login shell **`/bin/bash`** (do **not** `chsh` to `zsh`).
 - Check **Install OpenSSH server**.
+- Under storage, **untick “Set up this disk as an LVM group”**. With it on, Ubuntu uses only part of the disk. The same goes for Pantry and Oven.
 
 ### 2.2 Lock down SSH & join Tailscale `[You]`
 In the Stove VM console:
 1. Add `~/.ssh/cook_stove_ed25519.pub` to `~/.ssh/authorized_keys` (`chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`).
 2. Disable SSH password and root logins:
    ```sh
-   printf 'PasswordAuthentication no\nPermitRootLogin no\n' | sudo tee /etc/ssh/sshd_config.d/99-cookos.conf
+   printf 'PasswordAuthentication no\nPermitRootLogin no\n' | sudo tee /etc/ssh/sshd_config.d/00-cookos.conf
    sudo systemctl reload ssh
+   sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin) '   # both must say no
    ```
+   The name must sort before Ubuntu's `50-cloud-init.conf`, which allows passwords. SSH keeps the first value it reads.
 3. Install Tailscale:
    ```sh
    curl -fsSL https://tailscale.com/install.sh | sh
@@ -168,7 +173,7 @@ sudo t3 browser setup          # Ubuntu 24.04 headless Chromium sandbox setup
 t3 service install             # installs & starts the persistent systemd --user service
 t3 service status
 ```
-1. Install and sign into your coding agent CLIs (e.g., `claude`, `codex`, `gh`) inside `bash -lc` so `t3` finds them on `PATH`.
+1. Install and sign into your coding agent CLIs inside `bash -lc` so `t3` finds them on `PATH`: `claude`, `codex`, `gh`, Antigravity (`agy`) and `opencode` (link `~/.opencode/bin/opencode` into `~/.local/bin`).
 2. Pair Stove with T3 Code on The Counter:
    ```sh
    t3 up
@@ -189,6 +194,8 @@ t3 service status
 ### 2.6 Schedule Stove's weekly backup on Proxmox `[You]`
 In Proxmox UI (**Datacenter → Backup → Add**):
 - Storage: `freezer` | Schedule: **Weekly** (e.g., Sunday `03:00`) | Mode: `Snapshot` | Selection: **only `stove`** (its own job so The Pass tracks it!).
+- On the **Retention** tab set **Keep Weekly** to `4` (nightly jobs: also **Keep Daily** `7`), so old backups cannot fill Freezer.
+- Click **Run now**, then restore it to a spare VM ID with **Unique** ticked, disconnect its network before starting it, and delete it once it reaches the login prompt.
 
 ---
 
@@ -255,3 +262,19 @@ Use synthetic data only until every check passes:
 - [ ] **`[You]` Restore test:** run one manual Proxmox backup to **Freezer** and confirm a file/VM restores cleanly—per House Rules, a backup counts only after a restore succeeds.
 
 Only after `ssh stove` is verified, add `cook dev` as a shortcut in [bin/cook](../bin/cook) and a `Cook: Stove` script in [counter/raycast](../counter/raycast).
+
+---
+
+## Later — Try t3os in its own VM
+
+Only after every Phase 5 check passes. [t3os](https://github.com/pingdotgg/t3os) is an early alpha (0.0.4 on 2026-12-25) that gives agents full control, so try it beside Stove, not in place of it.
+- Follow its "Try it in a virtual machine" steps: **8 GB** RAM, 4 cores, **64 GB** or more, bridged network (`vmbr0`). Never run its USB installer on the Beelink itself, which erases the disk.
+- Use synthetic projects only, and keep the Kitchen key and personal files off it.
+- With Oven running too, there may not be 8 GB free. Check before starting it.
+
+## Later — Configure the agent environment
+
+Global instructions, skills, memory and MCP servers will likely change with the new system. Stove starts with a copy of The Counter's skills and instructions from 2026-12-25, minus Mac-only lines. Nothing keeps the two in sync.
+- Decide what each machine's instructions should say (GPU jobs, Cloudflare, subagents, council).
+- Pick one home for skills that every machine installs from, and commit the ones that exist only on The Counter.
+- Set up MCP servers and connectors on Stove.
