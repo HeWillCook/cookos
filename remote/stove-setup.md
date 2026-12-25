@@ -169,10 +169,12 @@ Optional interactive CLI tools on Stove (official installers):
 Inside Stove (as your non-root user):
 ```sh
 curl -fsSL https://t3.codes/install.sh | sh
-sudo t3 browser setup          # Ubuntu 24.04 headless Chromium sandbox setup
+sudo "$(command -v t3)" browser setup --base-dir "$HOME/.t3"   # headless Chromium sandbox, libraries, fonts (sudo can't find t3 by name)
 t3 service install             # installs & starts the persistent systemd --user service
 t3 service status
 ```
+The first `t3 browser setup` may run before T3 has downloaded Chrome, and then installs only fonts. If an agent's first browser use reports missing libraries, run that setup line again.
+
 1. Install and sign into your coding agent CLIs inside `bash -lc` so `t3` finds them on `PATH`: `claude`, `codex`, `gh`, Antigravity (`agy`) and `opencode` (link `~/.opencode/bin/opencode` into `~/.local/bin`).
 2. Pair Stove with T3 Code on The Counter:
    ```sh
