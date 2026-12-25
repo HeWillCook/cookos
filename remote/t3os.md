@@ -1,0 +1,79 @@
+# t3os on The Kitchen
+
+A trial of [t3os](https://github.com/pingdotgg/t3os) as the agent machine, in a VM beside Stove. It can only replace Stove. Proxmox, Pantry, the backups and The Pass stay.
+
+Started 2026-12-25 with Alpha Release 0.0.5. t3os changes daily, so read its README and `docs/security.md` again before repeating any of this.
+
+## What we accept
+
+- Agents have `sudo` with no password, so a tricked one can read every login on the VM and send it over the internet. The walls below do not stop that.
+- No rollback or backup of its own, and no disk encryption. We use Proxmox snapshots and backups.
+- First boot runs installers from other vendors' websites without checking them.
+
+So: no email, banking, password manager or personal files on it. The GitHub token reaches every repo, so agents can read all of them and change any that has no rule (see below).
+
+## Two walls
+
+The VM sits on the home network and on the tailnet, and each needs its own wall.
+
+| Wall | Stops t3os reaching | Set in |
+| --- | --- | --- |
+| Proxmox firewall on the VM | The home network: Proxmox, Pantry, Stove, the router | Kitchen |
+| Tailscale tag `tag:t3os` | Every machine on the tailnet | Admin console |
+
+## Steps
+
+- [x] **Tailscale policy:** add `tag:t3os` under `tagOwners`, change the allow-all grant's source from `*` to `autogroup:member`, and add `tests` that deny `tag:t3os` every other machine.
+- [x] **Installer:** build the ISO on Stove with `stick/build.sh`, with `T3CODE_CHANNEL=nightly` to match the Mac, `T3OS_INSTALL_PING=0` and no Wi-Fi password or Tailscale key. It still holds the SSH host key, so delete it after the install.
+- [x] **Room:** Stove down to 8 GB (shut it down and start it again).
+- [x] **VM:** `t3os`, 12 GB (ballooning minimum the same), 8 cores of type `host`, 150 GB on `local-lvm` with Discard, `vmbr0` with **Firewall** ticked.
+- [x] **Firewall:** before first boot.
+- [x] **First boot:** then `sudo tailscale up --operator="$USER" --advertise-tags=tag:t3os` and approve the link.
+- [x] **Check both walls** from inside the VM. Then run `stick/desktop.sh t3os` from the Mac for the agent screens, and install `qemu-guest-agent`, which t3os does not include.
+- [x] **Snapshot**, then its own weekly backup job to `freezer`.
+- [x] **Sign in:** Claude, Codex, Antigravity, opencode, GitHub (fine-grained token), T3 Code. t3os has no Antigravity, so install it from `antigravity.google/cli/install.sh`, and link `~/.opencode/bin/opencode` into `~/.local/bin`. Never tick **Also link back** when linking computers.
+- [x] **Skills and projects:** copy Stove's `~/.agents/skills` (with links from `~/.claude/skills`) and its Claude and Codex instructions, then clone repos into `~/Code` and `t3 project add` each. Nothing keeps the skills in sync.
+- [ ] **Trial** for 1 to 2 weeks, then keep or remove.
+
+## Firewall
+
+**Datacenter → Firewall → Options:** set **Input Policy** to `ACCEPT` first, then **Firewall** to `Yes`. With the default `DROP`, The Pass and the web page stop working over Tailscale.
+
+Then in the Kitchen shell, with the VM's ID, the router's address and the home network filled in:
+
+```sh
+cat > /etc/pve/firewall/<vmid>.fw <<'EOF'
+[OPTIONS]
+enable: 1
+dhcp: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+IN ACCEPT -p udp -dport 41641
+IN SSH(ACCEPT) -source <home network>/24
+OUT ACCEPT -dest <router> -p udp -dport 53
+OUT ACCEPT -dest <router> -p tcp -dport 53
+OUT DROP -dest 10.0.0.0/8
+OUT DROP -dest 172.16.0.0/12
+OUT DROP -dest 192.168.0.0/16
+OUT DROP -dest 169.254.0.0/16
+OUT DROP -dest ::/0
+EOF
+```
+
+The last rule drops all IPv6, because other machines also have IPv6 addresses that change. The SSH rule is for setup: remove it once Tailscale works.
+
+## GitHub
+
+A fine-grained token on **all repositories**, with Contents, Pull requests and Issues read and write, and Actions read-only. New repos are covered without editing it. It has no **Administration**, so agents cannot create or delete repos (make the empty repo yourself), and no **Commit statuses** or **Workflows**.
+
+`cookos` and `hewillcook.com` have a ruleset on the default branch: a change needs the check `approved` from GitHub Actions, and deletion and force pushes are refused. Other repos have no rule. The `usage-data` branch of `hewillcook.com` stays open, because the usage page publishes to it.
+
+To merge on those two, click **Merge** on the pull request in The Pass, which approves it and merges it. On GitHub instead, open the pull request, click **Review deployments**, tick `approval`, **Approve and deploy**, then **Merge**. Nothing is deployed: GitHub only calls the button that. The check is the job in `.github/workflows/approve.yml`, which waits for the `approval` environment (required reviewer: the owner). A new commit needs a new approval. The token on t3os cannot approve, edit the environment or rule, or change workflow files.
+
+To add another repo, create the `approval` environment with yourself as reviewer **first** (GitHub makes a missing one with no reviewer), then add the workflow and copy the ruleset.
+
+## If something looks wrong
+
+Shut the VM down in Proxmox. Then remove it from the Tailscale admin console and T3 Code, delete its GitHub token, and sign it out of Claude, Codex, Antigravity and opencode.

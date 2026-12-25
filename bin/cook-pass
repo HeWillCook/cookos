@@ -3,7 +3,7 @@
 
 `cook pass` builds the Mac app from counter/pass and opens it. The app carries its own copy of this
 file and asks it for one part at a time as JSON, so a slow machine never holds up the others.
-Everything here only looks, except `stop` and `leave`. The graphs need a past, so each look at a machine is also written down.
+Everything here only looks, except `stop`, `leave` and `merge`. The graphs need a past, so each look at a machine is also written down.
 """
 import contextlib, fcntl, getpass, hashlib, http.client, importlib.machinery, importlib.util, ipaddress, json, os, re
 import shutil, signal, sqlite3, ssl, subprocess, sys, tempfile, time, urllib.request
@@ -26,10 +26,13 @@ SOMETIMES = Path.home() / '.config/cookos/sometimes'     # Machines that may be 
 ENDED = ('done', 'failed', 'stopped', 'lost')
 PAST = 7200                             # Seconds of history the graphs show.
 PROJECTS = ('Developer/*', 'School/*/*')
+GATE = 'approved'                       # The check a protected branch waits for. See .github/workflows/approve.yml.
+ROOM = 'approval'                       # The GitHub environment that holds it. Nothing else is ever approved here.
 USAGE = """Usage: cook pass                     Open The Pass
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, counter, tailnet, unsaved, agents, sous, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
+       cook pass merge <url> <commit> Approve a pull request if it waits for that, and merge it
        cook pass kitchen             Connect to Proxmox with a read-only token
        cook pass kitchen --forget    Remove that connection"""
 
@@ -1055,27 +1058,93 @@ def sous():
 
 
 PULLS = """
-fragment about on PullRequest { title number url isDraft mergedAt mergeable mergeStateStatus reviewDecision repository { name }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+fragment about on PullRequest { title number url isDraft mergedAt mergeable mergeStateStatus reviewDecision headRefOid repository { name }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 30) { nodes {
+    ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } }
 { open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 30) { issueCount nodes { ...about } }
   merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 5) { nodes { ...about } } }"""
 
 
 def pull(row):
-    """One of your pull requests: what is wrong with it, and how far its review, its checks and its merge are."""
-    checks = ((row['commits']['nodes'] or [{'commit': {}}])[-1]['commit'].get('statusCheckRollup') or {}).get('state')
+    """One of your pull requests: what is wrong with it, how far its review, its checks and its merge are, and whether it can be merged now."""
+    rollup = (row['commits']['nodes'] or [{'commit': {}}])[-1]['commit'].get('statusCheckRollup') or {}
+    checks, each = rollup.get('state'), (rollup.get('contexts') or {}).get('nodes') or []
+    waits = any(one.get('name') == GATE and one.get('status') == 'WAITING' for one in each)
+    if waits:                       # Its own wait is not a check that still runs. Judge the others.
+        others = [one for one in each if one.get('name') != GATE]
+        failed = any((one.get('conclusion') or one.get('state')) in ('FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE', 'ACTION_REQUIRED') for one in others)
+        busy = any(one.get('status', 'COMPLETED') != 'COMPLETED' or one.get('state') in ('PENDING', 'EXPECTED') for one in others)
+        checks = 'FAILURE' if failed else 'PENDING' if busy else 'SUCCESS' if others else None
     review, merge = row['reviewDecision'], row.get('mergeStateStatus') or 'UNKNOWN'
     conflict = row['mergeable'] == 'CONFLICTING' or merge == 'DIRTY'
     needs = 'Checks failed' if checks in ('FAILURE', 'ERROR') else 'Changes requested' if review == 'CHANGES_REQUESTED' else 'Has conflicts' if conflict else ''
     facts = ['Draft' if row['isDraft'] else '',
              {'APPROVED': 'approved', 'CHANGES_REQUESTED': 'changes requested', 'REVIEW_REQUIRED': 'needs a review'}.get(review, 'no review'),
              {'SUCCESS': 'checks passed', 'FAILURE': 'checks failed', 'ERROR': 'checks failed', 'PENDING': 'checks running', 'EXPECTED': 'checks running'}.get(checks, 'no checks'),
-             'has conflicts' if conflict else {'BEHIND': 'behind its base branch', 'BLOCKED': 'GitHub blocks the merge'}.get(merge, 'no conflicts' if row['mergeable'] == 'MERGEABLE' else '')]
+             'has conflicts' if conflict else {'BEHIND': 'behind its base branch', **({} if waits else {'BLOCKED': 'GitHub blocks the merge'})}.get(merge, 'no conflicts' if row['mergeable'] == 'MERGEABLE' else '')]
+    if waits:
+        facts = ['Draft' if row['isDraft'] else '', 'waits for your approval'] + [fact for fact in facts[2:] if fact != 'no checks']
     state = ', '.join(fact for fact in facts if fact)
     # GitHub says CLEAN when its rules allow the merge. With no review and no checks that says little, so then it is not called ready.
     ready = not needs and not row['isDraft'] and merge in ('CLEAN', 'HAS_HOOKS') and checks in ('SUCCESS', None) and (checks == 'SUCCESS' or review == 'APPROVED')
+    can = not needs and not row['isDraft'] and (checks != 'PENDING' and merge != 'BEHIND' if waits else merge in ('CLEAN', 'HAS_HOOKS'))
     return {'repo': row['repository']['name'], 'number': row['number'], 'title': row['title'], 'url': row['url'], 'draft': row['isDraft'],
-            'closed': moment(row['mergedAt']), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:]}
+            'closed': moment(row['mergedAt']), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:],
+            'head': row.get('headRefOid') or '', 'waits': waits, 'can': can}
+
+
+def github(*args, sent=None):
+    """One call to GitHub as you, through gh."""
+    try:
+        said = subprocess.run(['gh', 'api', *args, *(['--input', '-'] if sent else [])], input=json.dumps(sent) if sent else None,
+                              capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        raise Stop('gh is not installed.')
+    except subprocess.TimeoutExpired:
+        raise Stop('GitHub did not answer in time.')
+    if said.returncode:
+        raise Stop((said.stderr.strip().splitlines() or ['GitHub refused.'])[-1].removeprefix('gh: '))
+    return json.loads(said.stdout or 'null')
+
+
+def merge(url, head, wait=180):
+    """Approve a pull request that waits for it, and merge it. `head` is the commit you were shown: anything newer stops this."""
+    found = re.fullmatch(r'https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)', url)
+    if not found:
+        raise Stop('That is not a pull request on GitHub.')
+    owner, name, number = found.groups()
+    at = f'repos/{owner}/{name}'
+    now = github(f'{at}/pulls/{number}')
+    if now['merged']:
+        return {'merged': url}
+    if now['state'] != 'open' or now['draft']:
+        raise Stop('That pull request is closed or a draft.')
+    if now['head']['sha'] != head:
+        raise Stop('It has new commits since you looked. Look at them, then merge.')
+    until = time.monotonic() + wait
+    while True:
+        checks = github(f'{at}/commits/{head}/check-runs?check_name={GATE}')['check_runs']
+        if all(check['conclusion'] for check in checks):        # None of them still waits. A cancelled older run does not count against a newer one.
+            if not checks or any(check['conclusion'] == 'success' for check in checks):
+                break                   # Approved, or nothing to approve here.
+            raise Stop('Its approval check failed. Look at it on GitHub.')
+        for run in github(f'{at}/actions/runs?head_sha={head}&status=waiting')['workflow_runs']:
+            for held in github(f'{at}/actions/runs/{run["id"]}/pending_deployments'):
+                if held['environment']['name'] == ROOM and held['current_user_can_approve']:
+                    github('-X', 'POST', f'{at}/actions/runs/{run["id"]}/pending_deployments',
+                           sent={'environment_ids': [held['environment']['id']], 'state': 'approved', 'comment': 'Approved in The Pass'})
+        if time.monotonic() > until:
+            raise Stop('Approved, but GitHub has not finished its check. Press Merge again in a minute.')
+        time.sleep(3)
+    how = github('graphql', '-f', f'query={{ repository(owner: "{owner}", name: "{name}") {{ viewerDefaultMergeMethod }} }}')
+    for attempt in (1, 2, 3):
+        try:
+            github('-X', 'PUT', f'{at}/pulls/{number}/merge', sent={'sha': head, 'merge_method': how['data']['repository']['viewerDefaultMergeMethod'].lower()})
+            return {'merged': url}
+        except Stop:                    # GitHub can take a moment to see that a check passed.
+            if attempt == 3:
+                raise
+            time.sleep(3)
 
 
 def model(name):
@@ -1509,6 +1578,8 @@ def main(args):
             said = {'stop': stop, 'leave': leave, 'preview': preview, 'files': files}[args[0]](args[1])
             if said:
                 print(json.dumps(said))
+        elif args[0] == 'merge' and len(args) == 3:
+            print(json.dumps(merge(args[1], args[2])))
         elif args == ['kitchen']:
             connect()
         elif args == ['kitchen', '--forget']:

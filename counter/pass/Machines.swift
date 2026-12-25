@@ -468,7 +468,12 @@ struct SousPlate: View {
             Text(sous?.pulls == nil ? sous == nil ? "Checking the pull requests" : "The pull requests are not known" : open.isEmpty ? "No open pull requests" : "\(sous?.open ?? open.count) open pull request\((sous?.open ?? open.count) == 1 ? "" : "s")")
                 .font(Face.strong).foregroundStyle(Ink.ink).padding(.horizontal, 12).padding(.bottom, 4)
             ForEach(open) { pull in
-                row(pull, pull.draft ? .draft : .pull, pull.ready == true ? "Ready to merge. \(pull.state ?? "")" : pull.state ?? "Open", pull.ready == true ? Ink.good : pull.needs?.isEmpty == false ? Ink.look : Ink.soft)
+                let failed = model.unmerged[pull.url]
+                HStack(spacing: 0) {
+                    row(pull, pull.draft ? .draft : .pull, failed.map { "Not merged: \($0)" } ?? (pull.ready == true ? "Ready to merge. \(pull.state ?? "")" : pull.state ?? "Open"),
+                        failed != nil ? Ink.fail : pull.ready == true ? Ink.good : pull.needs?.isEmpty == false || pull.waits == true ? Ink.look : Ink.soft)
+                    if pull.can == true { MergeButton(pull: pull).padding(.trailing, 12) }
+                }
             }
             if let merged = sous?.merged {
                 Text("Merged last").font(Face.smallStrong).foregroundStyle(Ink.soft).padding(.horizontal, 12).padding(.top, 8)
