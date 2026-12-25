@@ -222,6 +222,7 @@ struct NeedsPlate: View {
     private func row(_ matter: Matter) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             if case .none = matter.go { face(matter) } else { Button { follow(matter.go) } label: { face(matter) }.buttonStyle(RowStyle()) }
+            if let pull = matter.pull { MergeButton(pull: pull).padding(.trailing, 12) }
             if matter.dismiss { Button("Dismiss") { model.dismiss(matter.id) }.buttonStyle(LinkStyle()).padding(.trailing, 12) }
         }
     }
@@ -253,6 +254,27 @@ struct NeedsPlate: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 12).padding(.vertical, 5)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// One click approves a pull request, if it waits for that, and merges it.
+struct MergeButton: View {
+    @EnvironmentObject var model: PassModel
+    let pull: Sous.Pull
+
+    var body: some View {
+        let busy = model.merging.contains(pull.url)
+        if model.mergedHere.contains(pull.url) {
+            Text("Merged").font(Face.strong).foregroundStyle(Ink.good)
+        } else {
+            Button { model.merge(pull) } label: {
+                Text(busy ? "Merging…" : "Merge").padding(.horizontal, 12).padding(.vertical, 4)
+                    .overlay { Rectangle().strokeBorder((busy ? Ink.work : Ink.calm).opacity(0.7), lineWidth: 1) }
+            }
+            .buttonStyle(LinkStyle(color: busy ? Ink.work : Ink.calm, font: Face.strong))
+            .disabled(busy).fixedSize()
+            .help(pull.waits == true ? "Approves it, waits for GitHub, then merges the commit shown here" : "Merges the commit shown here")
+        }
     }
 }
 

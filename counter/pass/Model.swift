@@ -189,7 +189,7 @@ struct Sous: Decodable {
             return "\(span) \(left == 0 ? exact ? "used up" : "probably used up" : "\(amount) left")\(when)"
         }
     }
-    struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; let closed: Double; var needs, state: String?; var ready: Bool?; var id: String { url } }
+    struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; let closed: Double; var needs, state, head: String?; var ready, waits, can: Bool?; var id: String { url } }
     var limits: [Limit]?
     /// Why there are no limits.
     var why: String?
@@ -256,6 +256,8 @@ struct Matter: Identifiable {
     var go = Go.none
     /// The same in two or three words, for the plate of the machine it is about.
     var short = ""
+    /// A pull request that can be merged from here.
+    var pull: Sous.Pull?
     /// Something the user can put aside: a failed job, or a new device.
     var dismiss = false
     var color: Color { rank == .failure ? Ink.fail : rank == .ready ? Ink.calm : Ink.look }
@@ -345,6 +347,10 @@ final class PassModel: ObservableObject {
     @Published var troubles: [String: String] = [:]
     /// Why a job could not be stopped, for a minute.
     @Published var refused: String?
+    /// Pull requests being merged now, those that have been, and why the last try did not work.
+    @Published var merging: Set<String> = []
+    @Published var mergedHere: Set<String> = []
+    @Published var unmerged: [String: String] = [:]
 
     /// When each job last got further, when it should be done, and the longest it took to get further so far.
     private var moved: [String: (mark: String, at: Date, due: Date?, seen: Bool, gap: Double?)] = [:]
@@ -744,9 +750,13 @@ final class PassModel: ObservableObject {
             all.append(Matter(id: move.id, title: "\(move.name) did not move to Pantry", note: move.note ?? "It stopped before it finished", rank: .failure))
         }
         for machine in ["kitchen", "grill", "counter", "tailnet"] { all += health(machine) }
-        for pull in sous?.pulls ?? [] {
-            guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || pull.ready == true else { continue }
-            all.append(Matter(id: pull.url, title: pull.title, note: "\(pull.ready == true ? "Ready to merge: \((pull.state ?? "").lowercased())" : pull.needs!). \(pull.repo) #\(pull.number)", rank: pull.ready == true ? .ready : .problem, go: .link(url)))
+        for pull in sous?.pulls ?? [] where !mergedHere.contains(pull.url) {
+            let yours = pull.can == true && (pull.ready == true || pull.waits == true), failed = unmerged[pull.url]
+            guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || yours || failed != nil else { continue }
+            let note = failed.map { "Not merged: \($0)" } ?? (yours ? "\(pull.waits == true ? "Waits for you" : "Ready to merge"): \((pull.state ?? "").lowercased())" : pull.needs ?? "")
+            var matter = Matter(id: pull.url, title: pull.title, note: "\(note). \(pull.repo) #\(pull.number)", rank: yours && failed == nil ? .ready : .problem, go: .link(url))
+            if pull.can == true { matter.pull = pull }
+            all.append(matter)
         }
         if let refused { all.append(Matter(id: "refused", title: "That job was not stopped", note: refused, rank: .problem)) }
         for (part, why) in troubles.sorted(by: { $0.key < $1.key }) {
@@ -825,6 +835,20 @@ final class PassModel: ObservableObject {
             waking = false
             wakeNote = said.code == 0 ? nil : said.error
             asked["grill"] = nil
+        }
+    }
+
+    /// Approve a pull request if it waits for that, and merge it, as it was when last looked at.
+    func merge(_ pull: Sous.Pull) {
+        guard let head = pull.head, !merging.contains(pull.url), !mergedHere.contains(pull.url) else { return }
+        merging.insert(pull.url)
+        unmerged[pull.url] = nil
+        Task {
+            let said = await Pass.run("cook-pass", ["merge", pull.url, head])
+            merging.remove(pull.url)
+            if said.code == 0 { mergedHere.insert(pull.url) }
+            else { unmerged[pull.url] = said.error.split(separator: "\n").last.map(String.init) ?? "It did not work" }
+            asked["sous"] = nil
         }
     }
 

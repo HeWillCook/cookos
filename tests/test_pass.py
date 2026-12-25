@@ -787,6 +787,64 @@ class Here(Base):
             self.assertIn('did not answer', self.app.sous()['why'])
 
 
+class Merging(Base):
+    URL = 'https://github.com/me/x/pull/7'
+
+    def hub(self, head='abc', gate=True):
+        """GitHub, as far as a merge asks it. With a gate, the check passes once the right environment is approved."""
+        self.sent, approved = [], []
+        def answer(*args, sent=None):
+            path = next(arg for arg in args if arg.startswith(('repos/', 'graphql')))
+            if sent is not None:
+                self.sent.append((path, sent))
+                approved.append(path)
+                return {}
+            if path.endswith('/pulls/7'):
+                return {'merged': False, 'state': 'open', 'draft': False, 'head': {'sha': head}}
+            if 'check-runs' in path:
+                return {'check_runs': [{'conclusion': 'success' if approved else None}] if gate else []}
+            if 'pending_deployments' in path:
+                return [{'environment': {'name': name, 'id': id}, 'current_user_can_approve': True} for name, id in (('production', 1), ('approval', 2))]
+            if 'actions/runs' in path:
+                return {'workflow_runs': [{'id': 9}]}
+            return {'data': {'repository': {'viewerDefaultMergeMethod': 'SQUASH'}}}
+        return mock.patch.object(self.app, 'github', side_effect=answer)
+
+    def test_approves_only_the_approval_and_merges_what_was_shown(self):
+        with self.hub(), mock.patch.object(self.app.time, 'sleep'):
+            self.assertEqual(self.app.merge(self.URL, 'abc'), {'merged': self.URL})
+        (approve, said), (merged, how) = self.sent
+        self.assertEqual((approve, said['environment_ids'], said['state']), ('repos/me/x/actions/runs/9/pending_deployments', [2], 'approved'))
+        self.assertEqual((merged, how), ('repos/me/x/pulls/7/merge', {'sha': 'abc', 'merge_method': 'squash'}))
+
+    def test_without_a_gate_it_only_merges(self):
+        with self.hub(gate=False):
+            self.app.merge(self.URL, 'abc')
+        self.assertEqual([path for path, _ in self.sent], ['repos/me/x/pulls/7/merge'])
+
+    def test_newer_commits_stop_it(self):
+        with self.hub(head='def'):
+            code, said = self.main('merge', self.URL, 'abc')
+        self.assertEqual((code, self.sent), (1, []))
+        self.assertIn('new commits', said)
+
+    def test_only_a_pull_request_on_github(self):
+        with self.assertRaises(self.app.Stop):
+            self.app.merge('https://example.com/me/x/pull/7', 'abc')
+
+    def test_one_that_waits_for_you_can_be_merged(self):
+        def row(*others, state='BLOCKED'):
+            each = [{'name': 'approved', 'status': 'WAITING', 'conclusion': None}, *others]
+            return self.app.pull({'repository': {'name': 'x'}, 'title': 't', 'number': 7, 'url': 'u', 'isDraft': False, 'mergedAt': None, 'mergeable': 'MERGEABLE',
+                                  'mergeStateStatus': state, 'reviewDecision': None, 'headRefOid': 'abc',
+                                  'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': 'PENDING', 'contexts': {'nodes': each}}}}]}})
+        said = row()
+        self.assertEqual((said['waits'], said['can'], said['needs'], said['state']), (True, True, '', 'Waits for your approval, no conflicts'))
+        self.assertFalse(row({'name': 'tests', 'status': 'IN_PROGRESS', 'conclusion': None})['can'])
+        self.assertEqual(row({'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'FAILURE'})['needs'], 'Checks failed')
+        self.assertFalse(row(state='BEHIND')['can'])
+
+
 class Usage(Base):
     def test_a_limit_that_started_again_is_unknown(self):
         for ends, at, want in [(2000, 990, (40, True)), (900, 990, (None, True)), (2000, 100, (40, False))]:
