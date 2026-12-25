@@ -198,9 +198,9 @@ struct GrillPlate: View {
 
 // MARK: The Kitchen
 
-/// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md.
-private let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)), (name: "oven", job: "Sites and apps", sign: Sign(symbol: "globe", color: Brand.frost)),
-                       (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet))]
+/// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md, and t3os is a trial in its own VM.
+let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)), (name: "oven", job: "Sites and apps", sign: Sign(symbol: "globe", color: Brand.frost)),
+                       (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet)), (name: "t3os", job: "Agent trial VM", sign: Sign(symbol: "flask.fill", color: Brand.steel))]
 
 struct KitchenPlate: View {
     @EnvironmentObject var model: PassModel
@@ -290,7 +290,7 @@ struct KitchenPlate: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Key(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 24)
-                    Text(known?.name.capitalized ?? guest.name).font(Face.card).foregroundStyle(Ink.ink)
+                    Text(Say.machine(guest.name)).font(Face.card).foregroundStyle(Ink.ink)
                     Spacer(minLength: 4)
                     Text(on ? "VM running" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : Ink.fail)
                 }
@@ -382,10 +382,6 @@ struct CounterPlate: View {
                     let names = counter.tmux.map { "\($0.name), \($0.windows) window\($0.windows == 1 ? "" : "s")" }
                     Fact(name: "Terminal", value: names.isEmpty ? "No sessions" : names.count == 1 ? names[0] : "\(names.count) sessions", sign: Sign(symbol: "terminal", color: Hue.cyan)).help(names.joined(separator: "\n"))
                     Meter(name: "Disk, \(Int(counter.disk.used_percent))% used", value: "\(Say.roomy(counter.disk.free)) free", part: counter.disk.used_percent / 100, warn: counter.disk.short ? 0 : 2, sign: Measure.disk).padding(.vertical, 5)
-                    // The Grill and the Kitchen have their own plates.
-                    ForEach(counter.tailscale.filter { $0.state != "this host" && !["grill", "kitchen"].contains($0.name.lowercased()) }) {
-                        Fact(name: $0.name, value: $0.online ? "On" : "Off", sign: Sign(symbol: "network", color: $0.online ? Hue.teal : Hue.slate))
-                    }
                 }
             }
         }

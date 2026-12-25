@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The parts of the page, in the order they come. The strip at the top says how each is, and leads to it.
 enum Place: Int, CaseIterable, Identifiable {
-    case needs, agents, grill, kitchen, counter, sous
+    case needs, agents, grill, kitchen, counter, tailnet, sous
     var id: Int { rawValue }
-    var name: String { ["Needs you", "Agents", "Grill", "Kitchen", "Counter", "Sous"][rawValue] }
+    var name: String { ["Needs you", "Agents", "Grill", "Kitchen", "Counter", "Tailnet", "Sous"][rawValue] }
 }
 
 extension PassModel {
@@ -29,6 +29,9 @@ extension PassModel {
         case .counter:
             if counter == nil || stale("counter") != nil { return (counter == nil ? "Checking" : "No answer", counter == nil ? Ink.soft : Ink.look) }
             return health("counter").first.map { ($0.short, $0.color) } ?? (strained ? ("Heavy load", Ink.look) : ("No warnings", Ink.good))
+        case .tailnet:
+            guard let tailnet, stale("tailnet") == nil else { return (self.tailnet == nil ? "Checking" : "No answer", self.tailnet == nil ? Ink.soft : Ink.look) }
+            return health("tailnet").first.map { ($0.short, $0.color) } ?? (tailnet.state == "on" ? (tailnet.tally, Ink.good) : ("Connecting", Ink.look))
         case .sous: return allowance
         }
     }
@@ -62,7 +65,7 @@ struct TopBar: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.headline).font(Face.title).foregroundStyle(Ink.ink).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
                     .padding(.leading, 78).padding(.trailing, 18).frame(height: 32)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: width < 1000 ? 3 : 6), spacing: 6) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: width < 620 ? 3 : width < 1100 ? 4 : 7), spacing: 6) {
                     ForEach(Place.allCases) { place in
                         let light = model.light(place), lit = model.light(on: place)
                         Button { model.jump = place } label: {
@@ -219,7 +222,7 @@ struct NeedsPlate: View {
     private func row(_ matter: Matter) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             if case .none = matter.go { face(matter) } else { Button { follow(matter.go) } label: { face(matter) }.buttonStyle(RowStyle()) }
-            if matter.dismiss, case .job(let id) = matter.go { Button("Dismiss") { model.dismiss(id) }.buttonStyle(LinkStyle()).padding(.trailing, 12) }
+            if matter.dismiss { Button("Dismiss") { model.dismiss(matter.id) }.buttonStyle(LinkStyle()).padding(.trailing, 12) }
         }
     }
 

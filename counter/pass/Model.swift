@@ -138,7 +138,6 @@ struct Counter: Decodable {
         let used_percent: Double
         var short: Bool { used_percent >= 85 || Say.gigabytes(free) ?? 99 < 25 }
     }
-    struct Peer: Decodable, Identifiable { let name, os, state: String; let online, sometimes_on: Bool; var id: String { name } }
     struct Session: Decodable, Identifiable { let name: String; let windows: Int; let attached: Bool; var id: String { name } }
     struct Battery: Decodable { let percent: Double; let plugged: Bool; var left: String? }
     struct Commit: Decodable { let title, repo, path: String; let at: Double }
@@ -148,7 +147,6 @@ struct Counter: Decodable {
     var commit: Commit?
     let load, uptime: String
     let disk: Disk
-    let tailscale: [Peer]
     let tmux: [Session]
 
     var loadNow: Double? { load.split(whereSeparator: { $0 == " " || $0 == "," }).first.flatMap { Double($0) } }
@@ -258,7 +256,7 @@ struct Matter: Identifiable {
     var go = Go.none
     /// The same in two or three words, for the plate of the machine it is about.
     var short = ""
-    /// A failed job the user can put aside.
+    /// Something the user can put aside: a failed job, or a new device.
     var dismiss = false
     var color: Color { rank == .failure ? Ink.fail : rank == .ready ? Ink.calm : Ink.look }
 }
@@ -292,6 +290,7 @@ enum Pass {
         }
     }
     static let usage = URL(string: "http://127.0.0.1:4317")!
+    static let admin = URL(string: "https://login.tailscale.com/admin/machines")!
 
     /// Run one of the CookOS commands this app carries.
     static func run(_ name: String, _ args: [String]) async -> (code: Int32, out: Data, error: String) {
@@ -331,6 +330,7 @@ final class PassModel: ObservableObject {
     @Published var kitchen: Kitchen?
     @Published var moves: [Moves.Move]?
     @Published var counter: Counter?
+    @Published var tailnet: Tailnet?
     @Published var unsaved: Unsaved?
     @Published var sous: Sous?
     @Published var agents: Agents?
@@ -383,7 +383,7 @@ final class PassModel: ObservableObject {
         if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
-            return ["counter": 120, "agents": 60, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
+            return ["counter": 120, "tailnet": 300, "agents": 60, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
         }
         switch part {
         case "grill":
@@ -391,6 +391,7 @@ final class PassModel: ObservableObject {
             return gaming ? 60 : 5                          // Leave a game alone.
         case "kitchen": return kitchen?.state == "on" ? 10 : 30
         case "agents": return 4
+        case "tailnet": return 30
         case "unsaved": return 600                          // Looks through every project, so not often.
         case "sous": return sous == nil || sous?.why != nil ? 20 : 120
         default: return 15
@@ -403,7 +404,7 @@ final class PassModel: ObservableObject {
     private func tick() {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
-        for part in ["jobs", "moves", "history", "grill", "kitchen", "counter", "agents", "sous", "unsaved"] {
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "counter", "tailnet", "agents", "sous", "unsaved"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -456,6 +457,7 @@ final class PassModel: ObservableObject {
         case "kitchen": kitchen = try decoder.decode(Kitchen.self, from: data)
         case "moves": moves = try decoder.decode(Moves.self, from: data).moves
         case "unsaved": unsaved = try decoder.decode(Unsaved.self, from: data)
+        case "tailnet": tailnet = try decoder.decode(Tailnet.self, from: data)
         case "agents": agents = try decoder.decode(Agents.self, from: data)
         case "sous": sous = try decoder.decode(Sous.self, from: data)
         default:
@@ -565,7 +567,7 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "agents": 90, "sous": 1000, "unsaved": 1500]
+    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
     func stale(_ part: String) -> String? {
@@ -597,13 +599,13 @@ final class PassModel: ObservableObject {
         }
     }
 
-    static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "agents": "T3 Code", "sous": "AI limits and pull requests",
+    static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
                         "unsaved": "Unsaved work", "history": "The graphs' past"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
     var unknown: [String] {
         let whole = [("jobs", jobs == nil), ("grill", grill == nil || grill?.state == "silent"), ("counter", counter == nil), ("agents", agents?.working == nil),
-                     ("sous", sous == nil), ("kitchen", kitchen == nil), ("unsaved", unsaved == nil)]
+                     ("sous", sous == nil), ("kitchen", kitchen == nil), ("tailnet", tailnet == nil), ("unsaved", unsaved == nil)]
         // A Kitchen that is not set up has nothing to say, however long ago that was.
         var out = whole.filter { $0.1 || stale($0.0) != nil && !($0.0 == "kitchen" && kitchen?.state == "unset") }.compactMap { Self.parts[$0.0] }
         if let grill, grill.state == "on", stale("grill") == nil {
@@ -686,6 +688,8 @@ final class PassModel: ObservableObject {
                 out.append(Matter(id: "disk", title: "Low disk space on this Mac", note: "\(Say.roomy(counter.disk.free)) of \(Say.roomy(counter.disk.total)) free", rank: .room,
                                   go: .link(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!), short: "Low disk space"))
             }
+        case "tailnet":
+            out = tailnetMatters()
         case "kitchen":
             guard let kitchen else { return [] }
             let go = kitchen.link.flatMap(URL.init).map(Matter.Go.link) ?? .none
@@ -694,7 +698,7 @@ final class PassModel: ObservableObject {
                 out.append(Matter(id: "node \(node.name)", title: "The Kitchen's host is offline", note: "Proxmox lists \(node.name) as offline", rank: .failure, go: go, short: "Host offline"))
             }
             for guest in kitchen.guests ?? [] where guest.state != "running" {
-                out.append(Matter(id: "guest \(guest.id)", title: "\(guest.name.capitalized) is \(guest.state)", note: "A machine on the Kitchen", rank: .failure, go: go, short: "\(guest.name.capitalized) is \(guest.state)"))
+                out.append(Matter(id: "guest \(guest.id)", title: "\(Say.machine(guest.name)) is \(guest.state)", note: "A machine on the Kitchen", rank: .failure, go: go, short: "\(Say.machine(guest.name)) is \(guest.state)"))
             }
             for task in kitchen.tasks ?? [] where task.state == "failed" {
                 out.append(Matter(id: task.id, title: "\(task.name) failed", note: "\(Say.moment(task.ended ?? task.started)). \(task.note.prefix(1).uppercased() + task.note.dropFirst())", rank: .failure, go: go, short: "\(task.name) failed"))
@@ -704,16 +708,16 @@ final class PassModel: ObservableObject {
             }
             let unseen = (kitchen.guests ?? []).filter { $0.backup == nil }
             if !unseen.isEmpty {
-                out.append(Matter(id: "unseen backups", title: "No backup seen of \(unseen.map(\.name.capitalized).joined(separator: ", "))", note: "Maybe there is one: Proxmox does not name the machines in a backup of several at once", rank: .room, go: go, short: "Backup not seen"))
+                out.append(Matter(id: "unseen backups", title: "No backup seen of \(unseen.map { Say.machine($0.name) }.joined(separator: ", "))", note: "Maybe there is one: Proxmox does not name the machines in a backup of several at once", rank: .room, go: go, short: "Backup not seen"))
             }
             let late = (kitchen.guests ?? []).filter { $0.overdue }
             if !late.isEmpty {
-                out.append(Matter(id: "backups", title: late.count == 1 ? "\(late[0].name.capitalized) has no recent backup" : "\(late.count) machines have no recent backup",
-                                  note: late.map { "\($0.name.capitalized): \($0.backup.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "none seen")" }.joined(separator: ", "), rank: .problem, go: go, short: "Backup overdue"))
+                out.append(Matter(id: "backups", title: late.count == 1 ? "\(Say.machine(late[0].name)) has no recent backup" : "\(late.count) machines have no recent backup",
+                                  note: late.map { "\(Say.machine($0.name)): \($0.backup.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "none seen")" }.joined(separator: ", "), rank: .problem, go: go, short: "Backup overdue"))
             }
             for guest in kitchen.guests ?? [] where guest.offsite?.overdue == true {
-                out.append(Matter(id: "offsite \(guest.id)", title: "\(guest.name.capitalized)'s off-site copy is overdue",
-                                  note: "Last one: \(guest.offsite!.age). On \(guest.name.capitalized), run journalctl --user -u cook-offsite to see why", rank: .problem, go: go, short: "Off-site overdue"))
+                out.append(Matter(id: "offsite \(guest.id)", title: "\(Say.machine(guest.name))'s off-site copy is overdue",
+                                  note: "Last one: \(guest.offsite!.age). On \(Say.machine(guest.name)), run journalctl --user -u cook-offsite to see why", rank: .problem, go: go, short: "Off-site overdue"))
             }
             for store in kitchen.stores ?? [] where share(store.disk) >= Self.full {
                 out.append(Matter(id: "store \(store.name)", title: "\(store.name) is \(Say.percent(share(store.disk))) full", note: "Storage on the Kitchen", rank: .room, go: go, short: "\(store.name) is nearly full"))
@@ -739,7 +743,7 @@ final class PassModel: ObservableObject {
         for move in moves ?? [] where move.stage == "failed" {
             all.append(Matter(id: move.id, title: "\(move.name) did not move to Pantry", note: move.note ?? "It stopped before it finished", rank: .failure))
         }
-        for machine in ["kitchen", "grill", "counter"] { all += health(machine) }
+        for machine in ["kitchen", "grill", "counter", "tailnet"] { all += health(machine) }
         for pull in sous?.pulls ?? [] {
             guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || pull.ready == true else { continue }
             all.append(Matter(id: pull.url, title: pull.title, note: "\(pull.ready == true ? "Ready to merge: \((pull.state ?? "").lowercased())" : pull.needs!). \(pull.repo) #\(pull.number)", rank: pull.ready == true ? .ready : .problem, go: .link(url)))
@@ -777,7 +781,7 @@ final class PassModel: ObservableObject {
         }
         let busy = agents?.working?.filter(\.active).count ?? 0
         if busy > 0, said.count < 4 { said.append("\(busy) agent\(busy == 1 ? "" : "s") working") }
-        if said.count < 3, let first = health("counter").first ?? health("grill").first { said.append(first.title.prefix(1).lowercased() + first.title.dropFirst()) }
+        if said.count < 3, let first = health("counter").first ?? health("grill").first ?? health("tailnet").first { said.append(first.title.prefix(1).lowercased() + first.title.dropFirst()) }
         let line = said.joined(separator: ", ")
         return line.prefix(1).uppercased() + line.dropFirst()
     }
@@ -877,6 +881,12 @@ enum Say {
             .replacingOccurrences(of: #" hrs?$"#, with: " h", options: .regularExpression)
             .replacingOccurrences(of: " mins", with: " min")
     }
+
+    /// The machines of CookOS are names, so they start with a capital. Anything else keeps the name it has.
+    static func machine(_ name: String) -> String { ["grill", "kitchen", "stove", "oven", "pantry"].contains(name.lowercased()) ? name.capitalized : name }
+
+    /// A date that may be far off: "Apr 30, 2027".
+    static func day(_ seconds: Double) -> String { Date(timeIntervalSince1970: seconds).formatted(.dateTime.month(.abbreviated).day().year()) }
 
     /// "3 min", "2 h": for how long ago something was.
     static func rough(_ seconds: Double) -> String { seconds < 60 ? span(seconds) : span((seconds / 60).rounded(.down) * 60) }
