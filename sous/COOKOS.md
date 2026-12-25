@@ -39,6 +39,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
+- `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
 - `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
 ## Hygiene and safety rules

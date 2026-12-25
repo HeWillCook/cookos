@@ -381,6 +381,9 @@ struct CounterPlate: View {
                     }
                     let names = counter.tmux.map { "\($0.name), \($0.windows) window\($0.windows == 1 ? "" : "s")" }
                     Fact(name: "Terminal", value: names.isEmpty ? "No sessions" : names.count == 1 ? names[0] : "\(names.count) sessions", sign: Sign(symbol: "terminal", color: Hue.cyan)).help(names.joined(separator: "\n"))
+                    if let backup = counter.backup {
+                        Fact(name: "Backup", value: backup.age, color: backup.overdue ? Ink.look : Ink.ink, sign: Sign(symbol: "externaldrive.badge.checkmark", color: Hue.lime)).help(backup.error ?? "The daily copy of this Mac to Pantry")
+                    }
                     Meter(name: "Disk, \(Int(counter.disk.used_percent))% used", value: "\(Say.roomy(counter.disk.free)) free", part: counter.disk.used_percent / 100, warn: counter.disk.short ? 0 : 2, sign: Measure.disk).padding(.vertical, 5)
                 }
             }

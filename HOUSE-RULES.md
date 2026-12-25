@@ -154,7 +154,7 @@ Syncing is not backup: a deletion syncs too.
 | 2 | **Freezer**, the 1 TB SSD | Mistakes, or a dead internal drive |
 | 3 | **Off-site**, encrypted | Theft, fire, or losing the whole box |
 
-- **The Counter to Pantry, daily:** Developer, School, Brain and app settings, including uncommitted work.
+- **The Counter to Pantry, daily:** Developer, School, Brain and app settings, including uncommitted work. `cook backup` does it.
 - **Pantry to Freezer, nightly.** Stove and Oven get weekly VM backups. Give each VM its own Proxmox backup job so The Pass tracks every VM's last good backup individually.
 - **Pantry to off-site, nightly:** only what can't be replaced.
 - Freezer connects to the Proxmox host. Stove and Oven never see it.

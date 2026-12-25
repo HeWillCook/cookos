@@ -141,6 +141,15 @@ struct Counter: Decodable {
     struct Session: Decodable, Identifiable { let name: String; let windows: Int; let attached: Bool; var id: String { name } }
     struct Battery: Decodable { let percent: Double; let plugged: Bool; var left: String? }
     struct Commit: Decodable { let title, repo, path: String; let at: Double }
+    /// The daily copy of this Mac to Pantry. Absent when it is off.
+    struct Backup: Decodable {
+        var at, since: Double?
+        var error: String?
+        /// Two days without one. A Mac that was asleep catches up within the hour.
+        var overdue: Bool { Date().timeIntervalSince1970 - (at ?? since ?? 0) > 172_800 }
+        var age: String { at.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "Not yet" }
+    }
+    var backup: Backup?
     let cores: Double
     var ram: [Double]?
     var battery: Battery?
@@ -689,6 +698,10 @@ final class PassModel: ObservableObject {
             if held("counter", 1, 0.92, minutes: 5) {
                 out.append(Matter(id: "memory", title: "Low memory on this Mac", note: "Over 92% has been in use for 5 minutes", rank: .problem,
                                   go: .link(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")), short: "Low memory"))
+            }
+            if let backup = counter.backup, backup.overdue {
+                let why = backup.error?.split(separator: "\n").first.map { ". \($0)" } ?? ""
+                out.append(Matter(id: "mac backup", title: "This Mac's backup is overdue", note: "Last one: \(backup.age)\(why). Run cook backup to see", rank: .problem, short: "Backup overdue"))
             }
             if counter.disk.short {
                 out.append(Matter(id: "disk", title: "Low disk space on this Mac", note: "\(Say.roomy(counter.disk.free)) of \(Say.roomy(counter.disk.total)) free", rank: .room,
