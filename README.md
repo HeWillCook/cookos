@@ -205,7 +205,14 @@ An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 
 
 ## Keeping The Counter lean
 
-`cook clean` sweeps only disposable, rebuildable bloat on this Mac: clean, merged T3 worktrees untouched for 3+ days (dirty or unpushed worktrees keep all code and only drop untracked dependencies), untracked `node_modules`/`.next`/`dist`/`.venv`/`target` inside `~/Developer` repos idle for 14+ days, Homebrew/`uv`/`npm` caches, and `Voice2File` clips older than 30 days (moved to Trash). It never touches `~/Downloads`, `~/Desktop`, `~/School`, Brain, `.env` files, or Git-tracked files.
+`cook clean` clears what this Mac can lose, and saves what it can't:
+
+- **Finished worktrees.** A clean, merged T3 worktree goes after 3 idle days, with its local branch.
+- **Unfinished worktrees.** After 14 idle days, uncommitted work is saved in the project as `refs/archive/wip/<branch>`, commits that are nowhere else as `refs/archive/heads/<branch>`, and then the worktree goes. Nothing is pushed. List them with `git for-each-ref refs/archive`, and get one back with `git branch <name> refs/archive/heads/<branch>`.
+- **Files Git ignores.** Anything no command rebuilds, such as `.env`, moves to `~/Developer/.kept/<date>/` first, unless the project's own folder has the same file. `cook backup` copies `.kept` too. Look through it now and then, because nothing empties it.
+- **Bloat.** `node_modules`, `.next`, `dist`, `.venv` and `target` in projects idle for 14 days, package caches, and `Voice2File` clips older than 30 days, which go to the Trash.
+
+If something cannot be saved, its worktree stays and is named. `~/Downloads`, `~/Desktop`, `~/School` and Brain are never touched.
 
 Run `cook clean --dry-run` to preview, `cook clean` to sweep now, or `cook clean on` from `~/Developer/cookos` to run it automatically once a week (`~/Library/Logs/cook-clean.log`). Run the tests with `python3 tests/test_clean.py`.
 

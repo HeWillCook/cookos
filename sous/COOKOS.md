@@ -42,7 +42,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
-- `cook clean --dry-run [--json]` — preview disposable bloat (clean/merged T3 worktrees idle 3+ days, untracked deps in idle repos, package caches). `cook clean on` runs it weekly
+- `cook clean --dry-run [--json]` — preview what goes: finished worktrees after 3 idle days, unfinished ones after 14 (work saved to `refs/archive/`, ignored files to `~/Developer/.kept`), dependencies in idle repos, package caches. `cook clean on` runs it weekly
 - `cook site up <folder> <address>` — put a site online. See [Putting a site online](#putting-a-site-online). `cook site --json` lists what is up
 - `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
