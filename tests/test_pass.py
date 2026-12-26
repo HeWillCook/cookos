@@ -952,23 +952,23 @@ class Threads(Base):
         return mock.patch.object(self.app.subprocess, 'run', side_effect=ssh)
 
     def test_another_machine(self):
-        now, there = time.time(), self.home / 'stove'
+        now, there = time.time(), self.home / 'oven'
         self.make(there / '.t3/userdata/statev2.sqlite', now, ('done', 'completed', 'You need to restart the Mac once.', {}), ('busy', 'running', '', {}))
         self.app.LEFT.write_text('{"mine": {"thread": "x", "text": "Still here.", "at": 1}}')
         with self.over_ssh(there):
-            out = self.app.elsewhere('stove')
-        self.assertEqual(self.sent[0][-2:], ['stove', 'python3 -'])
-        self.assertEqual((out['state'], [row['id'] for row in out['agents']['working']], [row['id'] for row in out['agents']['recent']]), ('on', ['stove:busy'], ['stove:done']))
-        self.assertEqual([(row['thread'], row['machine']) for row in out['agents']['owed']], [('stove:done', 'stove')])
-        self.assertEqual({(row['id'], row['machine']) for row in out['every']}, {('stove:done', 'stove'), ('stove:busy', 'stove')})
+            out = self.app.elsewhere('oven')
+        self.assertEqual(self.sent[0][-2:], ['oven', 'python3 -'])
+        self.assertEqual((out['state'], [row['id'] for row in out['agents']['working']], [row['id'] for row in out['agents']['recent']]), ('on', ['oven:busy'], ['oven:done']))
+        self.assertEqual([(row['thread'], row['machine']) for row in out['agents']['owed']], [('oven:done', 'oven')])
+        self.assertEqual({(row['id'], row['machine']) for row in out['every']}, {('oven:done', 'oven'), ('oven:busy', 'oven')})
         # What it left is kept by itself, so a look at this Mac cannot drop it, and the other way round.
-        kept = json.loads((self.home / 'left-stove.json').read_text())
+        kept = json.loads((self.home / 'left-oven.json').read_text())
         self.assertEqual([item['thread'] for item in kept.values()], ['done'])
         self.assertIn('mine', self.app.LEFT.read_text())
         self.app.T3 = self.home / 'mac.sqlite'
         self.make(self.app.T3, now)
         self.app.agents()
-        self.assertEqual(json.loads((self.home / 'left-stove.json').read_text()), kept)
+        self.assertEqual(json.loads((self.home / 'left-oven.json').read_text()), kept)
 
     def test_a_machine_that_does_not_answer(self):
         with self.over_ssh(self.home / 'empty'):
@@ -1014,6 +1014,7 @@ class Threads(Base):
     def test_the_app_carries_the_reader(self):
         self.assertIn('cook-threads', self.app.CARRIES)
         self.assertLessEqual({'record', 'trends', *self.app.MACHINES}, set(self.app.PARTS))
+        self.assertNotIn('stove', self.app.PARTS)
 
 
 class Pace(Base):

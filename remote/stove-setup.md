@@ -1,10 +1,10 @@
 # Kitchen Bring-Up Runbook (The Beelink)
 
-The single, end-to-end checklist for bringing **The Kitchen** (Beelink Proxmox host), **Stove** (Ubuntu dev + T3 agent VM), **Pantry** (Syncthing + archive VM), and **Freezer** (1 TB backup SSD) online.
+The single, end-to-end checklist for bringing **The Kitchen** (Beelink Proxmox host), **Stove** (Ubuntu hands-on dev & school VM), **Pantry** (Syncthing + archive VM), and **Freezer** (1 TB backup SSD) online.
 
 Every step is tagged so you know who does what:
 - **`[You]`** — physical machine, BIOS, Proxmox UI, passwords, or approving a host fingerprint.
-- **`[Agent]`** — commands a T3 Code agent on The Counter (or Stove once linked) can run or verify with you.
+- **`[Agent]`** — commands a T3 Code agent on The Counter can run or verify with you.
 
 > **Start a helper thread tomorrow with this prompt:**
 > `Read remote/stove-setup.md, HOUSE-RULES.md, and sous/COOKOS.md. We are bringing up The Kitchen and Stove today. Guide me one step at a time starting at Phase 1, run any [Agent] checks you can from here, and tell me the exact command or UI click for every [You] step.`
@@ -96,7 +96,7 @@ In the Proxmox Web UI (**Node `kitchen` → Updates → Repositories**):
 
 ---
 
-## Phase 2 — Stove (Ubuntu 24.04 LTS + CookOS + Headless T3 Code) *(30–45 min)*
+## Phase 2 — Stove (Ubuntu 24.04 LTS + CookOS) *(30–45 min)*
 
 ### 2.1 Create the `stove` VM `[You]`
 Upload the **Ubuntu 24.04 LTS Server** ISO to `local` in Proxmox (**`local` → ISO Images → Upload**), then create VM `stove` with these exact hardware settings (reuse the same disk/agent pattern for Pantry):
@@ -109,7 +109,7 @@ Upload the **Ubuntu 24.04 LTS Server** ISO to `local` in Proxmox (**`local` → 
 | Hard Disk | `200` GiB on `local-lvm`, **Discard** ✓, **SSD emulation** ✓, **IO thread** ✓ | Lets `fstrim` return deleted worktree/Docker space to LVM-Thin |
 | Options → QEMU Guest Agent | **Enabled** (freeze FS on backup ✓) | Clean shutdowns, crash-consistent backups, IP reporting |
 | Options → Start at boot | **Yes**, Start/Shutdown order `2` | Recovers cleanly after Pantry (`1`) on power loss |
-| Display / Desktop | Default console only (no desktop installed) | Headless VM; T3 runs headless Chromium on demand |
+| Display / Desktop | Default console only (no desktop installed) | Headless VM (managed over SSH / tmux) |
 
 During the Ubuntu Server installer:
 - Hostname: `stove`
@@ -167,28 +167,11 @@ What [stove-tune.sh](stove-tune.sh) configures:
 
 Optional interactive CLI tools on Stove (official installers):
 - `gh` (GitHub CLI), `uv` (Python), `starship`, `yazi`, `lazygit`, `neovim`, and Node/pnpm/bun as needed.
-- Always keep `~/.local/bin` on `PATH` in `~/.profile` (already ensured by `cook setup`) so non-interactive agent calls and `t3` find every tool.
+- Always keep `~/.local/bin` on `PATH` in `~/.profile` (already ensured by `cook setup`) so non-interactive SSH commands find every tool.
 
-### 2.4 Install headless T3 Code & link to The Counter `[You]`
-Inside Stove (as your non-root user):
-```sh
-curl -fsSL https://t3.codes/install.sh | sh
-sudo "$(command -v t3)" browser setup --base-dir "$HOME/.t3"   # headless Chromium sandbox, libraries, fonts (sudo can't find t3 by name)
-t3 service install             # installs & starts the persistent systemd --user service
-t3 service status
-```
-The first `t3 browser setup` may run before T3 has downloaded Chrome, and then installs only fonts. If an agent's first browser use reports missing libraries, run that setup line again.
+*(T3 Code runs on The Counter and [Oven](t3os.md), not Stove. Install CLI tools like `gh`, `claude`, or `codex` on Stove only if you want them inside interactive `cook dev` sessions.)*
 
-1. Install and sign into your coding agent CLIs inside `bash -lc` so `t3` finds them on `PATH`: `claude`, `codex`, `gh`, Antigravity (`agy`) and `opencode` (link `~/.opencode/bin/opencode` into `~/.local/bin`).
-2. Pair Stove with T3 Code on The Counter:
-   ```sh
-   t3 up
-   # Or headless email pairing:
-   # t3 connect --for you@example.com
-   ```
-3. Pin any service environment overrides (such as extra `PATH` entries or `T3CODE_PORT`) in `~/.t3/service.env`, then run `t3 service restart`.
-
-### 2.5 Docker Engine & firewall on Stove `[You]` or `[Agent]`
+### 2.4 Docker Engine & firewall on Stove `[You]` or `[Agent]`
 1. Install official **Docker Engine** (native x86_64 for GT classes and dev containers) and add yourself to the `docker` group (`sudo usermod -aG docker "$USER"`), then re-run:
    ```sh
    sudo ./remote/stove-tune.sh
@@ -197,7 +180,7 @@ The first `t3 browser setup` may run before T3 has downloaded Chrome, and then i
 2. Access Stove web apps or Jupyter notebooks from Zen on The Counter via `http://stove:<port>` over Tailscale.
 3. Optional host firewall (`ufw`): allow SSH and dev ports only on `tailscale0` (plus your LAN interface if needed).
 
-### 2.6 Schedule Stove's weekly backup on Proxmox `[You]`
+### 2.5 Schedule Stove's weekly backup on Proxmox `[You]`
 In Proxmox UI (**Datacenter → Backup → Add**):
 - Storage: `freezer` | Schedule: **Weekly** (e.g., Sunday `03:00`) | Mode: `Snapshot` | Selection: **only `stove`** (its own job so The Pass tracks it!).
 - On the **Retention** tab set **Keep Weekly** to `4` (nightly jobs: also **Keep Daily** `7`), so old backups cannot fill Freezer.
@@ -259,8 +242,7 @@ Use synthetic data only until every check passes:
 
 - [ ] **`[You]` Lid close / sleep:** start a loop in `tmux` on Stove, close The Counter's lid for a few minutes, wake it, run `ssh stove`, and confirm the `tmux` session is still running.
 - [ ] **`[You]` Hotspot switch:** switch The Counter from Wi-Fi to your phone hotspot, reconnect over Tailscale, and reattach cleanly.
-- [ ] **`[Agent]` T3 remote link + browser:** run a small synthetic task on Stove from T3 Code on The Counter (pointing the agent at [sous/COOKOS.md](../sous/COOKOS.md)) and verify headless browser capture works.
-- [ ] **`[You]` Clean reboot recovery:** click **Reboot** on Stove in Proxmox UI (confirms QEMU Guest Agent works), wait ~30s, and confirm Tailscale + `t3 service` come back automatically without SSHing in.
+- [ ] **`[You]` Clean reboot recovery:** click **Reboot** on Stove in Proxmox UI (confirms QEMU Guest Agent works), wait ~30s, and confirm Tailscale comes back automatically without SSHing in.
 - [ ] **`[Agent]` The Pass & status:** run `cook status` on both Counter and Stove, open `cook pass` on The Counter, and confirm **Kitchen** shows every VM, storage pool, and individual backup timestamp.
 - [ ] **`[You]` Restore test:** run one manual Proxmox backup to **Freezer** and confirm a file/VM restores cleanly—per House Rules, a backup counts only after a restore succeeds.
 

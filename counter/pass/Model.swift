@@ -486,7 +486,7 @@ final class PassModel: ObservableObject {
     /// What the list of all agents is searched for, and the one machine it shows, if not all. "" is this Mac.
     @Published var find = ""
     @Published var host: String?
-    static let machines = ["stove", "oven"]
+    static let machines = ["oven"]
     @Published var past: [String: [Reading]] = [:]
     /// Failed jobs the user has dismissed.
     @Published var seen = UserDefaults.standard.stringArray(forKey: "seen") ?? []
@@ -589,7 +589,7 @@ final class PassModel: ObservableObject {
         if let (place, every) = only[part] { return visible && page == place ? every : nil }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
-            return ["counter": 120, "tailnet": 300, "agents": 60, "stove": 120, "oven": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
+            return ["counter": 120, "tailnet": 300, "agents": 60, "oven": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
         }
         switch part {
         case "grill":
@@ -597,7 +597,7 @@ final class PassModel: ObservableObject {
             return gaming ? 60 : 5                          // Leave a game alone.
         case "kitchen": return kitchen?.state == "on" ? 10 : 30
         case "agents": return 4
-        case "stove", "oven": return 15                     // Each look is an SSH connection.
+        case "oven": return 15                          // Each look is an SSH connection.
         case "record", "trends": return 60
         case "tailnet": return 30
         case "unsaved": return 600                          // Looks through every project, so not often.
@@ -680,7 +680,7 @@ final class PassModel: ObservableObject {
             let next = try decoder.decode(Review.self, from: data)
             reviews[next.url] = next
             reading = next.url
-        case "stove", "oven":
+        case "oven":
             var next = try decoder.decode(Elsewhere.self, from: data)
             if next.state != "on", let old = away[part] { (next.agents, next.every, next.runs, next.hours) = (old.agents, old.every, old.runs, old.hours) }
             away[part] = next
@@ -868,7 +868,7 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 20, "activity": 35, "processes": 15, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "oven": 400,
+    private static let lasts = ["jobs": 30.0, "moves": 20, "activity": 35, "processes": 15, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "oven": 400,
                                 "record": 1500, "trends": 400, "pulls": 65, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
@@ -902,7 +902,7 @@ final class PassModel: ObservableObject {
     }
 
     static let parts = ["jobs": "Jobs", "moves": "Pantry transfers", "activity": "Remote CPU usage", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits", "pulls": "Pull requests",
-                        "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "oven": "Oven's threads",
+                        "record": "Agent history", "trends": "The Kitchen's past", "oven": "Oven's threads",
                         "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
