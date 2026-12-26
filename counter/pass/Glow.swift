@@ -22,6 +22,8 @@ extension PassModel {
             raw = stale("counter") == nil ? counter.map { ($0.loadNow ?? 0) / max(1, $0.cores) } ?? 0 : 0
         case .tailnet:
             raw = 0                                  // It only connects the others.
+        case .pulls:
+            raw = stale("sous") == nil && sous?.pulls?.contains(where: \.yours) == true ? 0.5 : 0
         case .sous:
             raw = busyAgents == 0 ? 0 : 0.5          // The agents that work now use up the limits.
         }
@@ -35,7 +37,7 @@ extension PassModel {
         case .agents: busyAgents > 0
         case .kitchen: glow(.kitchen) >= 0.5
         case .counter: glow(.counter) >= 0.5
-        case .needs, .tailnet, .sous: false
+        case .needs, .pulls, .tailnet, .sous: false
         }
     }
 

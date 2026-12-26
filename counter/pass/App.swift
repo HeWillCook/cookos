@@ -2,61 +2,20 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-/// The rack: what stays at the top, then what goes on now, what needs the user and the agents, and one plate for each machine. It scrolls, so nothing is left out.
+/// The rack: what stays at the top, with a tab for each page, and the page that shows under it.
 struct PassView: View {
     @EnvironmentObject var model: PassModel
-    /// How tall all of it is, so a picture can show the whole page.
+    /// How tall a page that scrolls is, so a picture can show the whole of it.
     static var tall: CGFloat = 0, bar: CGFloat = 0
 
     var body: some View {
         GeometryReader { box in
             let width = box.size.width
-            ScrollViewReader { page in
-                VStack(spacing: 0) {
-                    TopBar(width: width)
-                        .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 4)
-                        .background { GeometryReader { bar in Color.clear.onAppear { Self.bar = bar.size.height }.onChange(of: bar.size.height) { Self.bar = $1 } } }
-                    ScrollView {
-                        VStack(spacing: 4) {
-                            if !model.running.isEmpty || !model.waiting.isEmpty { NowPlate(width: width) }
-                            // Wide, what is looked at most is in two columns, each as tall as what is in it.
-                            if width >= 900 {
-                                let left = ((width - 20) * 0.43).rounded()
-                                HStack(alignment: .top, spacing: 4) {
-                                    VStack(spacing: 4) {
-                                        NeedsPlate().fixedSize(horizontal: false, vertical: true).id(Place.needs)
-                                        SousPlate(width: left).id(Place.sous)
-                                        TailnetPlate(width: left).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
-                                    }
-                                    .frame(width: left)
-                                    VStack(spacing: 4) {
-                                        AgentsPlate().fixedSize(horizontal: false, vertical: true).id(Place.agents)
-                                        WorkPlate(width: width - 20 - left)
-                                    }
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                            } else {
-                                NeedsPlate().fixedSize(horizontal: false, vertical: true).id(Place.needs)
-                                AgentsPlate().fixedSize(horizontal: false, vertical: true).id(Place.agents)
-                                WorkPlate(width: width).fixedSize(horizontal: false, vertical: true)
-                            }
-                            GrillPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.grill)
-                            KitchenPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.kitchen)
-                            CounterPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.counter)
-                            if width < 900 {
-                                TailnetPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
-                                SousPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.sous)
-                            }
-                        }
-                        .padding(.horizontal, 8).padding(.bottom, 6)
-                        .background { GeometryReader { rack in Color.clear.onAppear { Self.tall = rack.size.height }.onChange(of: rack.size.height) { Self.tall = $1 } } }
-                    }
-                }
-                .onChange(of: model.jump) { _, place in
-                    guard let place else { return }
-                    withAnimation(still ? nil : .easeOut(duration: 0.25)) { page.scrollTo(place, anchor: .top) }
-                    model.jump = nil                // So the same one works twice.
-                }
+            VStack(spacing: 0) {
+                TopBar(width: width)
+                    .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 4)
+                    .background { GeometryReader { bar in Color.clear.onAppear { Self.bar = bar.size.height }.onChange(of: bar.size.height) { Self.bar = $1 } } }
+                GeometryReader { page in PageView(room: page.size) }
             }
             .sheet(item: $model.open) { what in
                 Front(what: what, room: CGSize(width: width - 48, height: box.size.height - 60))
@@ -67,8 +26,6 @@ struct PassView: View {
         .background(Ink.back)
         .preferredColorScheme(.dark)
     }
-
-    @Environment(\.accessibilityReduceMotion) private var still
 }
 
 /// Whatever is open in front of the rack.
@@ -77,11 +34,7 @@ struct Front: View {
     let room: CGSize
 
     var body: some View {
-        switch what {
-        case .job(let id): JobSheet(id: id, room: room)
-        case .agents: AllAgents(room: room)
-        case .agent(let id): AllAgents(room: room, only: id)
-        }
+        if case .job(let id) = what { JobSheet(id: id, room: room) }        // The rest have pages of their own.
     }
 }
 
@@ -202,7 +155,8 @@ enum Entry {
         }
     }
 
-    /// Draw the window from saved `cook pass --json` output: ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [agents|agents=words|agents@stove|a job's id|Grill or another part to go to]
+    /// Draw the window from saved `cook pass --json` output, with one `pr` added as "pr" to read it:
+    /// ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [a page's name|agents=words|agents@stove|a thread's id|a job's id]
     @MainActor private static func picture(_ from: String, _ to: String, width: Double, height: Double?) {
         let model = PassModel.shared
         do {
@@ -214,18 +168,16 @@ enum Entry {
         }
         if CommandLine.arguments.count > 6 {
             let name = CommandLine.arguments[6]
-            if let place = Place.allCases.first(where: { $0.name == name }) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.jump = place }
-                return write(NSHostingView(rootView: PassView().environmentObject(model)), CGSize(width: width, height: height ?? 800), to, scale: 2)
-            }
             if name.hasPrefix("agents=") { model.find = String(name.dropFirst(7)) }
             if name.hasPrefix("agents@") { model.host = String(name.dropFirst(7)) }
-            let what = name.hasPrefix("agents") ? Open.agents : (model.jobs?.contains { $0.id == name } == true ? .job(name) : .agent(name))
-            write(NSHostingView(rootView: Front(what: what, room: CGSize(width: width, height: height ?? 600)).environmentObject(model).preferredColorScheme(.dark)), CGSize(width: width, height: height ?? 600), to, scale: 2)
-            return
+            if let place = Place.allCases.first(where: { $0.name.lowercased() == name.lowercased() }) { model.page = place }
+            else if name.hasPrefix("agents") { model.page = .agents }
+            else if model.jobs?.contains(where: { $0.id == name }) == true {
+                return write(NSHostingView(rootView: Front(what: .job(name), room: CGSize(width: width, height: height ?? 600)).environmentObject(model).preferredColorScheme(.dark)), CGSize(width: width, height: height ?? 600), to, scale: 2)
+            } else { model.show(.agent(name)) }
         }
-        let room = height ?? 0
-        write(NSHostingView(rootView: PassView().environmentObject(model)), CGSize(width: width, height: room > 0 ? room : 900), to, scale: 2, whole: room <= 0)
+        let room = height ?? 0, split = model.page == .agents || model.page == .pulls      // Those fill the window.
+        write(NSHostingView(rootView: PassView().environmentObject(model)), CGSize(width: width, height: room > 0 ? room : 900), to, scale: 2, whole: room <= 0 && !split)
     }
 
     @MainActor private static func write(_ view: NSView, _ size: CGSize, _ path: String, scale: CGFloat, whole: Bool = false) {

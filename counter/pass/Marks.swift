@@ -81,7 +81,7 @@ struct Sign: Equatable {
         }
         if matter.id.hasPrefix("limit ") { return plan(matter.id) }
         if matter.id.hasPrefix("tailnet ") || matter.id.hasPrefix("device ") { return Place.tailnet.sign }
-        if case .link(let url) = matter.go, url.host() == "github.com" { return pull }
+        if case .pull = matter.go { return pull }
         if let symbol = ["battery": "battery.25percent", "memory": "memorychip", "disk": "internaldrive"][matter.id] { return Sign(symbol: symbol, color: Brand.steel, name: "Counter") }
         if matter.id.hasPrefix("grill") { return Sign(symbol: matter.id == "grill disk" ? "internaldrive" : "thermometer.high", color: Hue.ember, name: "Grill") }
         if matter.id.hasPrefix("trouble") { return Sign(symbol: "antenna.radiowaves.left.and.right.slash", color: Hue.slate) }
@@ -103,6 +103,7 @@ extension Place {
         switch self {
         case .needs: Sign(symbol: "tray.full.fill", color: Brand.scarlet)
         case .agents: Sign(symbol: "bubble.left.and.text.bubble.right.fill", color: Brand.cobalt)
+        case .pulls: Sign(symbol: "arrow.triangle.pull", color: Color(hex: 0x3FB950))
         case .grill: Sign(symbol: "cpu.fill", color: Hue.ember)
         case .kitchen: Sign(symbol: "server.rack", color: Brand.steel)
         case .counter: Sign(symbol: "laptopcomputer", color: Brand.scarlet)

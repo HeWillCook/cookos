@@ -483,8 +483,15 @@ class Kitchen(Base):
                 seen.append((self.path, self.headers['Authorization']))
                 good = self.headers['Authorization'] == f'PVEAPIToken=pass@pve!counter={TOKEN}'
                 path = self.path.split('/api2/json/')[1]
-                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}]}.get(
-                    path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
+                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks,
+                        'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1, 'storage': 'freezer', 'next-run': 900, 'prune-backups': {'keep-daily': '7', 'keep-weekly': '4'}},
+                                           {'vmid': '101', 'schedule': '02:00', 'enabled': 1, 'next-run': 500, 'prune-backups': 'keep-weekly=4,keep-last=0'}],
+                        'nodes/kitchen/status': {'cpuinfo': {'model': 'A Ryzen'}, 'pveversion': 'pve-manager/9.3.1/abc'},
+                        'nodes/kitchen/disks/list': [{'devpath': '/dev/nvme0n1', 'model': 'Fast_One', 'size': 1000, 'health': 'PASSED', 'wearout': 97, 'type': 'nvme'},
+                                                     {'devpath': '/dev/sda', 'model': 'Old', 'size': 2000, 'health': 'FAILED', 'wearout': 'N/A', 'type': 'hdd', 'transport': 'usb'}],
+                        'nodes/kitchen/tasks?limit=80': [{'upid': 'x', 'type': 'vncshell', 'id': '', 'starttime': now, 'endtime': now, 'status': 'OK'},
+                                                         {'upid': 'y', 'type': 'qmcreate', 'id': '100', 'starttime': now - 50, 'endtime': now - 40, 'status': 'OK'}],
+                        }.get(path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
                 body = json.dumps({'data': data}).encode()
                 self.send_response(200 if good else 401)
                 self.end_headers()
@@ -524,7 +531,11 @@ class Kitchen(Base):
         self.assertEqual([(t['name'], t['state']) for t in out['tasks']], [('Backup of oven', 'failed'), ('Backup of stove', 'running')])     # Trouble first.
         self.assertEqual(out['stores'], [{'name': 'local-lvm', 'disk': [10, 100]}])
         # Oven's only good backup is older than the cluster's short list, and the node's history still has it.
-        self.assertEqual([(g['backup'] is not None, g['allowed']) for g in out['guests']], [(False, 8 * 86400), (True, None)])
+        self.assertEqual([(g['backup'] is not None, g['allowed']) for g in out['guests']], [(False, 8 * 86400), (True, 2 * 86400)])
+        self.assertEqual([(job['of'], job['keeps'], job['to']) for job in out['schedules']], [('oven', '4 weekly', ''), ('stove', '7 daily, 4 weekly', 'freezer')])     # Next first.
+        self.assertEqual((out['cpu'], out['version']), ('A Ryzen', '9.3.1'))
+        self.assertEqual([(disk['model'], disk['kind'], disk['health'], disk['life']) for disk in out['disks']], [('Fast One', 'NVME', 'PASSED', 97), ('Old', 'USB', 'FAILED', None)])
+        self.assertEqual([(task['name'], task['state'], task['took']) for task in out['history']], [('Create stove', 'ok', 10)])       # A console that was opened is not news.
 
     def test_token_is_never_sent_to_a_stranger(self):
         self.known(mark='0' * 64)
@@ -749,21 +760,50 @@ class Here(Base):
             self.assertIsNone(self.app.group(kept), kept)
         self.assertEqual(self.app.group('{"name": "Mine", "icon": null}'), {'name': 'Mine', 'icon': '', 'color': ''})
 
-    def test_newest_commit(self):
+    def test_newest_commits(self):
         def log(project, *lines):
             path = self.home / 'Developer' / project / '.git/logs/HEAD'
             path.parent.mkdir(parents=True)
             path.write_text(''.join(f'0 1 A B <a@b.c> {at} -0500\t{what}\n' for at, what in lines))
-        self.assertIsNone(self.app.commit(self.home))
+        self.assertEqual(self.app.commits(self.home), [])
         log('old', (100, 'commit: First'))
-        log('new', (200, 'commit (amend): Fix it: now'), (300, 'checkout: moving from a to b'))
-        said = self.app.commit(self.home)
-        self.assertEqual((said['at'], said['title'], said['repo']), (200, 'Fix it: now', 'new'))
+        log('new', (150, 'commit: Fix it: now'), (200, 'commit (amend): Fix it: now'), (300, 'checkout: moving from a to b'))
+        said = self.app.commits(self.home)
+        self.assertEqual([(one['at'], one['title'], one['repo']) for one in said], [(200, 'Fix it: now', 'new'), (100, 'First', 'old')])     # Amended is one commit.
         log('old/.git/worktrees/t3-1', (400, 'commit: From a worktree'))      # Agents work in these.
         path = self.home / 'Developer/old/.git/worktrees/t3-1'
         (path / '.git/logs').rename(path / 'logs')
-        said = self.app.commit(self.home)
-        self.assertEqual((said['title'], said['repo'], said['path']), ('From a worktree', 'old', str(self.home / 'Developer/old')))
+        said = self.app.commits(self.home, most=1)
+        self.assertEqual([(one['title'], one['repo'], one['path']) for one in said], [('From a worktree', 'old', str(self.home / 'Developer/old'))])
+
+    def test_processes_of_one_app_are_added_up(self):
+        said = ('  10  50.0  1000 /Applications/Zen.app/Contents/MacOS/zen\n'
+                '  11  25.0  2000 /Applications/Zen.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container\n'
+                '  12 150.0   500 /usr/bin/a tool with spaces\n'
+                '  13   1.0     1 ps\n')
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(stdout=said)):
+            out = self.app.processes()
+        self.assertEqual([(row['name'], row['cpu'], row['count']) for row in out['cpu']], [('a tool with spaces', 1.5, 1), ('Zen', .75, 2)])
+        self.assertEqual(out['memory'][0]['memory'], 3000 * 1024)
+
+    def test_what_fills_the_disk(self):
+        self.app.SPACE = self.home / 'space.json'
+        found = {self.home / 'Developer': 3e9, self.home / '.t3/worktrees': 9e9, self.home / '.bun': 1e6, Path('/Applications'): 5e9}
+        with mock.patch.object(self.app, 'measure', return_value=found) as measure:
+            out = self.app.space(1000, self.home)
+            self.assertEqual(self.app.space(1200, self.home), out)          # Counting is slow, so not twice in half an hour.
+            self.app.space(4000, self.home)
+        self.assertEqual(measure.call_count, 2)
+        self.assertEqual([item['path'] for item in out['items']], ['~/.t3/worktrees', '/Applications', '~/Developer'])
+
+    def test_folders_are_measured_without_looking_where_macos_guards(self):
+        for name in ('Developer/a', '.t3/worktrees', 'Documents'):
+            (self.home / name).mkdir(parents=True)
+        (self.home / '.t3/worktrees/big').write_bytes(b'x' * 100_000)
+        found = self.app.measure(self.home)
+        self.assertIn(self.home / 'Developer', found)
+        self.assertGreater(found[self.home / '.t3/worktrees'], 50_000)
+        self.assertNotIn(self.home / 'Documents', found)
 
     def test_pull_requests(self):
         def pull(number, merged=None, draft=False, checks=None, review=None, merges='MERGEABLE', state='CLEAN'):
@@ -776,7 +816,7 @@ class Here(Base):
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
         with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(said))):
             out = self.app.sous()
-        self.assertEqual((out['open'], out['merged']['number'], out['pulls'][0]['closed']), (40, 20, 0))
+        self.assertEqual((out['open'], [row['number'] for row in out['done']], out['pulls'][0]['closed']), (40, [20, 21], 0))
         self.assertEqual([(row['number'], row['needs']) for row in out['pulls'] if row['needs']], [(2, 'Checks failed'), (4, 'Changes requested'), (5, 'Has conflicts')])
         self.assertEqual([row['number'] for row in out['pulls'] if row['ready']], [3, 8])       # Not one that waits for a check or a review.
         self.assertEqual([row['state'] for row in out['pulls']][6:], ['Approved, checks running, no conflicts', 'Approved, no checks, no conflicts',
@@ -799,7 +839,7 @@ class Here(Base):
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
         with mock.patch.object(self.app.subprocess, 'run', side_effect=FileNotFoundError):
             out = self.app.sous()
-        self.assertEqual(([row['percent'] for row in out['limits']], out['pulls'], out['merged']), ([None], None, None))
+        self.assertEqual(([row['percent'] for row in out['limits']], out['pulls'], out['done']), ([None], None, None))
         self.assertIn('is not running', out['why'])
         with mock.patch.object(self.app.subprocess, 'run', side_effect=FileNotFoundError), mock.patch.object(self.app.urllib.request, 'urlopen', side_effect=TimeoutError):
             self.assertIn('did not answer', self.app.sous()['why'])
@@ -1016,6 +1056,84 @@ class Merging(Base):
         self.assertFalse(row({'name': 'tests', 'status': 'IN_PROGRESS', 'conclusion': None})['can'])
         self.assertEqual(row({'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'FAILURE'})['needs'], 'Checks failed')
         self.assertFalse(row(state='BEHIND')['can'])
+
+
+class Reading(Base):
+    """A pull request read in The Pass."""
+    URL = 'https://github.com/me/x/pull/7'
+
+    def hub(self, heads=('abc',), files=2):
+        who = lambda name: {'login': name}
+        row = {'title': 'Add it', 'body': 'Why', 'url': self.URL, 'state': 'OPEN', 'isDraft': False, 'createdAt': '2026-12-20T10:00:00Z', 'mergedAt': None,
+               'baseRefName': 'main', 'headRefName': 'feature', 'headRefOid': 'abc', 'additions': 9, 'deletions': 1, 'changedFiles': files + 1, 'author': who('me'),
+               'commits': {'totalCount': 1, 'nodes': [{'commit': {'abbreviatedOid': 'abc', 'messageHeadline': 'Add it', 'committedDate': '2026-12-20T09:00:00Z'}}]},
+               'reviews': {'nodes': [{'author': who('a'), 'state': 'COMMENTED', 'body': '', 'submittedAt': '2026-12-21T10:00:00Z'},
+                                     {'author': who('b'), 'state': 'APPROVED', 'body': '', 'submittedAt': '2026-12-22T10:00:00Z'}]},
+               'comments': {'nodes': [{'author': None, 'body': 'Nice', 'createdAt': '2026-12-21T11:00:00Z'}]},
+               'reviewThreads': {'nodes': [{'isResolved': False, 'isOutdated': False, 'path': 'a.py', 'line': 3,
+                                            'comments': {'nodes': [{'author': who('a'), 'body': 'Why this?', 'createdAt': '2026-12-21T12:00:00Z'},
+                                                                   {'author': who('me'), 'body': 'Because', 'createdAt': '2026-12-21T13:00:00Z'}]}},
+                                           {'isResolved': True, 'isOutdated': False, 'path': 'a.py', 'line': 4, 'comments': {'nodes': [{'author': who('a'), 'body': 'Old', 'createdAt': None}]}}]},
+               'latest': {'nodes': [{'commit': {'statusCheckRollup': {'contexts': {'nodes': [
+                   {'name': 'approved', 'status': 'COMPLETED', 'conclusion': 'CANCELLED', 'detailsUrl': 'u1'},
+                   {'name': 'approved', 'status': 'WAITING', 'conclusion': None, 'detailsUrl': 'u2'},
+                   {'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'FAILURE', 'detailsUrl': 'u3'},
+                   {'context': 'deploy', 'state': 'SUCCESS', 'targetUrl': 'u4'}]}}}}]}}
+        self.pages, seen = [], iter([*heads, *heads])
+        def answer(*args, sent=None):
+            if args[0] == 'graphql':
+                return {'data': {'repository': {'pullRequest': row}}}
+            if '/files' in args[0]:
+                self.pages.append(args[0])
+                page = int(args[0].rsplit('=', 1)[1])
+                return [{'filename': f'{page}-{n}.py', 'status': 'modified', 'additions': 1, 'deletions': 0, 'patch': '@@ -1 +1 @@\n-a\n+b'} for n in range(min(100, files - (page - 1) * 100))]
+            return {'head': {'sha': next(seen)}}
+        return mock.patch.object(self.app, 'github', side_effect=answer)
+
+    def test_all_there_is_to_read(self):
+        with self.hub():
+            out = self.app.view(self.URL)
+        self.assertEqual((out['head'], out['branch'], out['base'], out['by'], out['more']), ('abc', 'feature', 'main', 'me', 1))
+        self.assertEqual([(one['name'], one['state'], one['url']) for one in out['checks']], [('approved', 'waiting', 'u2'), ('tests', 'failed', 'u3'), ('deploy', 'passed', 'u4')])
+        self.assertEqual([(note['who'], note['what'], note.get('line')) for note in out['notes']], [('Someone', 'commented', None), ('a', 'commented', 3), ('b', 'approved', None)])
+        self.assertEqual(out['notes'][1]['body'], 'Why this?\n\nme: Because')
+        self.assertEqual((out['files'][0]['patch'], out['files'][0]['cut']), ('@@ -1 +1 @@\n-a\n+b', 0))
+
+    def test_more_than_a_page_of_files(self):
+        with self.hub(files=150):
+            out = self.app.view(self.URL)
+        self.assertEqual((len(out['files']), len(self.pages)), (150, 2))
+
+    def test_a_long_diff_is_cut_and_says_so(self):
+        files = [{'filename': name, 'patch': '\n'.join(['+x'] * 100), 'additions': 100} for name in 'abc'] + [{'filename': 'picture.png', 'status': 'added'}]
+        said = self.app.changes(files, each=60, most=150)
+        self.assertEqual([(one['patch'] and len(one['patch'].split('\n')), one['cut']) for one in said], [(60, 40), (60, 40), (30, 70), (None, 0)])
+        self.assertEqual(self.app.changes(files[:1], each=60, most=0)[0]['cut'], 100)
+
+    def test_the_diff_is_of_the_commit_it_names(self):
+        with self.hub(heads=('def', 'abc')):                 # A commit arrived between the two questions.
+            self.assertEqual(self.app.view(self.URL)['head'], 'abc')
+        with self.hub(heads=('def', 'def')):
+            code, said = self.main('pr', self.URL)
+        self.assertEqual(code, 1)
+        self.assertIn('new commits', said)
+
+    def test_only_a_pull_request_on_github(self):
+        code, said = self.main('pr', 'https://example.com/me/x/pull/7')
+        self.assertEqual(code, 1)
+
+    def test_a_month_of_ai_use(self):
+        model = lambda name, tokens: {'model': name, 'provider': 'claude', 'tokens': tokens, 'cost': 1}
+        said = {'totals': {'tokens': 10, 'cacheRead': 4, 'cost': 2.5, 'unpriced': 1, 'events': 3}, 'models': [model('small', 1), model('big', 9)],
+                'projects': [{'project': 'x', 'tokens': 10, 'cost': None}],
+                'limits': [{'id': 'a', 'provider': 'codex', 'timestamp': 1000, 'message': 'Weekly limit reached', 'resetsAt': 5000},
+                           {'id': 'b', 'provider': 'claude', 'timestamp': 2000, 'message': 'Limit', 'resetsAt': None}]}
+        with mock.patch.object(self.app.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(said).encode())):
+            out = self.app.usage()
+        self.assertEqual((out['state'], out['tokens'], out['cached'], out['models'][0]['name'], out['projects'][0]['cost']), ('on', 10, 4, 'big', 0))
+        self.assertEqual([(hit['id'], hit['at'], hit['resets']) for hit in out['hits']], [('b', 2.0, None), ('a', 1.0, 5.0)])
+        self.app.USAGE_DASH = 'http://127.0.0.1:1'
+        self.assertIn('is not running', self.app.usage()['note'])
 
 
 class Usage(Base):
