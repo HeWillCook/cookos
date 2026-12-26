@@ -53,7 +53,7 @@ These names describe roles. We have not renamed any computer. Brain stays indepe
 
 ## Working on Stove
 
-`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one folder in its `~/Developer`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
+`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one project, course or class repo there, such as `cook dev xv6`. It looks in `~/Developer`, `~/School/<term>/<course>` and that course's `code/`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
 Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. `cook update` brings every machine's checkout up to date. See [Updating](#updating).
 
@@ -196,7 +196,7 @@ An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 
 
 ## Project sessions
 
-Run `cook project` in Ghostty to search the folders directly under `~/Developer` and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
+Run `cook project` in Ghostty to search the folders directly under `~/Developer`, your courses and class repos in `~/School`, and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
 
 For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name. Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
 
