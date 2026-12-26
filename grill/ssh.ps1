@@ -1,26 +1,73 @@
-# Lets the Counter run GPU jobs here over SSH. Run by hand, as admin:
-#   grill\ssh.ps1 -Key <public key file>     install, or replace the key
-#   grill\ssh.ps1 -Undo                      take the server, rule and account off again
+# Lets the Counter and Oven run GPU jobs here over SSH. Run by hand, as admin:
+#   grill\ssh.ps1 -Key <public key file>     install, or replace the Counter's key
+#   grill\ssh.ps1 -OvenKey '<public key>' -OvenAddress <Oven's Tailscale IPv4>
+#                                            let Oven in too, or replace its key
+#   grill\ssh.ps1 -Undo                      take the server, rules and accounts off again
 #
-# Only key logins, only over Tailscale, and only as `cook`, an account without admin rights.
-param([string]$Key, [switch]$Undo, [string]$Log = "$env:LOCALAPPDATA\CookOS\ssh.log")
+# Only key logins, only over Tailscale, and only as accounts without admin rights: `cook` for the
+# Counter and `oven` for Oven. Oven's agents run with nobody watching, so `oven` also cannot
+# connect to the home network or the tailnet, or open the folders that every account can.
+param([string]$Key, [string]$OvenKey, [string]$OvenAddress, [switch]$Undo, [string]$Log = "$env:LOCALAPPDATA\CookOS\ssh.log")
 $ErrorActionPreference = 'Stop'
 $User = 'cook'; $Rule = 'CookOS-SSH-Tailscale'
 $Dir = "$env:ProgramData\ssh"; $Keys = "$Dir\cook_authorized_keys"; $Config = "$Dir\sshd_config"
 $Hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+$Oven = 'oven'; $OvenRule = 'CookOS-Oven-Walls'; $OvenKeys = "$Dir\oven_authorized_keys"
+$Shared = "$env:ProgramData\CookOS\jobs"      # One job lock for both accounts. bin/cook-grill looks here.
+# Where `oven` may not connect: the home network, the tailnet and IPv6. The internet over IPv4 stays open.
+$Walls = '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255',
+         '2000::/3', 'fc00::/7', 'fe80::/10', 'ff00::/8'
 New-Item -ItemType Directory -Force (Split-Path $Log) | Out-Null
 Set-Content $Log "$(Get-Date -Format s) started" -Encoding utf8
 function Say($text) { Add-Content $Log $text -Encoding utf8; $text }
 
+function Add-Runner($name, $about) {
+    if (-not (Get-LocalUser $name -ErrorAction SilentlyContinue)) {
+        # Nobody knows this password. The key is the only way in.
+        $bytes = New-Object byte[] 48
+        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $secret = ConvertTo-SecureString ([Convert]::ToBase64String($bytes) + 'aA1!') -AsPlainText -Force
+        New-LocalUser $name -Password $secret -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -Description $about | Out-Null
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
+    }
+    if (-not (Test-Path $Hide)) { New-Item $Hide -Force | Out-Null }
+    New-ItemProperty $Hide -Name $name -PropertyType DWord -Value 0 -Force | Out-Null      # Off the sign-in screen.
+}
+
+function Read-Key($line) {
+    $line = $line.Trim()
+    if ($line -notmatch '^ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]*)?$') { throw "Not an Ed25519 public key: $line" }
+    $line
+}
+
+# Folders made straight on a drive are open to every account, unlike the ones Windows made.
+function Get-OpenFolders {
+    $windows = 'Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users'
+    foreach ($drive in [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady }) {
+        Get-ChildItem -LiteralPath $drive.Name -Directory -Force -ErrorAction SilentlyContinue | Where-Object {
+            -not ($_.Attributes -band [IO.FileAttributes]'System, ReparsePoint') -and
+            -not ($drive.Name -eq "$env:SystemDrive\" -and $windows -contains $_.Name)
+        }
+    }
+}
+
 try {
     if ($Undo) {
         Stop-Service sshd -ErrorAction SilentlyContinue
-        Remove-NetFirewallRule -Name $Rule -ErrorAction SilentlyContinue
+        Remove-NetFirewallRule -Name $Rule, $OvenRule -ErrorAction SilentlyContinue
+        if (Get-LocalUser $Oven -ErrorAction SilentlyContinue) {
+            $sid = (Get-LocalUser $Oven).SID.Value
+            foreach ($folder in Get-OpenFolders) { icacls $folder.FullName /remove:d "*$sid" /C /Q | Out-Null }
+            Remove-LocalUser $Oven
+        }
+        Remove-ItemProperty $Hide -Name $Oven -ErrorAction SilentlyContinue
+        Remove-Item $OvenKeys -ErrorAction SilentlyContinue
+        Remove-Item $Shared -Recurse -Force -ErrorAction SilentlyContinue
         Remove-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
         Remove-Item $Keys, "$env:ProgramFiles\WinGet\Links\blender.cmd" -ErrorAction SilentlyContinue
         if (Get-LocalUser $User -ErrorAction SilentlyContinue) { Remove-LocalUser $User }
         Remove-ItemProperty $Hide -Name $User -ErrorAction SilentlyContinue
-        Say "Removed. Job files stay in C:\Users\$User until you delete them."
+        Say "Removed. Job files stay in C:\Users\$User and C:\Users\$Oven until you delete them."
         Say 'done'; exit 0
     }
 
@@ -30,31 +77,47 @@ try {
     }
     Say 'server installed'
 
-    if (-not (Get-LocalUser $User -ErrorAction SilentlyContinue)) {
-        # Nobody knows this password. The key is the only way in.
-        $bytes = New-Object byte[] 48
-        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-        $secret = ConvertTo-SecureString ([Convert]::ToBase64String($bytes) + 'aA1!') -AsPlainText -Force
-        New-LocalUser $User -Password $secret -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -Description 'Runs GPU jobs sent over SSH' | Out-Null
-        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $User
-    }
-    if (-not (Test-Path $Hide)) { New-Item $Hide -Force | Out-Null }
-    New-ItemProperty $Hide -Name $User -PropertyType DWord -Value 0 -Force | Out-Null      # Off the sign-in screen.
+    Add-Runner $User 'Runs GPU jobs sent over SSH'
     Say 'account ready'
 
     # The first start writes the host keys and a sample config.
     if (-not (Test-Path "$Dir\ssh_host_ed25519_key.pub")) { Start-Service sshd; Stop-Service sshd }
     if (-not (Test-Path $Keys)) { New-Item -ItemType File $Keys | Out-Null }
-    if ($Key) {
-        $line = (Get-Content -LiteralPath $Key -Raw).Trim()
-        if ($line -notmatch '^ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]*)?$') { throw "Not an Ed25519 public key: $Key" }
-        Set-Content $Keys $line -Encoding ascii
-    }
+    if ($Key) { Set-Content $Keys (Read-Key (Get-Content -LiteralPath $Key -Raw)) -Encoding ascii }
     icacls $Keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+
+    if ($OvenKey) {
+        $line = Read-Key $OvenKey
+        if ($OvenAddress -notmatch '^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$') { throw "-OvenAddress is Oven's Tailscale address, from: tailscale ip -4" }
+        Add-Runner $Oven 'Runs GPU jobs sent from Oven'
+        $sid = (Get-LocalUser $Oven).SID.Value
+
+        # The walls go up before the key that lets anything in.
+        if (Get-NetFirewallProfile | Where-Object { "$($_.Enabled)" -ne 'True' }) { throw "Windows Firewall is off, so it cannot keep $Oven in" }
+        Remove-NetFirewallRule -Name $OvenRule -ErrorAction SilentlyContinue
+        New-NetFirewallRule -Name $OvenRule -DisplayName 'CookOS: oven cannot reach home or the tailnet' -Direction Outbound -Action Block `
+            -Profile Any -LocalUser "D:(A;;CC;;;$sid)" -RemoteAddress $Walls | Out-Null
+        Say 'walls up'
+        foreach ($folder in Get-OpenFolders) {
+            icacls $folder.FullName /deny "*${sid}:(OI)(CI)F" /C /Q | Out-Null
+            Say "$Oven kept out of $($folder.FullName), exit $LASTEXITCODE"
+        }
+
+        # Both accounts may write files here, and neither may remove or replace the folder.
+        New-Item -ItemType Directory -Force $Shared | Out-Null
+        $grants = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+        foreach ($runner in (Get-LocalUser $User).SID.Value, $sid) { $grants += "*${runner}:(RX,WD)", "*${runner}:(OI)(IO)M" }
+        icacls $Shared /inheritance:r /grant:r $grants | Out-Null
+
+        Set-Content $OvenKeys "restrict,from=`"$OvenAddress`" $line" -Encoding ascii
+        icacls $OvenKeys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+        Say "$Oven ready"
+    }
+    $both = Test-Path $OvenKeys
     if ((Test-Path $Config) -and -not (Test-Path "$Config.before-cookos")) { Copy-Item $Config "$Config.before-cookos" }
-    Set-Content $Config -Encoding ascii -Value @(
+    $settings = @(
         '# Written by CookOS, grill/ssh.ps1.'
-        "AllowUsers $User"
+        $(if ($both) { "AllowUsers $User $Oven" } else { "AllowUsers $User" })
         'AuthenticationMethods publickey'
         'PubkeyAuthentication yes'
         'PasswordAuthentication no'
@@ -66,6 +129,11 @@ try {
         'ClientAliveInterval 30'      # Notice a Mac that vanished, so its job stops too.
         'ClientAliveCountMax 4'
         'Subsystem sftp sftp-server.exe')
+    if ($both) {
+        $settings += "Match User $Oven", '    AuthorizedKeysFile __PROGRAMDATA__/ssh/oven_authorized_keys',
+                     '    AllowTcpForwarding no', '    PermitTTY no'
+    }
+    Set-Content $Config -Encoding ascii -Value $settings
     & "$env:WINDIR\System32\OpenSSH\sshd.exe" -t
     if ($LASTEXITCODE) { throw 'sshd rejected the config' }
 

@@ -342,6 +342,12 @@ class Grill(unittest.TestCase):
         with self.assertRaises(self.grill.Stop):
             self.grill.powershell('x' * 8000)
 
+    def test_every_account_takes_the_shared_lock(self):
+        self.assertIn(r'$env:ProgramData\CookOS\jobs\lock', self.grill.LOCK)
+        self.assertIn(r'$env:USERPROFILE\.cook-grill.lock', self.grill.LOCK)     # Until ssh.ps1 has run again.
+        setup = (ROOT / 'grill/ssh.ps1').read_text()
+        self.assertIn(r'$env:ProgramData\CookOS\jobs', setup)
+
     def test_job_output_handles_split_end_marker(self):
         output, ticket = io.BytesIO(), mock.Mock()
         self.patch(self.grill.os, 'read', side_effect=[b'first\x1epayload\nsecond\x1e', b'do', b'ne'])

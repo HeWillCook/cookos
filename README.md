@@ -410,7 +410,7 @@ The name is what The Pass shows. You can leave it out in a terminal, which uses 
 
 `cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
 
-[grill/ssh.ps1](grill/ssh.ps1) sets up the PC, run as administrator. It accepts one key, only over Tailscale, and only for `cook`, a Windows account without admin rights that cannot open your files. `-Undo` removes it. The key and address live in `~/.ssh` on the Mac. Run the tests with `python3 tests/test_grill.py`.
+[grill/ssh.ps1](grill/ssh.ps1) sets up the PC, run as administrator. It accepts the Counter's key for `cook` and Oven's for `oven`, only over Tailscale. Both are Windows accounts without admin rights that cannot open your files, and `oven` is held in further, as [remote/t3os.md](remote/t3os.md#gpu-jobs-on-the-grill) says. `-Undo` removes it. The key and address live in `~/.ssh` on the Mac. Run the tests with `python3 tests/test_grill.py`.
 
 ## Remote prep (The Kitchen and Stove)
 

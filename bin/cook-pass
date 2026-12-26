@@ -714,7 +714,8 @@ disk = shutil.disk_usage('C:/')
 # The same reservation cook grill run takes. Error 32 means a job holds it, and 2 that nobody ever did.
 k = c.WinDLL('kernel32', use_last_error=True)
 k.CreateFileW.restype, k.CloseHandle.argtypes = c.c_void_p, [c.c_void_p]
-lock = os.path.expanduser('~/.cook-grill.lock')
+shared = os.path.expandvars(r'%ProgramData%\CookOS\jobs')
+lock = os.path.join(shared, 'lock') if os.path.isdir(shared) else os.path.expanduser('~/.cook-grill.lock')
 def opened(share):
     h = k.CreateFileW(lock, 0x80000000, share, None, 3, 0, None)
     return h if h not in (None, c.c_void_p(-1).value) else None
