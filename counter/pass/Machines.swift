@@ -356,7 +356,7 @@ struct KitchenPlate: View {
                     Key(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 18)
                     Text(Say.machine(guest.name)).font(Face.card).foregroundStyle(Ink.ink)
                     Spacer(minLength: 4)
-                    Text(on ? "VM running" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : Ink.fail)
+                    Text(on ? "VM running" : guest.parked == true ? "Off on purpose" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : guest.parked == true ? Ink.soft : Ink.fail)
                 }
                 Text(known?.job ?? "Machine \(guest.id)").font(Face.small).foregroundStyle(Ink.soft)
             }

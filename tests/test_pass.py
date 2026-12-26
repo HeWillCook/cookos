@@ -57,6 +57,27 @@ class Base(unittest.TestCase):
             return self.app.main(list(args)), out.getvalue()
 
 
+class Build(Base):
+    def test_builds_only_what_changed_and_reopens_only_what_was_open(self):
+        app, ran, running = self.home / 'The Pass.app', [], [False]
+
+        def run(command, **how):
+            ran.append(command[0] if command[0] != 'open' else ' '.join(command[:-1]))
+            return mock.Mock(returncode=0 if command[0] == 'open' or running[0] else 1)
+        with mock.patch.dict(os.environ, HOME=str(self.home), COOK_PASS_APP=str(app)), mock.patch.object(self.app.sys, 'platform', 'darwin'), \
+                mock.patch.object(self.app.subprocess, 'run', run), mock.patch.object(self.app, 'build', lambda to: (ran.append('build'), to.mkdir(exist_ok=True))):
+            self.assertEqual(self.main('build')[0], 0)
+            self.assertEqual(ran, ['pkill', 'build'])           # It was closed, so it stays closed.
+            self.main('build')
+            self.assertEqual(ran, ['pkill', 'build'])           # Nothing changed.
+            self.main()
+            self.assertEqual(ran[2:], ['open'])
+            (self.home / '.local/state/cookos/pass-build').write_text('older')
+            running[0] = True
+            self.main('build')
+            self.assertEqual(ran[3:], ['pkill', 'build', 'open -g'])
+
+
 class Jobs(Base):
     def job(self, command, log, stage='running', id='20261223-010203-000001-1', **more):
         about = {'id': id, 'name': 'film', 'folder': str(self.home), 'there': r'%USERPROFILE%\jobs\film-abc123',
@@ -461,7 +482,7 @@ class Moves(Base):
 
 RESOURCES = [
     {'type': 'node', 'node': 'kitchen', 'status': 'online', 'cpu': .1, 'maxcpu': 16, 'mem': 5, 'maxmem': 32, 'uptime': 99},
-    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
+    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'node': 'kitchen', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
     {'type': 'qemu', 'vmid': 100, 'name': 'stove', 'status': 'running', 'cpu': .3, 'maxcpu': 8, 'mem': 9, 'maxmem': 16, 'maxdisk': 200, 'uptime': 50},
     {'type': 'qemu', 'vmid': 900, 'name': 'ubuntu-base', 'status': 'stopped', 'template': 1},
     {'type': 'storage', 'storage': 'local-lvm', 'node': 'kitchen', 'disk': 10, 'maxdisk': 100},
@@ -472,6 +493,7 @@ class Kitchen(Base):
     def setUp(self):
         super().setUp()
         seen = self.seen = []
+        settings = self.settings = {}
         now = time.time()
         tasks = [{'upid': 'a', 'type': 'vzdump', 'id': '100', 'starttime': now - 60},
                  {'upid': 'b', 'type': 'vzdump', 'id': '101', 'starttime': now - 900, 'endtime': now - 800, 'status': 'no space left'},
@@ -483,7 +505,8 @@ class Kitchen(Base):
                 seen.append((self.path, self.headers['Authorization']))
                 good = self.headers['Authorization'] == f'PVEAPIToken=pass@pve!counter={TOKEN}'
                 path = self.path.split('/api2/json/')[1]
-                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}]}.get(
+                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}],
+                        'nodes/kitchen/qemu/101/config': settings}.get(
                     path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
                 body = json.dumps({'data': data}).encode()
                 self.send_response(200 if good else 401)
@@ -525,6 +548,14 @@ class Kitchen(Base):
         self.assertEqual(out['stores'], [{'name': 'local-lvm', 'disk': [10, 100]}])
         # Oven's only good backup is older than the cluster's short list, and the node's history still has it.
         self.assertEqual([(g['backup'] is not None, g['allowed']) for g in out['guests']], [(False, 8 * 86400), (True, None)])
+
+    def test_a_vm_that_does_not_start_by_itself_is_off_on_purpose(self):
+        self.known()
+        for onboot, meant in (({}, True), ({'onboot': 0}, True), ({'onboot': 1}, False), ({'onboot': 'odd'}, False)):
+            self.settings.clear()
+            self.settings.update(onboot)
+            stove, oven = self.app.the_kitchen()['guests']
+            self.assertEqual((stove.get('parked'), oven['parked']), (None, meant))
 
     def test_token_is_never_sent_to_a_stranger(self):
         self.known(mark='0' * 64)

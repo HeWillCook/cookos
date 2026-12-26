@@ -10,7 +10,8 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | --- | --- | --- | --- |
 | **The Counter** | MacBook Air (daily UI) | macOS arm64 | T3 Code, Zen, Ghostty, native Mac apps (Prentis), offline coursework |
 | **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
-| **Stove** | Ubuntu LTS dev VM | Linux x86_64 | Docker containers, Linux/x86_64 class builds (e.g., xv6, C/C++, databases), heavy agent worktrees, overnight runs |
+| **t3os** | Main agent VM | Linux x86_64 | Linux/x86_64 builds, heavy agent worktrees, overnight runs. Repos live in `~/Code`. No personal files, and it cannot reach the other machines. See [remote/t3os.md](../remote/t3os.md) |
+| **Stove** | Fallback for t3os, normally **off** | Linux x86_64 | The same work, plus Docker. Do not ask to start it unless t3os cannot do the job: both do not fit in memory |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
 | **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | T3 Code, Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
@@ -33,6 +34,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
 - `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back. See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
 - `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
+- `cook update` — pull CookOS on every machine and rebuild The Pass. Run it only when the user asks, because it restarts The Pass
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
@@ -45,7 +47,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 ## Hygiene and safety rules
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
-2. **Containers and heavy builds go on Stove.** Once Stove is online, prefer Stove for Docker, x86_64 Linux toolchains, and large build caches rather than filling The Counter's 256 GB SSD.
+2. **Heavy builds go on t3os.** Prefer it for x86_64 Linux toolchains and large build caches rather than filling The Counter's 256 GB SSD.
 3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash` (Bash avoids Zsh quoting/newline failures in agent shell calls), and never install a full desktop environment on Stove—use `t3 browser` / headless Chromium when web verification is needed. Put `PATH` updates in `~/.profile` / `~/.bashrc` (or `~/.t3/service.env`), not only `~/.zshrc`.
 4. **Watch Stove's 200 GB disk and shared RAM.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
 5. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.

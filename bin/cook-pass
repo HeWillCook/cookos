@@ -31,6 +31,7 @@ PROJECTS = ('Developer/*', 'School/*/*')
 GATE = 'approved'                       # The check a protected branch waits for. See .github/workflows/approve.yml.
 ROOM = 'approval'                       # The GitHub environment that holds it. Nothing else is ever approved here.
 USAGE = """Usage: cook pass                     Open The Pass
+       cook pass build               Rebuild it if it changed, without opening it
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
                                      agents, record, stove, t3os, sous, history
        cook pass stop <job>          Stop a job on the Grill
@@ -839,6 +840,14 @@ def secret():
     return said.stdout.strip()
 
 
+def parked(about, token, node, vmid):
+    """Whether a VM is meant to be off: it does not start with the Kitchen. When Proxmox will not say, it counts as trouble."""
+    try:
+        return not int(ask(about, token, f'nodes/{node}/qemu/{vmid}/config').get('onboot', 0))
+    except (Stop, OSError, http.client.HTTPException, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
 def the_kitchen():
     try:
         about_us = json.loads(KITCHEN.read_text())
@@ -865,6 +874,8 @@ def the_kitchen():
         guest['allowed'] = allowed(jobs, str(guest['id']))
         if guest['state'] == 'running' and guest['id'] in homes:
             guest['volumes'] = volumes(about_us, token, homes[guest['id']], guest['id'])
+        if guest['state'] == 'stopped' and guest['id'] in homes:
+            guest['parked'] = parked(about_us, token, homes[guest['id']], guest['id'])
         if guest['name'] == 'pantry' and guest['state'] == 'running':
             guest['offsite'] = offsite(guest['name'])
     return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}
@@ -1471,7 +1482,8 @@ def build(app):
         made.rename(app)
 
 
-def show():
+def current():
+    """Build The Pass if its source changed. Returns the app, and whether a running one was closed for that."""
     if sys.platform != 'darwin':
         raise Stop('The Pass is a Mac app. Try: cook pass --json')
     app = Path(os.environ.get('COOK_PASS_APP') or Path.home() / 'Applications/The Pass.app')
@@ -1481,11 +1493,17 @@ def show():
     seal = Path.home() / '.local/state/cookos/pass-build'
     if not (app.exists() and seal.exists() and seal.read_text() == f'{mark} {app}'):
         print('Building The Pass…', file=sys.stderr, flush=True)
-        subprocess.run(['pkill', '-x', 'ThePass'])
+        closed = not subprocess.run(['pkill', '-x', 'ThePass']).returncode
         build(app)
         seal.parent.mkdir(parents=True, exist_ok=True)
         seal.write_text(f'{mark} {app}')
-    if subprocess.run(['open', str(app)]).returncode:
+        return app, closed
+    return app, False
+
+
+def show(anyway=True):
+    app, closed = current()
+    if (anyway or closed) and subprocess.run(['open', *([] if anyway else ['-g']), str(app)]).returncode:
         raise Stop(f'macOS did not open {app}')
 
 
@@ -1504,6 +1522,8 @@ def main(args):
                 print(json.dumps(said))
         elif args[0] == 'merge' and len(args) == 3:
             print(json.dumps(merge(args[1], args[2])))
+        elif args == ['build']:
+            show(anyway=False)
         elif args == ['kitchen']:
             connect()
         elif args == ['kitchen', '--forget']:
