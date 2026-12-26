@@ -135,7 +135,7 @@ The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate
 Nothing at home is open to the internet. Cloudflare serves every public site, so there is no server to patch and a power cut here takes nothing down.
 
 - **Plain sites** (HTML, or the output folder of a build) go up with `cook site up <folder> <address>`. The address can be any name under a domain in the Cloudflare account.
-- **hewillcook.com** has its own setup and goes up with `cook publish`.
+- **hewillcook.com** has its own setup and goes up with `cook publish`: from Oven what is merged on `main`, from the Mac its checkout as it is.
 - **Everything in the folder becomes public.** Personal data goes up only if it is encrypted first, as the family tree is.
 - **Something that must run all the time,** such as a bot or a game server, does not fit there. If one is ever worth hosting at home, give it a new 1 GB VM that cannot reach the other machines.
 
@@ -151,6 +151,7 @@ Pantry's Library is a library, and the Counter holds what is checked out. Paths 
 | Continue work on Stove | `cook stove`, or push and pull |
 | Continue a project on Oven | T3 thread handoff, or push and pull |
 | Give Oven files too big for Git | `cook lend <path>` |
+| Bring its changes to them back to Pantry | `cook lend --back <path>` |
 
 - `cook store` copies, checks every file, then moves the Mac copy to the Trash. Empty the Trash after the next backup.
 - It stops when both copies changed. Replaced files are kept in Pantry's `.versions`.

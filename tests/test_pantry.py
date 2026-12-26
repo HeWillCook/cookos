@@ -122,6 +122,71 @@ exit $code
         self.assertIn('does not match', self.cook('lend', 'Developer/film', ok=False))
         self.assertEqual(list(self.oven.iterdir()), [])
 
+    def lent_film(self):
+        """Pantry over SSH and over the share are the same folder, and Oven has borrowed the film."""
+        self.machines()
+        real = self.tmp / 'box/Pantry/Library'
+        shutil.copytree(self.shelf, real, dirs_exist_ok=True)
+        shutil.rmtree(self.shelf)
+        self.shelf.symlink_to(real)
+        self.write('.env', 'KEY=1', self.film)
+        self.cook('lend', 'Developer/film')
+        return self.oven / 'Developer/film'
+
+    def shelved(self):
+        return {str(p.relative_to(self.film)): p.read_text() for p in self.film.rglob('*') if p.is_file()}
+
+    def test_lend_back_brings_changes_and_keeps_the_old_ones(self):
+        there = self.lent_film()
+        before = self.shelved()
+        self.assertIn('already has everything', self.cook('lend', '--back', 'Developer/film'))
+        self.write('frames/a b.exr', 'better light', there)
+        self.write('frames/new/c.exr', 'more', there)
+        self.write('.env', 'KEY=stolen', there)
+        (there / "it's.npz").unlink()                                   # Gone on Oven is not gone in Pantry.
+        self.assertIn('Would copy 2 files', self.cook('lend', '--back', '--dry-run', 'Developer/film'))
+        self.assertEqual(self.shelved(), before)
+        self.assertIn('2 files from Oven', self.cook('lend', '--back', 'Developer/film'))
+        self.assertEqual(self.shelved(), {**before, 'frames/a b.exr': 'better light', 'frames/new/c.exr': 'more'})
+        kept = [p for p in (self.shelf / '.versions').rglob('*') if p.is_file()]
+        self.assertEqual([(p.name, p.read_text()) for p in kept], [('a b.exr', 'light')])
+        self.assertIn('already has everything', self.cook('lend', '--back', 'Developer/film'))
+
+    def test_lend_back_knows_whose_change_is_newer(self):
+        there = self.lent_film()
+        self.write('frames/a b.exr', 'from the Mac', self.film)
+        self.assertIn('newer versions of 1 files', self.cook('lend', '--back', 'Developer/film'))
+        self.assertEqual(self.shelved()['frames/a b.exr'], 'from the Mac')
+        self.write('frames/a b.exr', 'from Oven', there)
+        self.assertIn('changed in Pantry and on Oven', self.cook('lend', '--back', 'Developer/film', ok=False))
+        self.assertEqual(self.shelved()['frames/a b.exr'], 'from the Mac')
+
+    def test_lend_back_changes_nothing_when_the_copy_goes_wrong(self):
+        there = self.lent_film()
+        self.write('frames/a b.exr', 'better light', there)
+        before = self.shelved()
+        ssh = (self.bin / 'ssh').read_text()
+        # The file changes between Oven's list and Oven's copy.
+        (self.bin / 'ssh').write_text(ssh.replace('sh -c "$command"', 'case "$command" in tar*) echo worse > "Developer/film/frames/a b.exr";; esac\nsh -c "$command"'))
+        self.assertIn('changed on Oven while copying', self.cook('lend', '--back', 'Developer/film', ok=False))
+        (self.bin / 'ssh').write_text(ssh.replace('sh -c "$command"', 'case "$command" in tar*) exit 1;; esac\nsh -c "$command"'))
+        self.assertIn('stopped halfway', self.cook('lend', '--back', 'Developer/film', ok=False))
+        self.assertEqual(self.shelved(), before)
+        self.assertEqual([p for p in (self.shelf / '.versions').rglob('*')], [])
+
+    def test_lend_back_does_not_trust_what_oven_says(self):
+        self.lent_film()
+        before = self.shelved()
+        outside = self.write('elsewhere/x', 'safe', self.shelf)
+        (self.film / 'way').symlink_to(outside.parent)
+        ssh = (self.bin / 'ssh').read_text()
+        for name, says in (('film/../../elsewhere/x', 'does not belong'), ('/etc/x', 'does not belong'), ('film/.GIT/hooks/x', 'does not belong'),
+                           ('film/way/x', 'link or a folder'), ('film/.env', 'keeps')):
+            lie = json.dumps({'there': True, 'files': {name: [1, 'aa']}, 'left': [], 'free': 1})
+            (self.bin / 'ssh').write_text(ssh.replace('sh -c "$command"', f"if [ $host = oven ]; then echo 'COOK{lie}'; exit 0; fi\nsh -c \"$command\""))
+            self.assertIn(says, self.cook('lend', '--back', 'Developer/film', ok=False), name)
+        self.assertEqual((self.shelved(), outside.read_text()), ({**before}, 'safe'))
+
     def test_restore_progress_includes_direction_and_bytes(self):
         self.write('a.txt', 'hello')
         self.cook('store', self.course)

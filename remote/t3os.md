@@ -54,7 +54,13 @@ After changing any of this, try it from Oven before trusting it: connect to `127
    "grants": [ { "src": ["tag:t3os"], "dst": ["<the Grill's Tailscale IPv4>"], "ip": ["tcp:22"] } ]
    ```
 
-Oven cannot wake the Grill, so its jobs run only while the Grill is on. The Proxmox firewall keeps Oven off the home network, so files travel through a Tailscale relay: fine for scripts and scenes, slow for large footage. The Pass shows that the Grill is taken, without the progress of Oven's job. To cut Oven off, remove the grant.
+The Proxmox firewall keeps Oven off the home network, so files travel through a Tailscale relay: fine for scripts and scenes, slow for large footage. The Pass shows that the Grill is taken, without the progress of Oven's job. To cut Oven off, remove the grant.
+
+### Waking it
+
+`cook grill run` on Oven wakes a sleeping Grill, once Oven has its hardware address: `cook wake --add grill <hardware address>`. `ipconfig /all` on the Grill shows it: use the port it is connected with.
+
+The wake signal goes to every machine at home at once, on the address `255.255.255.255`. The Proxmox rules below only drop the home addresses themselves, so they should let it out without a new hole. **Not yet tried with the Grill asleep.** Nothing can come back that way: Oven still learns that the Grill is on over Tailscale. It cannot start a Grill that is shut down.
 
 ### A browser with a graphics card
 
@@ -86,8 +92,20 @@ It copies that one folder from Pantry to the same path in Oven's home, and check
 
 - Only single things inside `Developer` and `Media` can go. Files that look like secrets, `.git`, links and folders a command can rebuild stay behind.
 - It never replaces anything on Oven. If Oven's copy has changed, move it aside there first.
-- Pantry keeps the original. Changes made on Oven do not go back by themselves, and only the weekly VM backup holds them.
+- Pantry keeps the original. Changes made on Oven do not go back by themselves, and only the weekly VM backup holds them until you bring them back.
 - To take it back: `ssh oven rm -r Developer/<project>`, after checking for changes worth keeping.
+
+To bring back what changed on Oven, also from the Mac:
+
+```sh
+cook lend --back --dry-run Developer/<project>     # what would go
+cook lend --back Developer/<project>
+```
+
+- It copies only new and changed files, and moves the ones they replace to `.versions` in Pantry. A file deleted on Oven stays in Pantry.
+- If a file changed in Pantry too since it was lent, nothing is touched. Things lent before this existed have no record of that, so there Oven's version wins and the old one is in `.versions`.
+- The Mac asks and Oven answers, so Oven still gets no key, address or way in. The Mac refuses anything outside that one folder, links, `.git` and files that look like secrets.
+- What comes back was made by agents. Look at scripts before you run them on the Mac.
 
 Lent so far: `Developer/hewillcook-film`, for the opening film of hewillcook.com.
 
@@ -152,7 +170,7 @@ To add another repo, create the `approval` environment with yourself as reviewer
 
 ## Cloudflare
 
-`cook site` works here with a limited key instead of a sign-in. [This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=t3os%20sites) opens Cloudflare with the right boxes filled in: Workers Scripts and Workers Routes to edit, Zone and DNS to read. Save it as `~/.config/cookos/cloudflare.env`, mode `600`:
+`cook site` and `cook publish` work here with a limited key instead of a sign-in. [This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=t3os%20sites) opens Cloudflare with the right boxes filled in: Workers Scripts and Workers Routes to edit, Zone and DNS to read. Save it as `~/.config/cookos/cloudflare.env`, mode `600`:
 
 ```
 CLOUDFLARE_API_TOKEN=<key>
@@ -161,7 +179,12 @@ CLOUDFLARE_ACCOUNT_ID=<account id>
 
 - **It can** put up, change and delete any site in the account, hewillcook.com included. Those can be published again.
 - **It cannot** read or change files in R2, email or DNS records directly. But a Worker can be connected to an R2 bucket without a separate permission, so someone who took over an agent could still reach Pantry's off-site backup that way. The files there are encrypted, so the danger is deletion, and Freezer holds the other copy.
-- `cook publish` stays on the Mac.
+
+**`cook publish` on Oven publishes only what is merged on `main`.** It downloads a fresh copy, builds it without the key in reach, uploads it and checks that the live home page is the new one. So the merge, which needs your approval, is also the approval to publish.
+
+- That is a rule agents follow, not a wall: the key itself could replace the site with anything, as it says above.
+- It stops if a blog post is online but not on `main`, because the Mac can publish a post it never pushed. Push it first.
+- On the Mac, `cook publish` still publishes the checkout there as it is. Pull first, or it puts an older site back.
 
 ## Connected apps
 

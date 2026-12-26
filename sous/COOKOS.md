@@ -40,7 +40,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
-- `cook lend <path>` — copy one thing from Pantry's `Developer` or `Media` to Oven, which cannot reach Pantry. Run it only when the user asks. See [Files from Pantry](../remote/t3os.md#files-from-pantry)
+- `cook lend <path>` — copy one thing from Pantry's `Developer` or `Media` to Oven, which cannot reach Pantry. `cook lend --back <path>` brings what changed there back into Pantry and keeps the old versions (`--dry-run` lists it). Run either only when the user asks. See [Files from Pantry](../remote/t3os.md#files-from-pantry)
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
 - `cook clean --dry-run [--json]` — preview what goes: finished worktrees after 3 idle days, unfinished ones after 14 (work saved to `refs/archive/`, ignored files to `~/Developer/.kept`), dependencies in idle repos, package caches. `cook clean on` runs it weekly
@@ -53,7 +53,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 2. **Projects go on Oven, school goes on Stove.** Heavy project builds and long agent runs belong on Oven. Class containers and x86_64 class toolchains belong on Stove. Either is better than filling The Counter's 256 GB SSD.
 3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash`, and never install a full desktop environment on Stove. Put `PATH` updates in `~/.profile` / `~/.bashrc`, not only `~/.zshrc`.
 4. **Watch Stove's 200 GB disk and 4 GB of memory.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt active sessions or containers.
-5. **GPU work goes on the Grill by default.** From The Counter or Oven, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. Never render on The Counter, not even a test frame: skip the render or ask. Other GPU work may run there when the Grill is off, busy or cannot do it, if you say so. Oven cannot wake the Grill and has no GPU, so there, say that the job has to wait.
+5. **GPU work goes on the Grill by default.** From The Counter or Oven, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. Never render on The Counter, not even a test frame: skip the render or ask. Other GPU work may run there when the Grill is off, busy or cannot do it, if you say so. Oven has no GPU, so there, say that the job has to wait.
 6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
 8. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.
@@ -70,9 +70,9 @@ When the user asks for a site at an address, that is permission to publish that 
 - **It says the address is in use:** pick another one or ask. Never remove a DNS record or a Worker to make room.
 - **Everything in the folder becomes public.** Never publish personal details about the user or their family unless they are encrypted, as the `family-tree` repo does. There is no password option for other sites.
 - **It only does plain files.** If the site needs to save data or run code, say so before building it.
-- **Oven has a limited Cloudflare key** that only `cook site` uses. Do not read it, use it for anything else, or sign in to Cloudflare there.
+- **Oven has a limited Cloudflare key** that only `cook site` and `cook publish` use. Do not read it, use it for anything else, or sign in to Cloudflare there.
 - **On a machine that is not signed in,** finish and check the site, push it, and give the user the exact command to run on The Counter.
-- Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this.
+- Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this. On Oven that publishes what is merged on `main`, and nothing else.
 
 ## Naming jobs
 

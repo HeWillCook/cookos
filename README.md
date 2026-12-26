@@ -378,7 +378,7 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 | `cook pantry open` | Opens Pantry directly in Finder (auto-connecting if needed) |
 | `cook counter` | Lists what is out in `~/Developer` and `~/School`, and whether it is saved anywhere else |
 | `cook get <path>` | Copies one Pantry path here without the picker |
-| `cook lend <path>` | Copies one Pantry path to Oven, which [has no access of its own](remote/t3os.md#files-from-pantry) |
+| `cook lend <path>` | Copies one Pantry path to Oven, which [has no access of its own](remote/t3os.md#files-from-pantry). `--back` copies what changed there back, and keeps the old versions |
 
 `cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
 
@@ -394,7 +394,7 @@ Or tell an agent on The Counter to put a site at an address. Everything in the f
 
 ## Machines that are sometimes on
 
-The Grill is lit only when it is needed, so nothing in CookOS may depend on it. List it once on the Mac, using the name `tailscale status` shows and the hardware address of its Ethernet port:
+The Grill is lit only when it is needed, so nothing in CookOS may depend on it. List it once on the Mac, using the name `tailscale status` shows and the hardware address of the network port it is connected with, Ethernet or Wi-Fi:
 
 ```sh
 cook wake --add <name> <hardware address>
@@ -402,7 +402,7 @@ cook wake --add <name> <hardware address>
 
 After that, `cook wake` sends the wake signal and waits up to a minute for the machine to answer. The list lives in `~/.config/cookos/sometimes`, outside Git. `cook status` shows a listed machine as "off until needed", and the Control Center stops reporting it as offline.
 
-Put the PC to **sleep** when you finish. Waking it after a shutdown is not set up. The Mac has to be on the same network, because the signal does not travel over Tailscale. Run the tests with `python3 tests/test_wake.py`.
+Put the PC to **sleep** when you finish. Waking it after a shutdown is not set up. The machine that sends it has to be on the same network, because the signal does not travel over Tailscale. Oven is, and [has its own list](remote/t3os.md#waking-it). Run the tests with `python3 tests/test_wake.py`.
 
 ## GPU jobs on the Grill
 

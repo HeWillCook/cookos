@@ -6,7 +6,7 @@ match on both sides: Pantry's School/2026-fall/CS-3210 is ~/School/2026-fall/CS-
 Nothing here erases a file. Replaced Pantry files go to .versions, and local
 copies go to the Trash.
 """
-import argparse, contextlib, fcntl, hashlib, json, os, secrets, shlex, shutil, stat, subprocess, sys, threading, time, unicodedata
+import argparse, contextlib, fcntl, hashlib, json, os, secrets, shlex, shutil, stat, subprocess, sys, tarfile, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -622,17 +622,21 @@ def lend(args):
         host, library = BY_SSH.read_text().strip().split(':', 1)
     except (OSError, ValueError):
         raise Stop('This needs Pantry over SSH. Run: cook pantry --ssh <host>:<folder>') from None
+    root = pantry() if args.back else None
     print(f'Checking {shelf}...', flush=True)
     folder = Path(library) / shelf.parent
     with ThreadPoolExecutor(2) as pool:
         ours, theirs = pool.map(lambda ask: seen(*ask), ((host, folder, shelf.name), (OVEN, shelf.parent, shelf.name)))
     files = ours['files']
     if not files:
-        raise Stop(f'Pantry has nothing to lend at {shelf}.')
+        raise Stop(f'Pantry has nothing {"" if args.back else "to lend "}at {shelf}.')
+    if args.back:
+        return take_back(root, shelf, files, theirs, args.dry_run)
     if ours['left']:
         print(f'Left out {len(ours["left"])} files that look like secrets: {", ".join(ours["left"][:5])}')
     if theirs['there']:
         if theirs['files'] == files:
+            lent(shelf, files)
             print(f'Oven already has it, at ~/{shelf}.')
             return
         differ = sorted(name for name in files if theirs['files'].get(name) != files[name])
@@ -661,7 +665,129 @@ def lend(args):
     except BaseException:
         subprocess.run(['ssh', '-o', 'BatchMode=yes', OVEN, f'rm -rf {stage}'], stdin=subprocess.DEVNULL, capture_output=True)
         raise
+    lent(shelf, files)
     print(f'Oven has it at ~/{shelf}, all checked. Pantry keeps the original.')
+
+
+def lent(shelf, files):
+    """Remember what both sides hold now, so `--back` can tell which of them changed a file."""
+    known = load('lent.json', {})
+    known[str(shelf)] = {name: digest for name, (_, digest) in files.items()}
+    save('lent.json', known)
+
+
+def take_back(root, shelf, ours, theirs, dry=False):
+    """Put what changed on Oven into Pantry. Oven only answers questions, and nothing it says is trusted: agents work there."""
+    if theirs['left']:
+        print(f'Left out {len(theirs["left"])} files that look like secrets: {", ".join(map(str, theirs["left"][:5]))}')
+    theirs, base = theirs['files'], load('lent.json', {}).get(str(shelf), {})
+    if not theirs:
+        raise Stop(f'Oven has nothing at ~/{shelf}.')
+    home = root / shelf.parent
+    inside = os.path.realpath(root / shelf)
+    shut = {'.git', *map(str.lower, HIDDEN)}
+    send, newer, clash = {}, [], []
+    for name, (length, digest) in theirs.items():
+        parts = name.split('/')
+        if parts[0] != shelf.name or any(p in ('', '.', '..') or p.lower() in shut or '\0' in p for p in parts):
+            raise Stop(f'Oven named a file that does not belong in {shelf}: {name!r}. Nothing was changed.')
+        have = ours[name][1] if name in ours else None
+        if have == digest:
+            continue
+        if base.get(name) == digest:
+            newer.append(name)                          # Only Pantry's changed, or was removed there.
+        elif have is None or base.get(name, have) == have:
+            send[name] = (length, digest)
+        else:
+            clash.append(name)
+    if clash:
+        raise Stop(f'{len(clash)} files changed in Pantry and on Oven, so nothing was touched: {", ".join(sorted(clash)[:5])}\n'
+                   'Rename one side\'s copy, then run it again.')
+    if newer:
+        print(f'Pantry has newer versions of {len(newer)} files and keeps them.')
+    if not send:
+        print('Pantry already has everything that changed on Oven.')
+        return
+    for name in send:
+        goal = home / name
+        parent = os.path.realpath(goal.parent)
+        if goal.is_symlink() or goal.is_dir() or (name != shelf.name and parent != inside and not parent.startswith(inside + os.sep)):
+            raise Stop(f'Pantry has a link or a folder where {name!r} would go. Nothing was changed.')
+        if goal.exists() and name not in ours:
+            raise Stop(f'Pantry keeps {name!r} to itself, so Oven cannot replace it. Nothing was changed.')
+    old = [name for name in send if name in ours]
+    need = sum(length for length, _ in send.values())
+    said = f'{len(send)} files ({size(need)}), {len(old)} of them in place of older ones'
+    if dry:
+        print(f'Would copy {said}:')
+        for name in sorted(send)[:20]:
+            print(f'  {name!r}')
+        if len(send) > 20:
+            print(f'  and {len(send) - 20} more')
+        return
+    if need > shutil.disk_usage(root).free * 0.95:
+        raise Stop(f'Not enough room in Pantry: this needs {size(need)}.')
+    print(f'Copying {said}...', flush=True)
+    versions = root / '.versions' / f'{time.strftime("%Y-%m-%d-%H%M%S")}-{secrets.token_hex(3)}'
+    stage = versions / 'from-oven'
+    try:
+        fetch(shelf, send, stage)
+        arrived = {name: stage / name for name in send}
+        marks = read_back(root, arrived, lambda name: None)
+        if any(marks[name].partition(':')[2] != digest for name, (_, digest) in send.items()):    # A share calls every file a program.
+            raise Stop('What Pantry holds does not match Oven, so its files were not changed.')
+        for name in send:
+            goal = home / name
+            goal.parent.mkdir(parents=True, exist_ok=True)
+            if name in old:
+                kept = versions / shelf.parent / name
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(goal, kept)
+            os.replace(stage / name, goal)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            versions.rmdir()                            # Only when nothing was replaced.
+    lent(shelf, {**{name: [0, digest] for name, digest in base.items()}, **{n: ours[n] for n in theirs if ours.get(n) == theirs[n]}, **send})
+    remember(root, shelf)
+    print(f'Pantry has {len(send)} files from Oven, all checked.' + (f' The {len(old)} older ones are in {versions.relative_to(root)}.' if old else ''))
+
+
+def fetch(shelf, send, stage):
+    """Write the files Oven sends into a folder of their own. Only plain files that were asked for, checked as they come."""
+    pack = f'tar -C {shlex.quote(str(shelf.parent))} --null -T - -cf -'
+    left = dict(send)
+    with subprocess.Popen(['ssh', '-o', 'BatchMode=yes', OVEN, pack], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as source:
+        def ask():
+            with contextlib.suppress(OSError):
+                source.stdin.write(b'\0'.join(name.encode() for name in send))
+                source.stdin.close()
+        asking = threading.Thread(target=ask)           # Oven answers before it has read a long list to the end.
+        asking.start()
+        try:
+            with tarfile.open(fileobj=source.stdout, mode='r|') as tar:
+                for item in tar:
+                    length, digest = left.pop(item.name, (None, None))
+                    if not item.isreg() or item.size != length:
+                        raise Stop(f'{item.name} changed on Oven while copying. Pantry was not changed. Run it again.')
+                    target, hashed, content = stage / item.name, hashlib.sha256(), tar.extractfile(item)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with open(target, 'xb') as out:
+                        for block in iter(lambda: content.read(1 << 20), b''):
+                            hashed.update(block)
+                            out.write(block)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if hashed.hexdigest() != digest:
+                        raise Stop(f'{item.name} changed on Oven while copying. Pantry was not changed. Run it again.')
+                    os.utime(target, (item.mtime, item.mtime))
+        except tarfile.TarError:
+            raise Stop('The copy stopped halfway. Pantry was not changed.') from None
+        finally:
+            source.stdout.close()
+            asking.join()
+    if left:
+        raise Stop('The copy stopped halfway. Pantry was not changed.')
 
 
 def bring(root, shelf):
@@ -912,6 +1038,8 @@ def main():
     p.set_defaults(run=get)
     p = commands.add_parser('lend', help='copy one path from Pantry to Oven')
     p.add_argument('path', help='path inside Pantry, like Developer/<project>')
+    p.add_argument('--back', action='store_true', help='bring what changed on Oven back into Pantry, keeping the old versions')
+    p.add_argument('--dry-run', action='store_true', help='with --back, only say what would be copied')
     p.set_defaults(run=lend)
     p = commands.add_parser('store', help='put a file or folder away in Pantry')
     p.add_argument('path', nargs='?')
@@ -930,13 +1058,15 @@ def main():
     p.set_defaults(run=setup)
     args = parser.parse_args()
     lock = None
-    if args.command in ('get', 'store', 'find', 'pantry'):
+    if args.command in ('get', 'store', 'find', 'pantry') or getattr(args, 'back', False):
         STATE.mkdir(parents=True, exist_ok=True)
         lock = open(STATE / 'lock', 'w')
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise Stop('Another Pantry command is running.')
+    if args.command == 'lend' and args.dry_run and not args.back:
+        parser.error('--dry-run goes with --back')
     args.run(args)
 
 

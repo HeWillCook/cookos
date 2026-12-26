@@ -1,11 +1,143 @@
-#!/bin/sh
-# Build and publish ~/Developer/hewillcook to Cloudflare.
-set -eu
+#!/usr/bin/env python3
+"""Build and publish hewillcook.com to Cloudflare.
 
-site_dir="${HEWILLCOOK_DIR:-$HOME/Developer/hewillcook}"
-if [ ! -x "$site_dir/deploy/publish.sh" ]; then
-    echo "Site repo not found at $site_dir (expected deploy/publish.sh)." >&2
-    exit 1
-fi
+On the Mac it publishes ~/Developer/hewillcook as it is. Anywhere else it publishes only
+what is merged on main, from a fresh copy: the merge is the approval, so nothing that
+only an agent has seen can go up.
+"""
+import os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
 
-exec "$site_dir/deploy/publish.sh" "$@"
+REPO = 'https://github.com/HeWillCook/hewillcook.com.git'
+SITE = 'https://hewillcook.com'
+USAGE = """Usage: cook publish [--dry-run]
+
+Build and publish hewillcook.com. On the Mac: ~/Developer/hewillcook as it is.
+On Oven: exactly what is merged on main.
+
+  --dry-run  Build and check everything, upload nothing"""
+
+
+class Stop(Exception):
+    pass
+
+
+def key():
+    """The limited key cook site uses, read the same careful way."""
+    loader = SourceFileLoader('cook_site', str(Path(__file__).resolve().parent / 'cook-site'))
+    site = module_from_spec(spec_from_loader('cook_site', loader))
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(site)
+    finally:
+        sys.dont_write_bytecode = keep
+    try:
+        found = site.key()
+    except site.Stop as error:
+        raise Stop(error) from None
+    if not found:
+        raise Stop(f'There is no Cloudflare key at {site.KEY}. See Cloudflare in remote/t3os.md.')
+    return found
+
+
+def run(*command, cwd, env):
+    try:
+        done = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise Stop(f'This needs {command[0]}.') from None
+    if done.returncode:
+        raise Stop(f'{" ".join(command)} failed, see above.')
+
+
+def live(path):
+    ask = urllib.request.Request(SITE + path, headers={'User-Agent': 'cook-publish', 'Cache-Control': 'no-cache'})
+    with urllib.request.urlopen(ask, timeout=15) as answer:
+        return answer.read()
+
+
+def lost(dist):
+    """Blog posts that are online but not in this build. The Mac can publish one it never pushed."""
+    try:
+        feed = live('/rss.xml').decode()
+    except OSError as error:
+        raise Stop(f'Could not read the live list of posts, so nothing was published. ({error})') from None
+    rules = dist / '_redirects'
+    moved = {line.split()[0].strip('/') for line in rules.read_text().splitlines()
+             if line.strip() and not line.startswith('#')} if rules.is_file() else set()
+    posts = [p.strip('/') for p in re.findall(rf'<link>{re.escape(SITE)}/([^<]+)</link>', feed)]
+    return [p for p in posts if p and p not in moved and not (dist / p / 'index.html').is_file()]
+
+
+def arrived(dist):
+    """Whether the live home page is the one just built."""
+    want = (dist / 'index.html').read_bytes()
+    for _ in range(12):
+        try:
+            if live('/') == want:
+                return True
+        except OSError:
+            pass
+        time.sleep(5)
+    return False
+
+
+def merged(dry):
+    """Publish main from a fresh copy, so nothing left on this machine can end up in it."""
+    secret = key()
+    # Everything but the upload runs without the key, and without any other Cloudflare sign-in.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CLOUDFLARE_', 'CF_'))}
+    cache = Path.home() / '.cache/cookos'
+    cache.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix='publish-', dir=cache))
+    try:
+        site = work / 'site'
+        run('git', 'clone', '--quiet', '--depth', '1', '--branch', 'main', REPO, str(site), cwd=work, env=env)
+        what = subprocess.run(['git', '-C', str(site), 'log', '-1', '--format=%h %s'], capture_output=True, text=True, check=True).stdout.strip()
+        print(f'Publishing main at {what}', flush=True)
+        worker, dist = site / 'deploy/cloudflare', site / 'dist'
+        for folder in (site, worker):
+            run('npm', 'ci', '--silent', cwd=folder, env=env)
+        run(str(site / 'deploy/publish.sh'), '--dry-run', cwd=site, env=env)
+        gone = lost(dist)
+        if gone:
+            raise Stop('These posts are online but not on main, so publishing would take them down: ' + ', '.join(gone)
+                       + '.\nNothing was published. Push them from the Mac first. To remove a post, publish from the Mac.')
+        if dry:
+            print(f'Ready to publish {what}. Nothing was uploaded.')
+            return
+        run('npx', '--no-install', 'cf', 'deploy', cwd=worker, env={**env, **secret})
+        if not arrived(dist):
+            raise Stop(f'Uploaded {what}, but {SITE} does not show it yet. Look at it before publishing again.')
+        print(f'Live: {SITE} is main at {what}')
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main(args):
+    if args in (['-h'], ['--help']):
+        print(USAGE)
+        return 0
+    if sys.platform == 'darwin':
+        site = Path(os.environ.get('HEWILLCOOK_DIR') or Path.home() / 'Developer/hewillcook')
+        script = site / 'deploy/publish.sh'
+        if not os.access(script, os.X_OK):
+            print(f'Site repo not found at {site} (expected deploy/publish.sh).', file=sys.stderr)
+            return 1
+        os.execv(script, [str(script), *args])
+    if args not in ([], ['--dry-run']):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        merged(bool(args))
+    except Stop as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
