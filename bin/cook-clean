@@ -3,7 +3,8 @@
 
 Removes only things a command can rebuild:
   - Clean, merged T3 worktrees untouched for 3+ days
-  - Unfinished T3 worktrees untouched for 14+ days, once their work is saved in the project under refs/archive/
+  - Unfinished T3 worktrees of ~/Developer projects untouched for 14+ days, once their uncommitted work is saved
+    under refs/archive/ in the project. Unmerged branches always stay, and so does unfinished coursework
   - Untracked node_modules, .next, dist, .venv, target, etc. inside ~/Developer repos idle for 14+ days
   - Homebrew, uv, and npm caches
   - Voice2File clips older than 30 days (moved to Trash, never erased)
@@ -197,6 +198,12 @@ def only_here(wt, main):
     return out
 
 
+def in_developer(wt, dev_root):
+    """Coursework and anything else from outside ~/Developer is never removed unfinished."""
+    common = git_common_dir(wt)
+    return bool(common) and common.is_relative_to(os.path.realpath(dev_root))
+
+
 def save_work(wt, name):
     """Commit everything uncommitted in wt to refs/archive/wip/<name>, without moving any branch."""
     if worktree_is_clean(wt):
@@ -210,15 +217,13 @@ def save_work(wt, name):
         git(wt, 'update-ref', f'refs/archive/wip/{name}', commit, '')       # The '' refuses to replace an older one.
 
 
-def retire_branch(repo, name):
-    """A merged branch goes. One with commits that are nowhere else moves to refs/archive/heads/. A pushed one stays."""
+def drop_merged_branch(repo, name):
+    """Delete a branch whose commits are all in the default branch. Any other stays: only the user throws those away."""
     tip = git(repo, 'rev-parse', f'refs/heads/{name}').strip()
-    if git(repo, 'rev-list', '-n', '1', tip, '--not', '--remotes', *default_branches(repo)).strip():
-        git(repo, 'update-ref', f'refs/archive/heads/{name}', tip, '')
-    elif not any(subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', tip, ref], capture_output=True).returncode == 0
-                 for ref in default_branches(repo)):
-        return
-    git(repo, 'update-ref', '-d', f'refs/heads/{name}', tip)
+    for ref in default_branches(repo):
+        if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', tip, ref], capture_output=True).returncode == 0:
+            git(repo, 'update-ref', '-d', f'refs/heads/{name}', tip)
+            return
 
 
 def default_branches(repo):
@@ -242,7 +247,7 @@ def remove_worktree(wt, kept):
         shutil.move(str(wt / path), str(target))
     git(repo, 'worktree', 'remove', '--force', str(wt))         # Forced, because Git counts the saved work as in the way.
     if branch and branch not in ('main', 'master'):
-        retire_branch(repo, branch)
+        drop_merged_branch(repo, branch)
     if not any(wt.parent.iterdir()):
         wt.parent.rmdir()
 
@@ -256,7 +261,7 @@ def move_to_trash(path, trash_dir=TRASH):
     shutil.move(str(path), str(target))
 
 
-def scan_worktrees(worktrees_root, wt_days, now, cwd):
+def scan_worktrees(worktrees_root, wt_days, now, cwd, dev_root=DEVELOPER):
     """Return list of actions: ('worktree'|'deps', Path, bytes, reason)."""
     actions = []
     if not worktrees_root.is_dir():
@@ -277,7 +282,7 @@ def scan_worktrees(worktrees_root, wt_days, now, cwd):
             age_days = int((now - age_ts) // DAY)
             if worktree_is_clean(wt) and worktree_is_merged(wt):
                 actions.append(('worktree', wt, dir_size(wt), f'clean & merged, idle {age_days}d'))
-            elif age_days >= max(ABANDONED, wt_days) and git_common_dir(wt):
+            elif age_days >= max(ABANDONED, wt_days) and in_developer(wt, dev_root):
                 actions.append(('worktree', wt, dir_size(wt), f'unfinished, idle {age_days}d, work saved first'))
             else:
                 for gen in find_generated(wt):
@@ -398,7 +403,7 @@ def run(dry=False, scheduled=False, wt_days=3, repo_days=14, voice_days=30, as_j
     with lock:
         cwd = Path(os.path.realpath(os.getcwd()))
         actions = (
-            scan_worktrees(worktrees_root, wt_days, now, cwd)
+            scan_worktrees(worktrees_root, wt_days, now, cwd, dev_root)
             + scan_developer(dev_root, repo_days, now, cwd)
             + scan_voice(voice_dir, voice_days, now)
         )

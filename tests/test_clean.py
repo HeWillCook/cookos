@@ -158,10 +158,18 @@ class TestClean(unittest.TestCase):
         age()
         self.sweep()
         self.assertFalse(wt.exists())
-        self.assertEqual(self.said(repo, 'show', 'refs/archive/heads/idea:index.js'), 'committed\n')
+        self.assertEqual(self.said(repo, 'show', 'idea:index.js'), 'committed\n')
         self.assertEqual(self.said(repo, 'show', 'refs/archive/wip/idea:index.js'), 'edited\n')
         self.assertEqual(self.said(repo, 'show', 'refs/archive/wip/idea:new.txt'), 'untracked\n')
-        self.assertNotIn('idea', self.said(repo, 'branch'))
+
+    def test_unfinished_coursework_stays(self):
+        repo = self.make_repo('proj')
+        wt, age = self.worktree(repo, 'idea', 20)
+        (wt / 'new.txt').write_text('untracked\n')
+        age()
+        self.dev_root = self.tmp / 'elsewhere'
+        self.sweep()
+        self.assertTrue((wt / 'new.txt').exists())
 
     def test_worktree_stays_when_its_work_cannot_be_saved(self):
         repo = self.make_repo('proj')

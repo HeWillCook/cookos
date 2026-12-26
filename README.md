@@ -208,7 +208,7 @@ An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 
 `cook clean` clears what this Mac can lose, and saves what it can't:
 
 - **Finished worktrees.** A clean, merged T3 worktree goes after 3 idle days, with its local branch.
-- **Unfinished worktrees.** After 14 idle days, uncommitted work is saved in the project as `refs/archive/wip/<branch>`, commits that are nowhere else as `refs/archive/heads/<branch>`, and then the worktree goes. Nothing is pushed. List them with `git for-each-ref refs/archive`, and get one back with `git branch <name> refs/archive/heads/<branch>`.
+- **Unfinished worktrees.** After 14 idle days, uncommitted work is saved in the project as `refs/archive/wip/<branch>`, and then the worktree goes. The branch stays until it is merged, and nothing is pushed. List what was saved with `git for-each-ref refs/archive`, and get it back with `git branch <name> refs/archive/wip/<branch>`. This is only for projects in `~/Developer`: an unfinished worktree of coursework stays.
 - **Files Git ignores.** Anything no command rebuilds, such as `.env`, moves to `~/Developer/.kept/<date>/` first, unless the project's own folder has the same file. `cook backup` copies `.kept` too. Look through it now and then, because nothing empties it.
 - **Bloat.** `node_modules`, `.next`, `dist`, `.venv` and `target` in projects idle for 14 days, package caches, and `Voice2File` clips older than 30 days, which go to the Trash.
 
