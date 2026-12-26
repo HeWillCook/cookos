@@ -22,7 +22,7 @@ Everything below matches [HOUSE-RULES.md](../HOUSE-RULES.md) and [sous/COOKOS.md
 | **Stove** | `stove` | Ubuntu 24.04 LTS Server (headless) | 16 GB | 200 GB | `2` | Weekly → Freezer (own job) |
 | **Freezer** | *(USB on Kitchen)* | Proxmox backup storage | — | 1 TB SSD | — | Holds VM backups + Pantry copies |
 
-These are the sizes for the first setup. [HOUSE-RULES.md](../HOUSE-RULES.md#the-machines) has the sizes in use now. [t3os](t3os.md) does Stove's job, and Stove is off.
+These are the sizes for the first setup. [HOUSE-RULES.md](../HOUSE-RULES.md#the-machines) has the sizes in use now. [Oven](t3os.md), which runs t3os, does Stove's job, and Stove is off.
 
 ### Non-negotiable rules
 1. **LVM-Thin, not ZFS** on the single 1 TB NVMe (saves RAM and prevents unnecessary consumer SSD wear while keeping instant VM snapshots).
@@ -269,7 +269,7 @@ From The Counter, `cook dev` (or **Cook: Stove** in Raycast) then opens a projec
 ---
 
 ## Later — Give the Kitchen its graphics memory back
-The built-in graphics reserves 4 GB (`journalctl -k | grep -i vram` in the Kitchen console), which a headless Proxmox host does not use. Lowering it gives the VMs about 3.5 GB more, which goes to t3os.
+The built-in graphics reserves 4 GB (`journalctl -k | grep -i vram` in the Kitchen console), which a headless Proxmox host does not use. Lowering it gives the VMs about 3.5 GB more, which goes to Oven.
 - Shut the Kitchen down from Proxmox, then in the BIOS set **UMA Frame Buffer Size** to `512M` (usually under **Advanced**). Needs a monitor and keyboard.
 - Raise it again if a VM is ever given the graphics chip.
 
@@ -277,7 +277,7 @@ The built-in graphics reserves 4 GB (`journalctl -k | grep -i vram` in the Kitch
 In this order:
 - [ ] **`[You]` Recovery without the Kitchen:** the restic password is in the password manager and one other place, and the R2 bucket can be reached from another machine.
 - [ ] **`[Agent]` Disk health:** The Pass warns when Freezer or the internal drive reports trouble. Proxmox has the readings.
-- [ ] **`[Agent]` Limit what Stove reaches:** Tailscale rules so agents there cannot reach Proxmox or other machines they do not need. t3os has this already, so it only matters if Stove is used again.
+- [ ] **`[Agent]` Limit what Stove reaches:** Tailscale rules so agents there cannot reach Proxmox or other machines they do not need. Oven has this already, so it only matters if Stove is used again.
 - [ ] **`[Agent]` Restore test every month:** Pantry restores a few files from the off-site copy, and The Pass warns if that fails.
 - [x] **`[Agent]` `cook update`:** pull CookOS on every machine and rebuild The Pass in one command.
 

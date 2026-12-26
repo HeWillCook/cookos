@@ -403,7 +403,7 @@ class Tailnet(Base):
         self.app.TAILNET, self.app.SOMETIMES = self.home / 'tailnet.json', self.home / 'sometimes'
         self.backend, self.online, self.peers, self.served, self.asked = 'Running', True, {}, {}, []
         self.app.tailscale = self.said
-        self.peer('kitchen'), self.peer('t3os', Tags=['tag:trial'], KeyExpiry=None), self.peer('attic')
+        self.peer('kitchen'), self.peer('oven', Tags=['tag:trial'], KeyExpiry=None), self.peer('attic')
         self.peer('grill', OS='windows'), self.peer('stove', Online=False, LastSeen='2026-12-01T10:00:00.123456789Z')
         (self.home / 'sometimes').write_text('# may be off\nattic aa:bb:cc:dd:ee:ff\n')
 
@@ -430,7 +430,7 @@ class Tailnet(Base):
         self.assertEqual((out['state'], out['version'], out['newer']), ('on', '1.2.3', '1.10.0'))
         # Only servers that are not on trial and not listed as sometimes on should always be there.
         self.assertEqual([name for name, device in devices.items() if device['always']], ['kitchen', 'stove'])
-        self.assertEqual((devices['kitchen']['path'], devices['kitchen']['ms'], devices['t3os']['path'], devices['t3os']['via']), ('local', 8.0, 'relay', 'MIA'))
+        self.assertEqual((devices['kitchen']['path'], devices['kitchen']['ms'], devices['oven']['path'], devices['oven']['via']), ('local', 8.0, 'relay', 'MIA'))
         self.assertNotIn('path', devices['stove'])
         self.assertNotIn('path', devices['grill'])
         self.assertEqual((devices['stove']['seen'], devices['mac']['expires'], devices['mac']['this']), (1796119200.0, 1809114337.0, True))
@@ -889,17 +889,17 @@ class Threads(Base):
 
     def test_a_machine_that_does_not_answer(self):
         with self.over_ssh(self.home / 'empty'):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'})
-        refused = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host t3os port 22: Connection refused\n')
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'})
+        refused = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host oven port 22: Connection refused\n')
         with mock.patch.object(self.app.subprocess, 'run', return_value=refused):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'ssh: connect to host t3os port 22: Connection refused'})
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'silent', 'note': 'ssh: connect to host oven port 22: Connection refused'})
         with mock.patch.object(self.app.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 30)):
-            self.assertEqual(self.app.elsewhere('t3os')['note'], 'It took too long to answer')
+            self.assertEqual(self.app.elsewhere('oven')['note'], 'It took too long to answer')
         with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='hello', stderr='')):
-            self.assertEqual(self.app.elsewhere('t3os')['state'], 'silent')
-        self.app.tailnet = lambda: {'t3os': False}
+            self.assertEqual(self.app.elsewhere('oven')['state'], 'silent')
+        self.app.tailnet = lambda: {'oven': False}
         with mock.patch.object(self.app.subprocess, 'run', side_effect=AssertionError):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'off'})
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'off'})
 
     def test_every_thread(self):
         self.app.T3 = self.home / 't3.sqlite'

@@ -10,8 +10,8 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | --- | --- | --- | --- |
 | **The Counter** | MacBook Air (daily UI) | macOS arm64 | T3 Code, Zen, Ghostty, native Mac apps (Prentis), offline coursework |
 | **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
-| **t3os** | Main agent VM | Linux x86_64 | Linux/x86_64 builds, heavy agent worktrees, overnight runs. Repos live in `~/Code`. No personal files, and it cannot reach the other machines. See [remote/t3os.md](../remote/t3os.md) |
-| **Stove** | Fallback for t3os, normally **off** | Linux x86_64 | The same work, plus Docker. Do not ask to start it unless t3os cannot do the job: both do not fit in memory |
+| **Oven** | Main agent VM, running t3os | Linux x86_64 | Linux/x86_64 builds, heavy agent worktrees, overnight runs. Repos live in `~/Code`. No personal files, and it cannot reach the other machines. See [remote/t3os.md](../remote/t3os.md) |
+| **Stove** | Fallback for Oven, normally **off** | Linux x86_64 | The same work, plus Docker. Do not ask to start it unless Oven cannot do the job: both do not fit in memory |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
 | **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | T3 Code, Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
@@ -47,7 +47,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 ## Hygiene and safety rules
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
-2. **Heavy builds go on t3os.** Prefer it for x86_64 Linux toolchains and large build caches rather than filling The Counter's 256 GB SSD.
+2. **Heavy builds go on Oven.** Prefer it for x86_64 Linux toolchains and large build caches rather than filling The Counter's 256 GB SSD.
 3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash` (Bash avoids Zsh quoting/newline failures in agent shell calls), and never install a full desktop environment on Stove—use `t3 browser` / headless Chromium when web verification is needed. Put `PATH` updates in `~/.profile` / `~/.bashrc` (or `~/.t3/service.env`), not only `~/.zshrc`.
 4. **Watch Stove's 200 GB disk and shared RAM.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
 5. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
@@ -67,7 +67,7 @@ When the user asks for a site at an address, that is permission to publish that 
 - **It says the address is in use:** pick another one or ask. Never remove a DNS record or a Worker to make room.
 - **Everything in the folder becomes public.** Never publish personal details about the user or their family unless they are encrypted, as the `family-tree` repo does. There is no password option for other sites.
 - **It only does plain files.** If the site needs to save data or run code, say so before building it.
-- **t3os has a limited Cloudflare key** that only `cook site` uses. Do not read it, use it for anything else, or sign in to Cloudflare there.
+- **Oven has a limited Cloudflare key** that only `cook site` uses. Do not read it, use it for anything else, or sign in to Cloudflare there.
 - **On a machine that is not signed in,** finish and check the site, push it, and give the user the exact command to run on The Counter.
 - Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this.
 
