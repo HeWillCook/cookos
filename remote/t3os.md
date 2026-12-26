@@ -79,6 +79,23 @@ To merge on those two, click **Merge** on the pull request in The Pass, which ap
 
 To add another repo, create the `approval` environment with yourself as reviewer **first** (GitHub makes a missing one with no reviewer), then add the workflow and copy the ruleset.
 
+## Cloudflare
+
+`cook site` works here with a limited key instead of a sign-in. [This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=t3os%20sites) opens Cloudflare with the right boxes filled in: Workers Scripts and Workers Routes to edit, Zone and DNS to read. Save it as `~/.config/cookos/cloudflare.env`, mode `600`:
+
+```
+CLOUDFLARE_API_TOKEN=<key>
+CLOUDFLARE_ACCOUNT_ID=<account id>
+```
+
+- **It can** put up, change and delete any site in the account, hewillcook.com included. Those can be published again.
+- **It cannot** read or change files in R2, email or DNS records directly. But a Worker can be connected to an R2 bucket without a separate permission, so someone who took over an agent could still reach Pantry's off-site backup that way. The files there are encrypted, so the danger is deletion, and Freezer holds the other copy.
+- `cook publish` stays on the Mac.
+
+## Connected apps
+
+A Claude or ChatGPT sign-in brings its connected apps with it, Gmail included. They are off here: `"disableClaudeAiConnectors": true` in `~/.claude/settings.json`, and `codex features disable apps`. Check with `claude mcp list` and `codex features list`.
+
 ## If something looks wrong
 
-Shut the VM down in Proxmox. Then remove it from the Tailscale admin console and T3 Code, delete its GitHub token, and sign it out of Claude, Codex, Antigravity and opencode.
+Shut the VM down in Proxmox. Then remove it from the Tailscale admin console and T3 Code, delete its GitHub token and its Cloudflare key, and sign it out of Claude, Codex, Antigravity and opencode.
