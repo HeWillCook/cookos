@@ -118,7 +118,7 @@ def sort_out(book, rows, out):
             said.update(state=state, parent=parent, on=', '.join(row['on']),
                         **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved', 'context')})
             if row['needs'] and not said['question']:
-                said['question'] = f'It waits for you: {said["on"]}'
+                said['question'] = f'It waits for you: {"; ".join(row["left"]) or said["on"]}'      # What it asked for, before what runs meanwhile.
             if held:
                 said['left'] = row['left']      # What it left for the user holds while it waits.
             out['working'].append(said)

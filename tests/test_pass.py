@@ -776,6 +776,9 @@ class Here(Base):
         self.assertEqual((said['working'][2]['on'], said['unread'], [row['id'] for row in said['recent']].count('unread')), ('Render the whole film', [], 0))
         pend('unread', {'kind': 'command', 'description': 'Sign in', 'needsUserAction': True})
         self.assertEqual([(row['state'], row['question']) for row in self.app.agents()['working'] if row['id'] == 'unread'], [('asks', 'It waits for you: Sign in')])
+        pend('read', {'kind': 'command', 'description': 'Copy the film', 'awaited': True, 'needsUserAction': True})
+        self.assertEqual([(row['state'], row['question']) for row in self.app.agents()['working'] if row['id'] == 'read'], [('asks', 'It waits for you: Restart the Mac once.; Sign in again too.')])
+        pend('read')
         pend('unread')
         self.assertEqual([row['id'] for row in self.app.agents()['unread']], ['unread'])
 
