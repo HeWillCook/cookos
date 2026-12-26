@@ -1,5 +1,5 @@
 """Run: python3 tests/test_update.py   Uses throwaway Git repositories, a throwaway home and a pretend ssh."""
-import importlib.machinery, importlib.util, io, os, shutil, subprocess, sys, tempfile, unittest
+import importlib.machinery, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -108,7 +108,13 @@ class Update(unittest.TestCase):
         (stove / 'file').write_text('mine')
         self.update.MACHINES = ('stove',)
         self.assertIn('stove    not updated:', self.cook(code=1))
+        known = lambda: json.loads((self.update.STATE / 'update.json').read_text())
+        self.assertEqual(list(known()), ['stove'])
         self.assertNotIn('stove', self.cook('--here'))
+        self.assertEqual(list(known()), ['stove'])              # It was not looked at, so it is still behind.
+        self.git('checkout', '-q', 'file', at=stove)
+        self.cook()
+        self.assertEqual(known(), {})
 
     def test_settings(self):
         loader = importlib.machinery.SourceFileLoader('again', str(ROOT / 'bin/cook-update'))

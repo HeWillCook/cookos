@@ -29,6 +29,7 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 
 `cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
 
+- **Merging a CookOS pull request in The Pass runs it for you.** The Pass restarts itself if it changed. What went wrong is under "Worth a look", and the log is `~/Library/Logs/cook-update.log`. After a merge on GitHub, run it yourself.
 - It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
 - A machine that is off is skipped.
 - A setting that differs from CookOS is named, never replaced.
@@ -116,7 +117,7 @@ The window has a page for each part. The top line summarizes the current page. E
 - **Agents.** See who is working. Open Agents for finished threads and a chart of active threads in five-minute intervals.
 - **The running job.** Only while something runs or waits, here and on the Grill's page. The newest frame of a render, the moment a video has got to, or the loss of a model in training. Beside it: how far it is, about when it should be done, how fast it goes, where it saves, which agent sent it and what it printed last. The time comes from the job's own progress. Without any, the job is expected to take as long as the same command and script did last time, and it says so. A job that stops getting further, runs past its estimate or has not been heard of says that instead of a time. The jobs that wait for the Grill are next to it, with when each should start.
 - **Needs you.** Questions and approval requests stay visible. Expand the list for more failures, reviews and tasks that agents left for you. "Worth a look" has machines with a problem, what is wrong on the tailnet, pull requests that need work, AI limits with 20% or less left, and anything that could not be checked. A failure goes away when you dismiss it or when the very same job works later: the same command, with the same scripts. When a job of the same name worked later with changed scripts, it moves to "Worth a look". The same command under another name does not count as a retry.
-- **Left for you.** Part of that list, in the agent's own words, found by phrases like "needs you" or "you need to", so a request in other words is missed and a remark can be mistaken for one. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept on the Agents page. Undo takes back the last tick or dismissal.
+- **Left for you.** Part of that list, in the agent's own words. An agent hands you something by ending with a line that starts with "Needs you:", or a list under it, and nothing else is picked up. Agents on every machine are told so in their instructions. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept on the Agents page. Undo takes back the last tick or dismissal.
 
 | Page | Shows |
 | --- | --- |

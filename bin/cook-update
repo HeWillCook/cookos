@@ -5,16 +5,18 @@ Each checkout only moves forward along main. One that is on another branch, or h
 changes in the way, is left as it is and named at the end. The Grill updates itself:
 its SSH account cannot see the user's checkout.
 """
-import subprocess, sys
+import fcntl, json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MACHINES = ('stove', 'oven', 'pantry')         # Names in ~/.ssh/config.d. Any of them may be off.
+STATE = Path.home() / '.local/state/cookos'
 USAGE = """Usage: cook update [--here]
 
 Pull CookOS on this machine, link new settings, and rebuild The Pass and the
 Workspace Bar if they changed. Then pull it on Stove, oven and Pantry.
+The Pass runs this by itself when you merge a CookOS pull request there.
 
   --here   Only this machine
 
@@ -107,6 +109,19 @@ def there(name):
     return {'none': 'no CookOS checkout there', 'same': commits(0), 'branch': f'left alone, it is on the branch {rest}'}[word], False
 
 
+def remember(wrong, places):
+    """Write down what is not up to date, for The Pass. Only the places looked at now can change."""
+    file = STATE / 'update.json'
+    try:
+        known = json.loads(file.read_text())
+    except (OSError, ValueError):
+        known = {}
+    known = {**{place: why for place, why in known.items() if place not in places}, **wrong}
+    part = file.with_suffix('.part')
+    part.write_text(json.dumps(known))
+    os.replace(part, file)
+
+
 def main(args):
     if args in (['-h'], ['--help']):
         print(USAGE)
@@ -114,7 +129,14 @@ def main(args):
     if args not in ([], ['--here']):
         print(USAGE, file=sys.stderr)
         return 2
-    wrong = False
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / 'update.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)            # Two merges in a row: the second update waits, then picks up the rest.
+        return update(args)
+
+
+def update(args):
+    wrong = {}
     try:
         new, count = pull()
         print(f'  {"here":<8} {commits(count)}')
@@ -128,18 +150,20 @@ def main(args):
         if sys.platform == 'darwin':
             failed = apps()
             if failed:
-                wrong = True
+                wrong['here'] = f'{" and ".join(failed)} did not build'
                 print(f'           Did not build: {" and ".join(failed)}. The old version is still there.')
     except Stop as error:
-        wrong = True
+        wrong['here'] = str(error).splitlines()[-1]
         print(error, file=sys.stderr)
     if not args:
         with ThreadPoolExecutor() as pool:
             for name, (said, bad) in zip(MACHINES, pool.map(there, MACHINES)):
                 print(f'  {name:<8} {said}')
-                wrong |= bad
+                if bad:
+                    wrong[name] = said
         print('  grill    run cook update there')
-    return int(wrong)
+    remember(wrong, ('here',) if args else ('here', *MACHINES))
+    return int(bool(wrong))
 
 
 if __name__ == '__main__':
