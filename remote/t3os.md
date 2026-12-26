@@ -25,29 +25,32 @@ The VM sits on the home network and on the tailnet, and each needs its own wall.
 
 ## GPU jobs on the Grill
 
-The one way through the walls. `cook grill run` works on Oven, into its own Grill account.
+The one way through the walls. `cook grill run` works on Oven, into a sandboxed account of its own on the Grill.
 
-**What a tricked agent can do with it:** run any program on the Grill as a user without admin rights. So it can use the GPU, fill the disk and send data to the internet, and a Windows flaw that gives it admin would give it the whole Grill.
+**What a tricked agent can do with it:** run programs in that sandbox. So it can use the GPU, fill the disk and send what its own jobs hold to the internet. The sandbox is a Windows account, not a separate machine, so a Windows security flaw could let it out. Keep the Grill updated.
 
 **What holds it in:**
 
 | Where | What |
 | --- | --- |
 | Tailscale policy | `tag:t3os` reaches the Grill on TCP 22 and nothing else |
-| Grill account `oven` | No admin rights. It cannot see the files of `cook`, so it cannot change what comes back to the Counter |
-| Windows Firewall | `oven` cannot connect to the home network, the tailnet or IPv6. Ordinary programs are stopped. Windows' own file sharing and ping run as the system and are not, so shares at home need their passwords |
-| Folders | `oven` cannot open the folders made straight on a drive, such as `C:\tools`. Run `ssh.ps1` again after adding one |
-| SSH key | Only from Oven's Tailscale address, with no terminal and no port forwarding |
+| Grill account `oven` | No admin rights. It cannot open your files, the files of `cook` or the folders made straight on a drive, such as `C:\tools`. Run `ssh.ps1` again after adding one |
+| Low integrity ([low.cs](../grill/low.cs)) | Everything it starts can change nothing outside `C:\ProgramData\CookOS\oven` and the job lock, whatever a folder's permissions say. This matters because game launchers leave their program folders open to every account |
+| Network ([walls.cs](../grill/walls.cs) and Windows Firewall) | The internet over IPv4 only. Not the home network, the tailnet or anything listening on the Grill itself. GlazeWM listens there and takes a command that runs any program. So a job cannot use `localhost` |
+| SSH | Only from Oven's Tailscale address, with no terminal and no port forwarding. Whatever it asks for starts through `low.cs` |
+
+Windows' own file sharing and ping run as the system and get past the network rules, so shares at home need their passwords.
+
+After changing any of this, try it from Oven before trusting it: connect to `127.0.0.1:6123`, the router and the Mac, and write a file to `C:\ProgramData`. All four must fail.
 
 **Setting it up:**
 
 1. On Oven: `ssh-keygen -t ed25519 -N '' -C oven -f ~/.ssh/cook_grill_ed25519`, and add `Host grill` to `~/.ssh/config` with the Grill's name, `User oven` and that key. Copy the Grill's line from the Mac's `~/.ssh/known_hosts`.
 2. On the Grill, as admin: `grill\ssh.ps1 -OvenKey '<the .pub line>' -OvenAddress <Oven's tailscale ip -4>`.
-3. In the Tailscale policy, give the Grill a name under `hosts`, add the grant, and change `tests` so that port is accepted and the rest still denied:
+3. In the Tailscale policy, add the grant, and change `tests` so that port is accepted and the rest still denied:
 
    ```json
-   "hosts":  { "grill": "<the Grill's Tailscale IPv4>" },
-   "grants": [ { "src": ["tag:t3os"], "dst": ["grill"], "ip": ["tcp:22"] } ]
+   "grants": [ { "src": ["tag:t3os"], "dst": ["<the Grill's Tailscale IPv4>"], "ip": ["tcp:22"] } ]
    ```
 
 Oven cannot wake the Grill, so its jobs run only while the Grill is on. The Proxmox firewall keeps Oven off the home network, so files travel through a Tailscale relay: fine for scripts and scenes, slow for large footage. The Pass shows that the Grill is taken, without the progress of Oven's job. To cut Oven off, remove the grant.

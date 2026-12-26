@@ -401,7 +401,7 @@ Put the PC to **sleep** when you finish. Waking it after a shutdown is not set u
 
 ## GPU jobs on the Grill
 
-From a project folder on the Mac, `cook grill run --name "<name>" <command>` sends the folder to the Grill, runs the command on its GPU and brings back what the command made. Blender, ffmpeg and uv are installed there.
+From a project folder on the Mac or Oven, `cook grill run --name "<name>" <command>` sends the folder to the Grill, runs the command on its GPU and brings back what the command made. Blender, ffmpeg and uv are installed there.
 
 ```sh
 cook grill                                                  # is the GPU on and free?
