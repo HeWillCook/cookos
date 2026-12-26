@@ -6,7 +6,7 @@ CookOS is my personal computing setup. This section is what you need to get your
 
 An Ubuntu 24.04 VM on my Kitchen server: 4 cores, 4 GB, 200 GB, with Docker. It is for hands-on work: school, labs, containers and databases. Memory is small, so project builds and long agent runs belong on Oven.
 
-- Installed: git, gh, python3, docker, claude, codex, agy, opencode, tmux, rg, jq, syncthing. Not installed: Node, uv, ffmpeg, t3. No GPU. `sudo` needs a password.
+- Installed: git, gh, python3, docker, claude, codex, agy, opencode, tmux, rg, jq, syncthing. Not installed: Node, uv, ffmpeg. No GPU. `sudo` needs a password.
 - Paths match my Mac: `~/Developer/<project>` and `~/School/<term>/<course>/{work,code}`.
 - `~/School` syncs with my Mac through Pantry, except `code/`, which is Git only.
 - My Mac can send a folder here with `cook stove`. That copy has no `.git`, and changed files go back to the Mac.
@@ -18,7 +18,7 @@ An Ubuntu 24.04 VM on my Kitchen server: 4 cores, 4 GB, 200 GB, with Docker. It 
 
 | Name | What it is |
 | --- | --- |
-| Counter | My MacBook Air, the daily interface, running T3 Code |
+| Counter | My MacBook Air, the daily interface |
 | Kitchen | Proxmox server hosting Stove, Oven and Pantry |
 | Oven | The main agent VM, for project work |
 | Pantry | Finished work, large media and the file sync hub |
