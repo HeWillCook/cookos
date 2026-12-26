@@ -19,6 +19,8 @@ KEYCHAIN = 'cookos-kitchen'
 MOVES = Path.home() / '.local/state/cookos/pantry/moves'     # Written by cook store.
 BACKUP = Path.home() / '.local/state/cookos/backup.json'      # Written by cook backup.
 BACKUP_DAILY = Path.home() / 'Library/LaunchAgents/local.cookos.backup.plist'
+UPDATED = Path.home() / '.local/state/cookos/update.json'     # What cook update could not bring up to date. Written by it.
+UPDATE_LOG = Path.home() / 'Library/Logs/cook-update.log'
 SPACE = Path.home() / '.local/state/cookos/space.json'        # What took the disk, at the last look.
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
@@ -1501,14 +1503,32 @@ def merge(url, head, wait=180):
         else:
             if not result or result.get('merged') is not True:
                 raise Stop((result or {}).get('message') or 'GitHub did not confirm the merge.')
+            if (now.get('base') or {}).get('ref') == 'main':
+                follow(owner, name)
             return {'merged': url}
+
+
+def follow(owner, name):
+    """Start cook update when what was merged is the CookOS this Mac runs. It goes on by itself, because it restarts The Pass."""
+    cook = shutil.which('cook')
+    if not cook:
+        return
+    root = Path(os.path.realpath(cook)).parent.parent
+    origin = subprocess.run(['git', '-C', str(root), 'remote', 'get-url', 'origin'], capture_output=True, text=True).stdout.strip()
+    if not re.search(rf'[:/]{re.escape(owner)}/{re.escape(name)}(\.git)?/?$', origin, re.I):
+        return
+    # The merge is done, so a log that cannot be written or an update that cannot start must not say otherwise.
+    with contextlib.suppress(OSError):
+        UPDATE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(UPDATE_LOG, 'w') as log:
+            subprocess.Popen([str(root / 'bin/cook-update')], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
 # Agents. cook-threads reads them: here as a module, and on the other machines through SSH.
 
 def left_before(file):
     try:
-        return {id: item for id, item in json.loads(file.read_text()).items() if {'thread', 'text', 'at'} <= set(item)}
+        return {id: item for id, item in json.loads(file.read_text()).items() if {'thread', 'text', 'at', 'marked'} <= set(item)}      # Older ones were guessed.
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
 
@@ -1741,12 +1761,20 @@ def backed_up():
     return {'at': known.get('at'), 'since': since, 'error': known.get('error')}
 
 
+def behind():
+    """What the last cook update could not do, by machine."""
+    try:
+        return [f'{'This Mac' if place == 'here' else place.capitalize()}: {why}' for place, why in json.loads(UPDATED.read_text()).items()]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 def the_counter():
     said = subprocess.run([str(HERE / 'cook-status'), '--json'], capture_output=True, text=True, timeout=20)
     out = json.loads(said.stdout)
     load, memory = re.match(r'[\d.]+', out.get('load') or ''), ram()
     remember('counter', float(load[0]) if load else None, memory and memory[0] / memory[1])
-    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commits': commits(), 'backup': backed_up(), **out}
+    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commits': commits(), 'backup': backed_up(), 'behind': behind(), **out}
 
 
 PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'trends': trends, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'record': record,
@@ -1848,8 +1876,12 @@ def current():
     seal = Path.home() / '.local/state/cookos/pass-build'
     if not (app.exists() and seal.exists() and seal.read_text() == f'{mark} {app}'):
         print('Building The Pass…', file=sys.stderr, flush=True)
+        build(app)                          # The old one stays open meanwhile.
         closed = not subprocess.run(['pkill', '-x', 'ThePass']).returncode
-        build(app)
+        for _ in range(50 if closed else 0):        # macOS will not open it again while the old one is still closing.
+            if subprocess.run(['pgrep', '-x', 'ThePass'], capture_output=True).returncode:
+                break
+            time.sleep(.1)
         seal.parent.mkdir(parents=True, exist_ok=True)
         seal.write_text(f'{mark} {app}')
         return app, closed

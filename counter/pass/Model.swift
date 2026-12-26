@@ -183,6 +183,8 @@ struct Counter: Decodable {
         var age: String { at.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? "Not yet" }
     }
     var backup: Backup?
+    /// What the last cook update could not bring up to date.
+    var behind: [String]?
     let cores: Double
     var ram: [Double]?
     var battery: Battery?
@@ -991,6 +993,9 @@ final class PassModel: ObservableObject {
             if let backup = counter.backup, backup.overdue {
                 let why = backup.error?.split(separator: "\n").first.map { ". \($0)" } ?? ""
                 out.append(Matter(id: "mac backup", title: "This Mac's backup is overdue", note: "Last one: \(backup.age)\(why). Run cook backup to see", rank: .problem, short: "Backup overdue"))
+            }
+            if let behind = counter.behind, !behind.isEmpty {
+                out.append(Matter(id: "update", title: "CookOS is not up to date everywhere", note: "\(behind.joined(separator: ". ")). Run cook update to see", rank: .problem, short: "Update failed"))
             }
             if counter.disk.short {
                 out.append(Matter(id: "disk", title: "Low disk space on this Mac", note: "\(Say.roomy(counter.disk.free)) of \(Say.roomy(counter.disk.total)) free", rank: .room,

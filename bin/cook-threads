@@ -118,7 +118,7 @@ def sort_out(book, rows, out):
             said.update(state=state, parent=parent, on=', '.join(row['on']),
                         **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved', 'context')})
             if row['needs'] and not said['question']:
-                said['question'] = f'It waits for you: {said["on"]}'
+                said['question'] = f'It waits for you: {"; ".join(row["left"]) or said["on"]}'      # What it asked for, before what runs meanwhile.
             if held:
                 said['left'] = row['left']      # What it left for the user holds while it waits.
             out['working'].append(said)
@@ -153,7 +153,7 @@ def left_now(book, rows, out, kept, now):
             mark = hashlib.sha256(f'{said["id"]} {text}'.encode()).hexdigest()[:12]
             id = f'{mark}-{int(said["at"])}'        # Asked again later, it is open again.
             items = {old: item for old, item in items.items() if old == id or not old.startswith(mark)}
-            items.setdefault(id, {'thread': said['id'], 'text': text, 'at': said['at']})
+            items.setdefault(id, {'thread': said['id'], 'text': text, 'at': said['at'], 'marked': True})
     items = {id: item for id, item in items.items() if item['thread'] in titles and now - item['at'] < 30 * 86400}
     wrote = {}                              # When the user last wrote in that thread. Then it may be settled, which only they know.
     for thread in {item['thread'] for item in items.values()}:
@@ -231,29 +231,29 @@ def action(kind, about):
     return title[:120] or f'Used {tool.split("__")[-1].replace("_", " ")}'
 
 
-# How agents say that something is up to the user now, and what turns that around.
-YOURS = re.compile(r"\b(?:needs? (?:something from |anything from )?you\b(?! (?:to know|can|could))|needs? your\b|(?:something|one thing|answer|input|decision) from you\b|(?:waits|waiting) (?:for|on) you(?:r approval|r answer|r decision|r go-ahead)?\b|for you to\b|you(?:'ll| will| still)? (?:need|have) to\b|only you can\b)", re.I)
-NOT_YOURS = re.compile(r"(?:\b(?:no|not|nothing|never|without|if|unless|whether|when)\b|n't\b)[^.;:]*$", re.I)
+# How an agent hands something to the user: a line that starts with it, or a heading. Their instructions tell them so.
+ASKS = re.compile(r'needs you(?::\s*(.*)|)$', re.I)
 
 
 def handed(text):
-    """What a finished agent left for the user to do, in its own words. A list counts when the line above it says that it is the user's."""
+    """What a finished agent left for the user to do: what follows "Needs you:", or the list or paragraph below it. Nothing else is guessed at."""
     lines, out = re.sub(r'```.*?(```|$)', '', text, flags=re.S).splitlines(), []
     for i, line in enumerate(lines):
-        for part in re.split(r'(?<=[.!?]) ', plain(line)):
-            found = YOURS.search(part)
-            if not found or NOT_YOURS.search(part[:found.start()]):
-                continue
-            items, title = [], line.lstrip().startswith('#')
-            if part.endswith(':') or title:
-                for below in lines[i + 1:]:
-                    if re.match(r'([-*+]|\d+[.)]) ', below):
-                        items.append(plain(below))
-                    elif below.strip() and not below.startswith(' '):
-                        break
-            before, _, after = part.partition(': ')
-            out += items or [] if title else items or [after if after and YOURS.search(before) else part]
-    return [item[:1].upper() + item[1:300] for item in dict.fromkeys(out) if len(item) > 12][:6]
+        found = ASKS.match(plain(line))
+        if not found:
+            continue
+        items, words = [found[1]] if found[1] else [], []
+        for below in [] if items else lines[i + 1:]:
+            if re.match(r'([-*+]|\d+[.)]) ', below):
+                if words:
+                    break
+                items.append(plain(below))
+            elif below.startswith('#') or below.strip() and items and not below.startswith(' ') or not below.strip() and words:
+                break
+            elif below.strip() and not items:
+                words.append(below)
+        out += items or [plain(' '.join(words))]
+    return [item[:1].upper() + item[1:300] for item in dict.fromkeys(out) if item and not re.match(r'(nothing|none|no)\b', item, re.I)][:6]
 
 
 def brief(text, room=125):

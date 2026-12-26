@@ -1,6 +1,6 @@
 # Sous — Agent Guide to CookOS
 
-Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online.
+Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online, along with the shorter texts in [context](context) that agents on each machine load in every project.
 
 Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives. When bringing up or troubleshooting **The Kitchen**, **Stove**, **Pantry**, or **Freezer**, follow [remote/stove-setup.md](../remote/stove-setup.md) and [remote/stove-tune.sh](../remote/stove-tune.sh).
 
@@ -36,13 +36,13 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back (auto-wakes the Grill if asleep and registered in `~/.config/cookos/sometimes`). See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
 - `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
 - `cook update` — pull CookOS on every machine and rebuild The Pass. Run it only when the user asks, because it restarts The Pass
-- `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
+- `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, and `t3` except on Stove)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
-- `cook clean --dry-run [--json]` — preview disposable bloat (clean/merged T3 worktrees idle 3+ days, untracked deps in idle repos, package caches). `cook clean on` runs it weekly
+- `cook clean --dry-run [--json]` — preview what goes: finished worktrees after 3 idle days, unfinished ones after 14 (work saved to `refs/archive/`, ignored files to `~/Developer/.kept`), dependencies in idle repos, package caches. `cook clean on` runs it weekly
 - `cook site up <folder> <address>` — put a site online. See [Putting a site online](#putting-a-site-online). `cook site --json` lists what is up
 - `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
@@ -52,7 +52,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 2. **Projects go on Oven, school goes on Stove.** Heavy project builds and long agent runs belong on Oven. Class containers and x86_64 class toolchains belong on Stove. Either is better than filling The Counter's 256 GB SSD.
 3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash`, and never install a full desktop environment on Stove. Put `PATH` updates in `~/.profile` / `~/.bashrc`, not only `~/.zshrc`.
 4. **Watch Stove's 200 GB disk and 4 GB of memory.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt active sessions or containers.
-5. **GPU work goes on the Grill by default.** From The Counter or Oven, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so. Oven cannot wake it and has no GPU, so there, say that the job has to wait.
+5. **GPU work goes on the Grill by default.** From The Counter or Oven, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. Never render on The Counter, not even a test frame: skip the render or ask. Other GPU work may run there when the Grill is off, busy or cannot do it, if you say so. Oven cannot wake the Grill and has no GPU, so there, say that the job has to wait.
 6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
 8. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.

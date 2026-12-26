@@ -15,8 +15,13 @@ class Pantry(unittest.TestCase):
         # A stand-in, so tests never reach the real Trash.
         (self.bin / 'trash').write_text(f'#!/bin/sh\nrm -rf "{self.tmp}/trash/${{1##*/}}"; exec mv "$1" "{self.tmp}/trash/"\n')
         (self.bin / 'trash').chmod(0o755)
+        self.finder('exit 1')                                   # Nor the real Finder.
         self.course = self.home / 'School/2026-fall/CS-3210'
         self.cook('pantry', self.shelf)
+
+    def finder(self, does):
+        (self.bin / 'osascript').write_text(f'#!/bin/sh\nfor last; do :; done\n{does}\n')
+        (self.bin / 'osascript').chmod(0o755)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -234,6 +239,37 @@ class Pantry(unittest.TestCase):
         (self.bin / 'trash').write_text('#!/bin/sh\nexit 1\n')
         self.assertIn('still here', self.cook('store', self.course, ok=False))
         self.assertTrue(self.course.exists())
+
+    def test_finder_is_asked_when_trash_refuses(self):
+        paper = self.write('taxes.pdf', 'pdf', self.home / 'Documents')
+        (self.bin / 'trash').write_text('#!/bin/sh\nexit 1\n')
+        self.finder(f'exec mv "$last" "{self.tmp}/trash/"')
+        self.assertIn('Moved your copy to the Trash', self.cook('store', paper))
+        self.assertEqual((self.tmp / 'trash/taxes.pdf').read_text(), 'pdf')
+
+    def meanwhile(self, does):
+        """Runs `does` on this machine after the copy is read and before it goes to the Trash."""
+        self.over_ssh()
+        self.cook('pantry', '--ssh', f'pantry:{self.shelf}')
+        self.over_ssh(does)
+
+    def test_a_date_that_moved_is_not_a_change(self):
+        kept = self.write('a.txt', 'hello')                     # iCloud does this when it downloads a file.
+        self.meanwhile(f'touch -t 202001010000 "{kept}"')
+        self.cook('store', self.course)
+        self.assertFalse(self.course.exists())
+
+    def test_a_file_edited_while_copying_stays(self):
+        kept = self.write('a.txt', 'hello')
+        self.meanwhile(f'echo more >> "{kept}"')
+        self.assertIn('Something changed', self.cook('store', self.course, ok=False))
+        self.assertEqual(kept.read_text(), 'hellomore\n')
+
+    def test_a_file_added_while_copying_stays(self):
+        self.write('a.txt', 'hello')
+        self.meanwhile(f'echo new > "{self.course}/b.txt"')
+        self.assertIn('b.txt', self.cook('store', self.course, ok=False))
+        self.assertTrue((self.course / 'b.txt').exists())
 
     def test_linked_worktrees_are_refused(self):
         repo = self.repo('app')

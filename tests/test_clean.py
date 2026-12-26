@@ -117,6 +117,69 @@ class TestClean(unittest.TestCase):
         self.assertTrue((wt_dirty / 'uncommitted.txt').exists())
         self.assertFalse((wt_dirty / 'node_modules').exists())
 
+    def sweep(self):
+        self.mod.run(dry=False, worktrees_root=self.wt_root, dev_root=self.dev_root,
+                     voice_dir=self.voice_dir, trash_dir=self.trash_dir, run_caches=False)
+
+    def worktree(self, repo, name, days):
+        wt = self.wt_root / repo.name / name
+        git(repo, 'worktree', 'add', '-b', name, str(wt), 'main')
+        return wt, lambda: (backdate(wt, days), backdate(repo / '.git/worktrees', days))
+
+    def said(self, repo, *args):
+        return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True).stdout
+
+    def test_files_git_ignores_outlive_their_worktree(self):
+        repo = self.make_repo('proj')
+        (repo / '.gitignore').write_text('node_modules/\ndist/\n.env*\n')
+        git(repo, 'commit', '-am', 'ignore env')
+        (repo / '.env.same').write_text('A=1\n')
+        wt, age = self.worktree(repo, 'feat', 10)
+        (wt / 'api').mkdir()
+        (wt / 'api/.env.production').write_text('KEY=only-here\n')
+        (wt / '.env.same').write_text('A=1\n')
+        (wt / 'node_modules/a').mkdir(parents=True)
+        (wt / 'node_modules/a/.env.junk').write_text('x')
+        age()
+        self.sweep()
+        self.assertFalse(wt.exists())
+        saved = [p for p in (self.dev_root / '.kept').rglob('*') if p.is_file()]
+        self.assertEqual([p.name for p in saved], ['.env.production'])
+        self.assertEqual(saved[0].read_text(), 'KEY=only-here\n')
+        self.assertNotIn('feat', self.said(repo, 'branch'))
+
+    def test_abandoned_work_is_archived_before_its_worktree_goes(self):
+        repo = self.make_repo('proj')
+        wt, age = self.worktree(repo, 'idea', 20)
+        (wt / 'index.js').write_text('committed\n')
+        git(wt, 'commit', '-am', 'only here')
+        (wt / 'index.js').write_text('edited\n')
+        (wt / 'new.txt').write_text('untracked\n')
+        age()
+        self.sweep()
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.said(repo, 'show', 'idea:index.js'), 'committed\n')
+        self.assertEqual(self.said(repo, 'show', 'refs/archive/wip/idea:index.js'), 'edited\n')
+        self.assertEqual(self.said(repo, 'show', 'refs/archive/wip/idea:new.txt'), 'untracked\n')
+
+    def test_unfinished_coursework_stays(self):
+        repo = self.make_repo('proj')
+        wt, age = self.worktree(repo, 'idea', 20)
+        (wt / 'new.txt').write_text('untracked\n')
+        age()
+        self.dev_root = self.tmp / 'elsewhere'
+        self.sweep()
+        self.assertTrue((wt / 'new.txt').exists())
+
+    def test_worktree_stays_when_its_work_cannot_be_saved(self):
+        repo = self.make_repo('proj')
+        wt, age = self.worktree(repo, 'idea', 20)
+        (wt / 'new.txt').write_text('untracked\n')
+        git(repo, 'update-ref', 'refs/archive/wip/idea', 'HEAD')
+        age()
+        self.sweep()
+        self.assertEqual((wt / 'new.txt').read_text(), 'untracked\n')
+
     def test_old_voice_clip_moves_to_trash(self):
         old_clip = self.voice_dir / 'old.m4a'
         old_clip.write_bytes(b'audio' * 500)

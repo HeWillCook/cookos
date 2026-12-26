@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Keep the CookOS section in this machine's agent instructions.
+
+The Counter, Oven and Stove each have their own text in sous/context/. It goes between two
+marker lines in the global instructions of Claude, Codex and Gemini. CookOS owns what is
+between them and replaces it. Everything outside is left alone.
+"""
+import socket, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FILES = ('.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md')     # opencode reads Claude's.
+START, END = '<!-- cookos:start', '<!-- cookos:end -->'
+USAGE = """Usage: cook-context [--check]
+
+Write the CookOS section into the global agent instructions on this machine.
+cook setup and cook update run it.
+
+  --check   Report what is missing or out of date without changing anything"""
+
+
+def machine():
+    if sys.platform == 'darwin':
+        return 'counter'
+    name = socket.gethostname().split('.')[0].lower()
+    return name if name in ('oven', 'stove') else None
+
+
+def section(name):
+    text = (ROOT / 'sous/context' / f'{name}.md').read_text(encoding='utf-8').strip()
+    return f'{START} (from sous/context/{name}.md in CookOS, which replaces edits made here) -->\n{text}\n{END}\n'
+
+
+def place(old, new):
+    """The file with the section in it, or None when the markers there do not pair up."""
+    lines = old.split('\n')
+    starts = [i for i, line in enumerate(lines) if line.startswith(START)]
+    ends = [i for i, line in enumerate(lines) if line.strip() == END]
+    if not starts and not ends:
+        return f'{old.rstrip()}\n\n{new}' if old.strip() else new
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        return None
+    before = ''.join(f'{line}\n' for line in lines[:starts[0]])
+    return before + new + '\n'.join(lines[ends[0] + 1:])
+
+
+def main(args):
+    if args in (['-h'], ['--help']):
+        print(USAGE)
+        return 0
+    if args not in ([], ['--check']):
+        print(USAGE, file=sys.stderr)
+        return 2
+    name = machine()
+    if not name:
+        return 0
+    new, wrong = section(name), False
+    for relative in FILES:
+        path = Path.home() / relative
+        if not path.parent.is_dir():                    # That agent is not used here.
+            continue
+        old = path.read_text(encoding='utf-8') if path.exists() else ''
+        text = place(old, new)
+        if text is None:
+            state, wrong = 'broken', True
+        elif text == old:
+            state = 'ok'
+        elif args:
+            state, wrong = 'stale' if START in old else 'missing', True
+        else:
+            state = 'updated' if START in old else 'added'
+            path.write_text(text, encoding='utf-8')
+        print(f'  {state:<8} {"agent instructions":<22} {path}')
+    return int(wrong)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

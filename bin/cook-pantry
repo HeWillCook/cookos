@@ -295,6 +295,31 @@ def stamp(path):
     return info.st_size, info.st_mtime_ns
 
 
+def changed_since(files, before, here):
+    """Names that are no longer what was copied. iCloud moves a file's date by a hair when it downloads it, so
+    one whose size or date moved is read again and judged by what is in it."""
+    moved = [n for n in files.keys() & before.keys() if stamp(files[n]) != before[n]]
+    return sorted((files.keys() ^ before.keys()) | {n for n in moved if fingerprint(files[n]) != here[n]})
+
+
+def to_trash(trash, path):
+    """True once path is in the Trash. `trash` has refused single iCloud files that Finder then moved without
+    complaint, so ask Finder before giving up. macOS asks once whether this app may control it."""
+    if not subprocess.run([trash, str(path)], capture_output=True).returncode:
+        return True
+    finder = shutil.which('osascript')
+    if not finder or path.is_symlink():                      # Finder would follow a link to what it points at.
+        return False
+    script = ('on run argv', 'set chosen to POSIX file (item 1 of argv) as alias',
+              'tell application "Finder" to delete chosen', 'end run')
+    try:
+        subprocess.run([finder, *(part for line in script for part in ('-e', line)), str(path)],
+                       capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        pass
+    return not path.exists()
+
+
 def carry_over(source, target):
     """Give a copy its original's dates and permissions. Not Mac file flags, such as the one iCloud leaves:
     a network share refuses them."""
@@ -495,13 +520,15 @@ def put_away(args, root, local, shelf, move):
         print('Your copy is still here.')
         return
     again = scan(local, skip_generated=True)[0]
-    if {n: stamp(p) for n, p in again.items()} != before:
-        raise Stop('Something changed while copying, so your copy stays here. Run it again.')
+    changed = changed_since(again, before, here)
+    if changed:
+        listed = '\n'.join('  ' + (n or local.name) for n in changed[:8])
+        raise Stop(f'Something changed while copying, so your copy stays here. Run it again.\n{listed}')
     trash = shutil.which('trash')
     if not trash:
         print('No trash command on this machine, so your copy is still here.')
         return
-    if subprocess.run([trash, str(local)]).returncode:
+    if not to_trash(trash, local):
         raise Stop('Pantry has everything, but the Trash refused your copy, so it is still here.')
     print('Moved your copy to the Trash. Empty it after the next backup.')
 
