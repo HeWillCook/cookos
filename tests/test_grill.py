@@ -346,7 +346,17 @@ class Grill(unittest.TestCase):
         self.assertIn(r'$env:ProgramData\CookOS\jobs\lock', self.grill.LOCK)
         self.assertIn(r'$env:USERPROFILE\.cook-grill.lock', self.grill.LOCK)     # Until ssh.ps1 has run again.
         setup = (ROOT / 'grill/ssh.ps1').read_text()
-        self.assertIn(r'$env:ProgramData\CookOS\jobs', setup)
+        self.assertIn(r'$Base = "$env:ProgramData\CookOS"', setup)
+        self.assertIn(r'$Shared = "$Base\jobs"', setup)
+
+    def test_oven_is_shut_in_before_its_key_is_written(self):
+        setup = (ROOT / 'grill/ssh.ps1').read_text()
+        key = setup.index('Set-Content $OvenKeys')
+        for wall in ('Remove-Item $OvenKeys', 'New-NetFirewallRule -Name $OvenRule', '[CookOS.Walls]::Add', 'icacls $folder.FullName /deny',
+                     'icacls $Low /setintegritylevel L'):
+            self.assertLess(setup.index(wall), key, wall)
+        self.assertIn('ForceCommand $Low $OvenHome', setup)
+        self.assertIn('127.0.0.0/8', setup)
 
     def test_job_output_handles_split_end_marker(self):
         output, ticket = io.BytesIO(), mock.Mock()

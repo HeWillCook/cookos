@@ -379,6 +379,7 @@ Add-Type -Namespace Cook -Name Job -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, int size);
 [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr process, int kind, long[] basic, int size, IntPtr got);
+[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int access, bool inherit, int id);
 '@
 # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64-bit Windows, with kill on close.
 $limits = New-Object byte[] 144
@@ -388,17 +389,20 @@ if (-not ([Cook.Job]::SetInformationJobObject($held, 9, $limits, 144) -and
           [Cook.Job]::AssignProcessToJobObject($held, [Diagnostics.Process]::GetCurrentProcess().Handle))) {{
     [Console]::Error.WriteLine('The Grill could not hold the job, so it did not start it.'); exit 125
 }}
-$session = $PID
+# The connection is the highest process above this one that this account may still open: its own sshd. The one above
+# that is the system's. Nothing more is asked, so this works at the low integrity Oven's jobs run at.
+$k, $info = [Cook.Job], (New-Object long[] 6)
+$next = $k::OpenProcess(0x1000, $false, $PID)
 do {{
-    $basic = New-Object long[] 6
-    $null = [Cook.Job]::NtQueryInformationProcess((Get-Process -Id $session).Handle, 0, $basic, 48, [IntPtr]::Zero)
-    $session = [int]$basic[5]
-    $name = (Get-Process -Id $session -ErrorAction SilentlyContinue).ProcessName
-}} while ($name -and $name -notlike 'sshd*')
-if (-not $name) {{ [Console]::Error.WriteLine('The Grill could not find this connection, so it did not start the job.'); exit 125 }}
+    $peer = $next
+    $null = $k::NtQueryInformationProcess($peer, 0, $info, 48, [IntPtr]::Zero)
+    $next = $k::OpenProcess(0x1000, $false, [int]$info[5])
+}} while ($next -ne [IntPtr]::Zero)
 function Check-Connection {{
-    if (-not (Get-Process -Id $session -ErrorAction SilentlyContinue)) {{ exit 130 }}
+    $null = $k::NtQueryInformationProcess($peer, 0, $info, 48, [IntPtr]::Zero)
+    if (($info[0] -band 0xffffffffL) -ne 259) {{ exit 130 }}       # 259 means it still runs.
 }}
+Check-Connection
 function Wait-ForMac {{
     while (!$ready.WaitOne(500)) {{ Check-Connection }}
     Check-Connection

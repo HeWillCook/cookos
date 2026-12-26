@@ -5,15 +5,21 @@
 #   grill\ssh.ps1 -Undo                      take the server, rules and accounts off again
 #
 # Only key logins, only over Tailscale, and only as accounts without admin rights: `cook` for the
-# Counter and `oven` for Oven. Oven's agents run with nobody watching, so `oven` also cannot
-# connect to the home network or the tailnet, or open the folders that every account can.
+# Counter and `oven` for Oven. Oven's agents run with nobody watching and nothing holds them back there, so
+# `oven` is shut in much further here:
+#   - everything it starts runs at low integrity (grill\low.cs), which can change nothing outside its own folder
+#   - it can connect to the internet, and to nothing at home, on the tailnet or on this PC (grill\walls.cs)
+#   - it cannot open the folders that every other account can
+# Run this again after adding a folder straight on a drive.
 param([string]$Key, [string]$OvenKey, [string]$OvenAddress, [switch]$Undo, [string]$Log = "$env:LOCALAPPDATA\CookOS\ssh.log")
 $ErrorActionPreference = 'Stop'
 $User = 'cook'; $Rule = 'CookOS-SSH-Tailscale'
 $Dir = "$env:ProgramData\ssh"; $Keys = "$Dir\cook_authorized_keys"; $Config = "$Dir\sshd_config"
 $Hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
 $Oven = 'oven'; $OvenRule = 'CookOS-Oven-Walls'; $OvenKeys = "$Dir\oven_authorized_keys"
-$Shared = "$env:ProgramData\CookOS\jobs"      # One job lock for both accounts. bin/cook-grill looks here.
+$Base = "$env:ProgramData\CookOS"              # Only admins change this folder. Its subfolders say who else may.
+$Shared = "$Base\jobs"                          # One job lock for both accounts. bin/cook-grill looks here.
+$OvenHome = "$Base\oven"; $Low = "$Base\bin\low.exe"
 # Where `oven` may not connect: the home network, the tailnet and IPv6. The internet over IPv4 stays open.
 $Walls = '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255',
          '2000::/3', 'fc00::/7', 'fe80::/10', 'ff00::/8'
@@ -32,6 +38,14 @@ function Add-Runner($name, $about) {
     }
     if (-not (Test-Path $Hide)) { New-Item $Hide -Force | Out-Null }
     New-ItemProperty $Hide -Name $name -PropertyType DWord -Value 0 -Force | Out-Null      # Off the sign-in screen.
+}
+
+# The account's security descriptor, as the filtering platform wants it.
+function Get-AccountBytes($sid) {
+    $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor "O:LSD:(A;;CC;;;$sid)"
+    $bytes = New-Object byte[] $descriptor.BinaryLength
+    $descriptor.GetBinaryForm($bytes, 0)
+    , $bytes
 }
 
 function Read-Key($line) {
@@ -55,6 +69,8 @@ try {
     if ($Undo) {
         Stop-Service sshd -ErrorAction SilentlyContinue
         Remove-NetFirewallRule -Name $Rule, $OvenRule -ErrorAction SilentlyContinue
+        Add-Type -Path "$PSScriptRoot\walls.cs"
+        [CookOS.Walls]::Remove()
         if (Get-LocalUser $Oven -ErrorAction SilentlyContinue) {
             $sid = (Get-LocalUser $Oven).SID.Value
             foreach ($folder in Get-OpenFolders) { icacls $folder.FullName /remove:d "*$sid" /C /Q | Out-Null }
@@ -62,7 +78,7 @@ try {
         }
         Remove-ItemProperty $Hide -Name $Oven -ErrorAction SilentlyContinue
         Remove-Item $OvenKeys -ErrorAction SilentlyContinue
-        Remove-Item $Shared -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $Base -Recurse -Force -ErrorAction SilentlyContinue
         Remove-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
         Remove-Item $Keys, "$env:ProgramFiles\WinGet\Links\blender.cmd" -ErrorAction SilentlyContinue
         if (Get-LocalUser $User -ErrorAction SilentlyContinue) { Remove-LocalUser $User }
@@ -89,25 +105,47 @@ try {
     if ($OvenKey) {
         $line = Read-Key $OvenKey
         if ($OvenAddress -notmatch '^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$') { throw "-OvenAddress is Oven's Tailscale address, from: tailscale ip -4" }
+        Remove-Item $OvenKeys -ErrorAction SilentlyContinue      # Nobody gets in until every wall below is up.
         Add-Runner $Oven 'Runs GPU jobs sent from Oven'
         $sid = (Get-LocalUser $Oven).SID.Value
 
-        # The walls go up before the key that lets anything in.
+        # Home and the tailnet, in Windows Firewall.
         if (Get-NetFirewallProfile | Where-Object { "$($_.Enabled)" -ne 'True' }) { throw "Windows Firewall is off, so it cannot keep $Oven in" }
         Remove-NetFirewallRule -Name $OvenRule -ErrorAction SilentlyContinue
         New-NetFirewallRule -Name $OvenRule -DisplayName 'CookOS: oven cannot reach home or the tailnet' -Direction Outbound -Action Block `
             -Profile Any -LocalUser "D:(A;;CC;;;$sid)" -RemoteAddress $Walls | Out-Null
-        Say 'walls up'
+        # The same again underneath it, with this PC itself, which the firewall leaves open.
+        Add-Type -Path "$PSScriptRoot\walls.cs"
+        $near = @('127.0.0.0/8', '0.0.0.0/8') + ($Walls | Where-Object { $_ -notmatch ':' })
+        [CookOS.Walls]::Add((Get-AccountBytes $sid), [string[]]$near)
+        Say 'network walls up'
+
         foreach ($folder in Get-OpenFolders) {
             icacls $folder.FullName /deny "*${sid}:(OI)(CI)F" /C /Q | Out-Null
             Say "$Oven kept out of $($folder.FullName), exit $LASTEXITCODE"
         }
 
-        # Both accounts may write files here, and neither may remove or replace the folder.
-        New-Item -ItemType Directory -Force $Shared | Out-Null
-        $grants = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+        New-Item -ItemType Directory -Force $Shared, $OvenHome, (Split-Path $Low) | Out-Null
+        $admins = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+        icacls $Base /inheritance:r /grant:r ($admins + '*S-1-5-32-545:(OI)(CI)RX') | Out-Null
+        # Both accounts may write files for the lock, and neither may remove or replace the folder.
+        $grants = $admins
         foreach ($runner in (Get-LocalUser $User).SID.Value, $sid) { $grants += "*${runner}:(RX,WD)", "*${runner}:(OI)(IO)M" }
         icacls $Shared /inheritance:r /grant:r $grants | Out-Null
+        Remove-Item "$Shared\lock" -ErrorAction SilentlyContinue      # A new one gets the label below.
+        # Oven's own folder, the one place it can change anything.
+        icacls $OvenHome /inheritance:r /grant:r ($admins + "*${sid}:(RX,WD,AD)" + "*${sid}:(OI)(CI)(IO)M") | Out-Null
+        foreach ($folder in $Shared, $OvenHome) {
+            icacls $folder /setintegritylevel '(OI)(CI)L' | Out-Null
+            if ($LASTEXITCODE) { throw "Could not label $folder low" }
+        }
+
+        # A program labelled low starts at low integrity, and so does everything it starts.
+        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$Low" "$PSScriptRoot\low.cs"
+        if ($LASTEXITCODE) { throw 'Could not build low.exe' }
+        icacls $Low /setintegritylevel L | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not label low.exe' }
+        Say 'sandbox ready'
 
         Set-Content $OvenKeys "restrict,from=`"$OvenAddress`" $line" -Encoding ascii
         icacls $OvenKeys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
@@ -131,7 +169,8 @@ try {
         'Subsystem sftp sftp-server.exe')
     if ($both) {
         $settings += "Match User $Oven", '    AuthorizedKeysFile __PROGRAMDATA__/ssh/oven_authorized_keys',
-                     '    AllowTcpForwarding no', '    PermitTTY no'
+                     "    ForceCommand $Low $OvenHome",     # Whatever it asks for, it gets it at low integrity.
+                     '    AllowTcpForwarding no', '    AllowStreamLocalForwarding no', '    PermitTunnel no', '    PermitTTY no'
     }
     Set-Content $Config -Encoding ascii -Value $settings
     & "$env:WINDIR\System32\OpenSSH\sshd.exe" -t
