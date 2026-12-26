@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Sweep disposable bloat on this Mac without touching your real work.
+
+Removes only things a command can rebuild:
+  - Clean, merged T3 worktrees untouched for 3+ days (dirty/unpushed ones keep all code and only drop rebuildable deps)
+  - Untracked node_modules, .next, dist, .venv, target, etc. inside ~/Developer repos idle for 14+ days
+  - Homebrew, uv, and npm caches
+  - Voice2File clips older than 30 days (moved to Trash, never erased)
+
+Never touches ~/Downloads, ~/Desktop, ~/School, Brain, .env files, or committed files.
+"""
+import argparse, fcntl, json, os, plistlib, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path(os.path.realpath(Path.home()))
+WORKTREES = HOME / '.t3/worktrees'
+DEVELOPER = HOME / 'Developer'
+VOICE_DIR = HOME / 'Documents/Voice2File'
+DOWNLOADS = HOME / 'Downloads'
+TRASH = HOME / '.Trash'
+STATE = HOME / '.local/state/cookos/clean.json'
+LOCK = HOME / '.local/state/cookos/clean.lock'
+AGENT = HOME / 'Library/LaunchAgents/local.cookos.clean.plist'
+LOG = HOME / 'Library/Logs/cook-clean.log'
+DUE = 6 * 24 * 3600 + 20 * 3600  # Run roughly once a week.
+DAY = 24 * 3600
+
+
+class Stop(Exception):
+    pass
+
+
+def fmt_size(n):
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1000:
+            return f'{n:.0f} {unit}' if unit in ('B', 'KB') else f'{n:.1f} {unit}'
+        n /= 1000
+    return f'{n:.1f} TB'
+
+
+def dir_size(path):
+    """Total apparent bytes under path without following symlinks."""
+    total = 0
+    if path.is_symlink():
+        return 0
+    if path.is_file():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def is_generated_dir(parent, name, siblings):
+    """True only for folders a command can rebuild that are not tracked by Git."""
+    path = os.path.join(parent, name)
+    if os.path.islink(path) or not os.path.isdir(path):
+        return False
+    sib = set(siblings)
+    known = (
+        name in ('__pycache__', '.pytest_cache', '.gradle', '.turbo', '.vite', '.astro')
+        or name in ('node_modules', '.next', '.nuxt', 'dist') and 'package.json' in sib
+        or name in ('.venv', 'venv') and os.path.isfile(os.path.join(path, 'pyvenv.cfg'))
+        or name == 'target' and 'Cargo.toml' in sib
+        or name == 'build' and bool({'build.gradle', 'build.gradle.kts'} & sib)
+    )
+    if not known:
+        return False
+    tracked = subprocess.run(['git', '-C', parent, 'ls-files', '--', name], capture_output=True)
+    return tracked.returncode == 0 and not tracked.stdout
+
+
+def find_generated(top):
+    """Yield rebuildable directories under top without descending into them or .git."""
+    for parent, dirs, files in os.walk(top, followlinks=False):
+        if '.git' in dirs:
+            dirs.remove('.git')
+        siblings = dirs + files
+        for name in list(dirs):
+            if is_generated_dir(parent, name, siblings):
+                dirs.remove(name)
+                yield Path(parent) / name
+
+
+def latest_activity(top):
+    """Most recent mtime of real source/git files inside top (ignores rebuildable folders)."""
+    newest = 0.0
+    try:
+        newest = max(newest, top.lstat().st_mtime)
+    except OSError:
+        return newest
+    # Check git index/HEAD if present (works for both normal repos and linked worktrees).
+    git_entry = top / '.git'
+    if git_entry.is_file():
+        try:
+            text = git_entry.read_text(errors='ignore').strip()
+            if text.startswith('gitdir:'):
+                gitdir = (top / text.split(':', 1)[1].strip()).resolve()
+                for probe in ('index', 'HEAD', 'ORIG_HEAD'):
+                    p = gitdir / probe
+                    if p.exists():
+                        newest = max(newest, p.lstat().st_mtime)
+        except OSError:
+            pass
+    elif git_entry.is_dir():
+        for probe in ('index', 'HEAD', 'FETCH_HEAD'):
+            p = git_entry / probe
+            if p.exists():
+                try:
+                    newest = max(newest, p.lstat().st_mtime)
+                except OSError:
+                    pass
+
+    for parent, dirs, files in os.walk(top, followlinks=False):
+        if '.git' in dirs:
+            dirs.remove('.git')
+        for skip in ('node_modules', '.next', '.nuxt', '.venv', 'venv', 'target', '__pycache__', '.turbo', '.vite', 'dist', 'build'):
+            if skip in dirs:
+                dirs.remove(skip)
+        for name in files:
+            try:
+                newest = max(newest, os.lstat(os.path.join(parent, name)).st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
+def worktree_is_clean(wt):
+    said = subprocess.run(['git', '-C', str(wt), 'status', '--porcelain'], capture_output=True, text=True)
+    return said.returncode == 0 and not said.stdout.strip()
+
+
+def worktree_is_merged(wt):
+    """True when HEAD is already reachable from a remote ref or main/master."""
+    head = subprocess.run(['git', '-C', str(wt), 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True)
+    if head.returncode != 0:
+        return False
+    for ref in ('origin/HEAD', 'origin/main', 'origin/master', 'main', 'master'):
+        check = subprocess.run(['git', '-C', str(wt), 'merge-base', '--is-ancestor', 'HEAD', ref], capture_output=True)
+        if check.returncode == 0:
+            return True
+    # Also accept if HEAD is pushed to an upstream tracking branch.
+    up = subprocess.run(['git', '-C', str(wt), 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+                        capture_output=True, text=True)
+    if up.returncode == 0 and up.stdout.strip():
+        check = subprocess.run(['git', '-C', str(wt), 'merge-base', '--is-ancestor', 'HEAD', up.stdout.strip()],
+                               capture_output=True)
+        if check.returncode == 0:
+            return True
+    return False
+
+
+def git_common_dir(wt):
+    said = subprocess.run(['git', '-C', str(wt), 'rev-parse', '--git-common-dir'], capture_output=True, text=True)
+    if said.returncode != 0:
+        return None
+    return (wt / said.stdout.strip()).resolve()
+
+
+def remove_worktree(wt):
+    common = git_common_dir(wt)
+    if common and common.exists():
+        repo_dir = common.parent if common.name == '.git' else common
+        said = subprocess.run(['git', '-C', str(repo_dir), 'worktree', 'remove', str(wt)], capture_output=True, text=True)
+        if said.returncode == 0:
+            return
+    shutil.rmtree(wt)
+    if common and common.exists():
+        repo_dir = common.parent if common.name == '.git' else common
+        subprocess.run(['git', '-C', str(repo_dir), 'worktree', 'prune'], capture_output=True)
+
+
+def move_to_trash(path, trash_dir=TRASH):
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    target = trash_dir / path.name
+    if target.exists():
+        stem, suffix = path.stem, path.suffix
+        target = trash_dir / f'{stem}-{int(time.time())}{suffix}'
+    shutil.move(str(path), str(target))
+
+
+def scan_worktrees(worktrees_root, wt_days, now, cwd):
+    """Return list of actions: ('worktree'|'deps', Path, bytes, reason)."""
+    actions = []
+    if not worktrees_root.is_dir():
+        return actions
+    cutoff = now - wt_days * DAY
+    for repo_bucket in sorted(worktrees_root.iterdir()):
+        if not repo_bucket.is_dir() or repo_bucket.is_symlink():
+            continue
+        for wt in sorted(repo_bucket.iterdir()):
+            if not wt.is_dir() or wt.is_symlink():
+                continue
+            real_wt = Path(os.path.realpath(wt))
+            if cwd == real_wt or cwd.is_relative_to(real_wt):
+                continue
+            age_ts = latest_activity(wt)
+            if age_ts > cutoff:
+                continue
+            age_days = int((now - age_ts) // DAY)
+            if worktree_is_clean(wt) and worktree_is_merged(wt):
+                actions.append(('worktree', wt, dir_size(wt), f'clean & merged, idle {age_days}d'))
+            else:
+                for gen in find_generated(wt):
+                    sz = dir_size(gen)
+                    if sz > 0:
+                        actions.append(('deps', gen, sz, f'worktree deps, idle {age_days}d'))
+    return actions
+
+
+def scan_developer(dev_root, repo_days, now, cwd):
+    """Return list of ('deps', Path, bytes, reason) for idle repos in ~/Developer."""
+    actions = []
+    if not dev_root.is_dir():
+        return actions
+    cutoff = now - repo_days * DAY
+    for repo in sorted(dev_root.iterdir()):
+        if not repo.is_dir() or repo.is_symlink() or repo.name == 'cookos':
+            continue
+        real_repo = Path(os.path.realpath(repo))
+        if cwd == real_repo or cwd.is_relative_to(real_repo):
+            continue
+        if not (repo / '.git').exists():
+            continue
+        age_ts = latest_activity(repo)
+        if age_ts > cutoff:
+            continue
+        age_days = int((now - age_ts) // DAY)
+        for gen in find_generated(repo):
+            sz = dir_size(gen)
+            if sz > 0:
+                actions.append(('deps', gen, sz, f'idle repo {age_days}d'))
+    return actions
+
+
+def scan_voice(voice_dir, voice_days, now):
+    """Return list of ('voice', Path, bytes, reason) for old Voice2File clips."""
+    actions = []
+    if not voice_dir.is_dir():
+        return actions
+    cutoff = now - voice_days * DAY
+    for item in sorted(voice_dir.iterdir()):
+        if item.is_symlink() or not item.is_file():
+            continue
+        if item.suffix.lower() not in ('.wav', '.m4a', '.mp3', '.ogg'):
+            continue
+        try:
+            st = item.lstat()
+        except OSError:
+            continue
+        if st.st_mtime <= cutoff:
+            age_days = int((now - st.st_mtime) // DAY)
+            actions.append(('voice', item, st.st_size, f'voice clip {age_days}d old'))
+    return actions
+
+
+def prune_caches(dry=False):
+    """Prune Homebrew, uv, and large npm caches. Returns list of status strings."""
+    notes = []
+    if shutil.which('brew'):
+        if dry:
+            notes.append('brew cleanup --prune=7 (would run)')
+        else:
+            subprocess.run(['brew', 'cleanup', '--prune=7'], capture_output=True)
+            notes.append('brew cleanup --prune=7')
+    if shutil.which('uv'):
+        if dry:
+            notes.append('uv cache prune (would run)')
+        else:
+            subprocess.run(['uv', 'cache', 'prune'], capture_output=True)
+            notes.append('uv cache prune')
+    npm_dir = HOME / '.npm'
+    if shutil.which('npm') and npm_dir.is_dir() and dir_size(npm_dir) > 100_000_000:
+        sz = fmt_size(dir_size(npm_dir))
+        if dry:
+            notes.append(f'npm cache clean --force (would prune ~{sz})')
+        else:
+            subprocess.run(['npm', 'cache', 'clean', '--force'], capture_output=True)
+            notes.append(f'npm cache cleaned (was {sz})')
+    return notes
+
+
+def held(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, 'a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
+def remembered():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(**news):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    part = STATE.with_suffix('.part')
+    part.write_text(json.dumps({**remembered(), **news}))
+    os.replace(part, STATE)
+
+
+def run(dry=False, scheduled=False, wt_days=3, repo_days=14, voice_days=30, as_json=False,
+        worktrees_root=WORKTREES, dev_root=DEVELOPER, voice_dir=VOICE_DIR, trash_dir=TRASH, run_caches=True):
+    now = time.time()
+    if scheduled and now - remembered().get('at', 0) < DUE:
+        return
+    lock = held(LOCK)
+    if not lock:
+        if scheduled:
+            return
+        raise Stop('cook clean is already running.')
+
+    with lock:
+        cwd = Path(os.path.realpath(os.getcwd()))
+        actions = (
+            scan_worktrees(worktrees_root, wt_days, now, cwd)
+            + scan_developer(dev_root, repo_days, now, cwd)
+            + scan_voice(voice_dir, voice_days, now)
+        )
+        total_bytes = sum(sz for _, _, sz, _ in actions)
+        removed_count = 0
+        errors = []
+
+        if not dry:
+            for kind, path, _, _ in actions:
+                try:
+                    if kind == 'worktree':
+                        remove_worktree(path)
+                    elif kind == 'deps':
+                        shutil.rmtree(path)
+                    elif kind == 'voice':
+                        move_to_trash(path, trash_dir)
+                    removed_count += 1
+                except OSError as exc:
+                    errors.append(f'{path}: {exc}')
+
+        cache_notes = prune_caches(dry=dry) if run_caches else []
+        dl_bytes = dir_size(DOWNLOADS) if DOWNLOADS.is_dir() else 0
+
+        if not dry and not scheduled or (not dry and scheduled):
+            remember(at=time.time(), reclaimed_bytes=total_bytes, items=removed_count, errors=errors)
+
+        if as_json:
+            print(json.dumps({
+                'dry_run': dry,
+                'reclaimable_bytes': total_bytes,
+                'items': [{'kind': k, 'path': str(p), 'bytes': b, 'reason': r} for k, p, b, r in actions],
+                'caches': cache_notes,
+                'downloads_bytes': dl_bytes,
+                'errors': errors,
+            }, indent=2))
+            return
+
+        verb = 'Would reclaim' if dry else 'Reclaimed'
+        print(f'CookOS Clean  /  {verb} {fmt_size(total_bytes)} across {len(actions)} item{"" if len(actions) == 1 else "s"}')
+        if actions:
+            print()
+            for kind, path, sz, reason in sorted(actions, key=lambda x: x[2], reverse=True):
+                short = str(path).replace(str(HOME), '~')
+                print(f'  {fmt_size(sz):>8}  {kind:<9} {short}  ({reason})')
+        else:
+            print('  Nothing stale to sweep right now.')
+        if cache_notes:
+            print('\nCaches:')
+            for note in cache_notes:
+                print(f'  - {note}')
+        if dl_bytes > 500_000_000:
+            print(f'\nNote: ~/Downloads holds {fmt_size(dl_bytes)} (never auto-deleted — sort on Sunday).')
+        if errors:
+            print('\nCould not remove:', file=sys.stderr)
+            for err in errors:
+                print(f'  - {err}', file=sys.stderr)
+
+
+def turn_on():
+    script = Path(os.path.realpath(__file__))
+    if '/.t3/worktrees/' in str(script):
+        raise Stop('This checkout is a T3 worktree, which gets removed. Turn it on from ~/Developer/cookos.')
+    AGENT.parent.mkdir(parents=True, exist_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    AGENT.write_bytes(plistlib.dumps({
+        'Label': AGENT.stem,
+        'ProgramArguments': ['/usr/bin/env', 'python3', str(script), '--scheduled'],
+        # Checks every 6 hours and sweeps once a week while this Mac is awake.
+        'StartInterval': 21600,
+        'RunAtLoad': True,
+        'ProcessType': 'Background',
+        'LowPriorityIO': True,
+        'StandardOutPath': str(LOG),
+        'StandardErrorPath': str(LOG),
+        'EnvironmentVariables': {'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'},
+    }))
+    domain = f'gui/{os.getuid()}'
+    subprocess.run(['launchctl', 'bootout', f'{domain}/{AGENT.stem}'], capture_output=True)
+    said = subprocess.run(['launchctl', 'bootstrap', domain, str(AGENT)], capture_output=True, text=True)
+    if said.returncode:
+        raise Stop(f'macOS did not take the schedule: {said.stderr.strip()}')
+    print(f'On. Sweeps disposable bloat once a week while this Mac is awake. Log: {LOG}')
+
+
+def turn_off():
+    subprocess.run(['launchctl', 'bootout', f'gui/{os.getuid()}/{AGENT.stem}'], capture_output=True)
+    AGENT.unlink(missing_ok=True)
+    print('Off. Run cook clean manually whenever you want.')
+
+
+def status():
+    known = remembered()
+    print(f'Weekly    {"on" if AGENT.exists() else "off. Turn it on with: cook clean on"}')
+    at = known.get('at')
+    if at:
+        when = time.strftime('%b %d, %H:%M', time.localtime(at))
+        print(f'Last      {when}, reclaimed {fmt_size(known.get("reclaimed_bytes", 0))} ({known.get("items", 0)} items)')
+    else:
+        print('Last      never')
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='cook clean', description=__doc__.splitlines()[0])
+    parser.add_argument('do', nargs='?', choices=('on', 'off', 'status'), help='weekly runs on or off. Nothing: clean now')
+    parser.add_argument('--dry-run', action='store_true', help='show what would be removed without deleting anything')
+    parser.add_argument('--json', action='store_true', dest='as_json', help='print machine-readable JSON output')
+    parser.add_argument('--wt-days', type=int, default=3, help='days idle before cleaning a T3 worktree (default: 3)')
+    parser.add_argument('--repo-days', type=int, default=14, help='days idle before stripping deps in ~/Developer (default: 14)')
+    parser.add_argument('--voice-days', type=int, default=30, help='days before moving old Voice2File clips to Trash (default: 30)')
+    parser.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.do:
+        {'on': turn_on, 'off': turn_off, 'status': status}[args.do]()
+    else:
+        run(dry=args.dry_run, scheduled=args.scheduled, wt_days=args.wt_days,
+            repo_days=args.repo_days, voice_days=args.voice_days, as_json=args.as_json)
+
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    try:
+        main()
+    except (Stop, OSError) as error:
+        print(f'{time.strftime("%b %d %H:%M")}  {error}', file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)
