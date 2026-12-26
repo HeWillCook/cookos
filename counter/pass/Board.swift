@@ -97,8 +97,6 @@ struct TopBar: View {
             // The page that shows is lit in its color and underlined. The others only glow with their work.
             .background(here ? AnyShapeStyle(place.sign.color.opacity(0.30)) : AnyShapeStyle(LinearGradient(colors: [lit.hue.opacity(0.22 * lit.glow), .clear], startPoint: .leading, endPoint: .trailing)), ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { if here { Rectangle().fill(place.sign.color).frame(height: 2) } }
-            .animation(.easeInOut(duration: 1.2), value: lit)
-            .geometryGroup()
         }
         .buttonStyle(RowStyle()).glass()
         .keyboardShortcut(KeyEquivalent(Character("\(place.rawValue + 1)")))

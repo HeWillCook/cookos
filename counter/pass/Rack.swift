@@ -89,8 +89,7 @@ struct Plate<Content: View>: View {
                         LinearGradient(colors: [lit.hue.opacity(0.30 * lit.glow), .clear], startPoint: .top, endPoint: .bottom).frame(height: 110).frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
-                .animation(.easeInOut(duration: 1.2), value: lit)
-                .geometryGroup()            // Only the light fades. When the plate moves, this is there at once.
+                // It changes at once. A fade would draw the whole plate again for every frame, at nearly every reading.
                 .clipped()
                 .allowsHitTesting(false)    // Clipping hides what hangs over the next plate, but it would still take that plate's clicks.
                 .accessibilityHidden(true)
@@ -104,8 +103,6 @@ struct Plate<Content: View>: View {
                             .shadow(color: lit.hue.opacity(lit.glow), radius: 5)
                             .overlay { if lit.moving, !still { Sweep(color: lit.hue, time: 5 - 2 * (lit.glow * 4).rounded() / 4) } }
                             .frame(maxHeight: .infinity, alignment: .top)
-                            .animation(.easeInOut(duration: 1.2), value: lit)
-                            .geometryGroup()
                     }
                     if left { screws(.leading, 0) }
                     if right { screws(.trailing, 2) }
@@ -177,8 +174,6 @@ struct Chip: View {
             .background(.black)
             .overlay { Rectangle().strokeBorder(color ?? Ink.rim, lineWidth: 2) }
             .shadow(color: (color ?? .clear).opacity(0.5 + 0.4 * glow), radius: 5 + 9 * glow)
-            .animation(.easeInOut(duration: 1.2), value: glow)
-            .geometryGroup()
             .accessibilityHidden(true)
     }
 }

@@ -563,7 +563,8 @@ final class PassModel: ObservableObject {
 
     /// Seconds between questions. nil means do not ask.
     private func pace(_ part: String, visible: Bool) -> Double? {
-        if part == "jobs" { return visible ? 2 : 10 }       // Hidden, it still drives the menu bar and notifications.
+        // Hidden, it still drives the menu bar and notifications. With no job to follow, a new one can take a few seconds to show.
+        if part == "jobs" { return !visible ? 10 : running.isEmpty && waiting.isEmpty ? 5 : 2 }
         if part == "history" { return heard[part] == nil ? 5 : nil }
         if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
         // What only one page shows is asked for while that page does.
