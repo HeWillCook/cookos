@@ -22,8 +22,9 @@ struct Span: Equatable {
 
     /// Round times to mark, as many as there is room for.
     func marks(_ most: Double) -> [Date] {
-        let step = [120.0, 300, 600, 900, 1800, 3600].first { length / $0 <= most } ?? 3600
-        let first = (from.timeIntervalSinceReferenceDate / step).rounded(.up) * step
+        let step = [120.0, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200].first { length / $0 <= most } ?? 86400
+        let zone = Double(TimeZone.current.secondsFromGMT(for: from))            // Round hours of this time zone.
+        let first = ((from.timeIntervalSinceReferenceDate + zone) / step).rounded(.up) * step - zone
         return stride(from: first, to: to.timeIntervalSinceReferenceDate, by: step).map(Date.init(timeIntervalSinceReferenceDate:))
     }
 }
@@ -56,6 +57,8 @@ struct Traces: View {
     var share: [CGFloat] = []
     /// Two readings further apart than this have a gap between them.
     var gap = 75.0
+    /// How far past the first or last reading still counts as it.
+    var edge = 8.0
     /// Whether the last reading is how things are now. If not, no value is shown as current.
     var live = true
     /// What was going on at a moment.
@@ -76,7 +79,8 @@ struct Traces: View {
                 ForEach(Array(traces.enumerated()), id: \.element.id) { i, trace in
                     let y = head + heights[..<i].reduce(0, +) + between * CGFloat(i)
                     let now = live ? readings.last?.values[trace.index] : nil
-                    VStack(alignment: .leading, spacing: 0) {
+                    let label = heights[i] < 27 ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    label {
                         HStack(spacing: 5) {
                             RoundedRectangle(cornerRadius: 1).fill(trace.color).frame(width: 8, height: 8)
                             Text(trace.name).font(Face.small).foregroundStyle(Ink.soft)
@@ -146,13 +150,14 @@ struct Traces: View {
         guard let best = [before, after].compactMap({ $0 }).min(by: { abs($0.at.timeIntervalSince(at)) < abs($1.at.timeIntervalSince(at)) }) else { return nil }
         // Inside a gap only the very edge of it counts, like in the line itself.
         let whole = before != nil && after != nil && after!.at.timeIntervalSince(before!.at) <= gap
-        return whole || abs(best.at.timeIntervalSince(at)) <= 8 ? best : nil
+        return whole || abs(best.at.timeIntervalSince(at)) <= edge ? best : nil
     }
 
     @ViewBuilder private func times(_ wide: CGFloat, _ at: Date?, _ near: Reading?) -> some View {
         Canvas { draw, size in
-            let short: Date.FormatStyle = .dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
-            for mark in span.marks(max(1, min(5, wide / 80))) {
+            // Over half a day, the same hour comes twice.
+            let short: Date.FormatStyle = span.length > 43_200 ? .dateTime.hour() : .dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
+            for mark in span.marks(max(1, span.length > 43_200 ? wide / 45 : min(5, wide / 80))) {
                 let x = names + wide * span.place(mark)
                 draw.fill(Path(CGRect(x: x, y: clock - 4, width: 1, height: size.height - clock + 4)), with: .color(Ink.line))
                 if at == nil, x > names + 14, x < size.width - (live ? 66 : 150) {

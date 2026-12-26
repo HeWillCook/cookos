@@ -39,7 +39,7 @@ extension PassModel {
         }
     }
 
-    private var busyAgents: Int { stale("agents") == nil ? (agents?.working ?? []).filter(\.active).count : 0 }
+    private var busyAgents: Int { (all?.working ?? []).filter(\.active).count }
 
     func light(on place: Place) -> Lit { Lit(hue: place.hue(glow(place)), glow: glow(place), moving: moving(place), tint: place == .grill ? 0.20 : 0.11) }
 }

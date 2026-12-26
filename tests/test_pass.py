@@ -22,6 +22,20 @@ BLENDER = r"""00:01.406  blend            | Read blend: "C:\Users\cook\jobs\film
 """
 
 
+# The parts of T3 Code's database that are read.
+TABLES = '''CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, archived_at, deleted_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, completed_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status, runtime_request_id);
+    CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, updated_at, payload_json, status);
+    CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json);
+    CREATE TABLE orchestration_v2_projection_provider_turns (thread_id, status, started_at, completed_at, payload_json);
+    CREATE TABLE projection_projects (project_id, title); INSERT INTO projection_projects VALUES ('p', 'CookOS');'''
+
+
+def iso(at):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         loader = importlib.machinery.SourceFileLoader('cook_pass', str(ROOT / 'bin/cook-pass'))
@@ -640,12 +654,7 @@ class Here(Base):
         now = time.time()
         when = lambda ago: self.app.datetime.fromtimestamp(now - ago, self.app.timezone.utc).isoformat().replace('+00:00', 'Z')
         with self.app.contextlib.closing(sqlite3.connect(self.app.T3)) as book:
-            book.executescript('''CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, archived_at, deleted_at, payload_json);
-                CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, completed_at, payload_json);
-                CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, status, runtime_request_id);
-                CREATE TABLE orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, updated_at, payload_json, status);
-                CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json);
-                CREATE TABLE projection_projects (project_id, title); INSERT INTO projection_projects VALUES ('p', 'CookOS');
+            book.executescript(TABLES + '''
                 INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('asks', 'resolved', 'r1'), ('asks', 'pending', 'r2'), ('asks', 'resolved', 'r3'), ('works', 'resolved', 'r4')''')
             for id, status, seen, by in [('works', 'running', 5, 'user'), ('asks', 'running', 5, 'user'), ('unread', 'completed', 90, 'user'),
                                          ('read', 'completed', 5, 'user'), ('helper', 'completed', 900, 'agent'), ('stopped', 'interrupted', 900, 'user'), ('broke', 'failed', 5, 'user')]:
@@ -676,7 +685,7 @@ class Here(Base):
                          [('asks', True, 'CookOS', 'Opus 5.6'), ('works', False, 'CookOS', 'Opus 5.6')])
         self.assertAlmostEqual(said['working'][1]['at'], now - 60, delta=1)
         self.assertEqual([row['id'] for row in said['unread']], ['unread'])
-        self.assertEqual({row['id'] for row in said['recent']}, {'unread', 'read', 'broke'})
+        self.assertEqual({row['id']: row['end'] for row in said['recent']}, {'unread': '', 'read': '', 'broke': '', 'stopped': 'interrupted'})
 
         # A run that ended is not done while its thread waits on something. A server left running does not count.
         def pend(thread, *tasks):
@@ -720,18 +729,18 @@ class Here(Base):
                            ('All good. You need to restart the Mac once.', ['You need to restart the Mac once.']),
                            ("Nothing needs you. You don't need to do anything. If you want it, you need to ask.", []), ('## What you need to do\n\nRest.', []),
                            ('It says "No jobs yet" until you send one.', [])]:
-            self.assertEqual(self.app.handed(text), want, text)
+            self.assertEqual(self.app.threads.handed(text), want, text)
 
     def test_what_an_agent_does(self):
         for kind, about, want in [('file_change', {'fileName': '/a/b/cook-pass'}, 'Edited cook-pass'), ('dynamic_tool', {'toolName': 'Read', 'title': 'Read /a/b.swift'}, 'Read b.swift'),
                                   ('command_execution', {'input': 'cd ~/x; S=/y/z\nswiftc -O a.swift', 'status': 'running'}, 'Runs swiftc -O a.swift'),
                                   ('command_execution', {'input': "cd /x && python3 - <<'E'\nprint(1)"}, 'Ran python3'), ('dynamic_tool', {'toolName': 'mcp__t3-code__task_status'}, 'Used task status'),
                                   ('subagent', {'title': 'Review it'}, 'Asked a helper: Review it')]:
-            self.assertEqual(self.app.action(kind, about), want)
+            self.assertEqual(self.app.threads.action(kind, about), want)
 
     def test_model_names(self):
         for name, said in [('gpt-6.3-astra', 'GPT 6.3 Astra'), ('claude-opus-5-6', 'Opus 5.6'), ('opencode-go/glm-5.3', 'GLM 5.3'), ('gemini-4-neon', 'Gemini 4 Neon'), (None, '')]:
-            self.assertEqual(self.app.model(name), said)
+            self.assertEqual(self.app.threads.model(name), said)
 
     def test_whose_model(self):
         for name, whose in [('claude-opus-5-6', 'claude'), ('gpt-6.3-astra', 'openai'), ('gemini-4-neon', 'gemini'), ('opencode-go/deepseek-v4.1-flash', 'deepseek'), ('opencode/big-pickle', ''), (None, '')]:
@@ -794,6 +803,161 @@ class Here(Base):
         self.assertIn('is not running', out['why'])
         with mock.patch.object(self.app.subprocess, 'run', side_effect=FileNotFoundError), mock.patch.object(self.app.urllib.request, 'urlopen', side_effect=TimeoutError):
             self.assertIn('did not answer', self.app.sous()['why'])
+
+
+class Threads(Base):
+    """The reader that also runs on the other machines, and how its answer gets here."""
+    def make(self, path, now, *threads, turns=()):
+        """Each thread is (id, status of its only run, what it said last, more about the thread)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self.app.contextlib.closing(sqlite3.connect(path)) as book:
+            book.executescript(TABLES)
+            for id, status, text, more in threads:
+                book.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, "p", ?, ?, ?, ?, ?)',
+                             (id, id.title(), iso(now), iso(now) if more.get('archived') else None, iso(now) if more.get('deleted') else None,
+                              json.dumps({'createdBy': 'user', 'modelSelection': {'model': 'claude-sonnet-5-6'}})))
+                if status:
+                    book.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 1, ?, ?, ?, "{}")',
+                                 (id + '1', id, status, iso(now - 60), iso(now - 30) if status in self.app.threads.OVER else None))
+                if text:
+                    book.execute('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, 1, "assistant_message", ?, ?, "completed")',
+                                 (id, id + '1', iso(now - 30), json.dumps({'text': text})))
+            for thread, status, start, end, about in turns:
+                book.execute('INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, ?, ?, ?)',
+                             (thread, status, iso(start), None if end is None else iso(end), json.dumps(about)))
+            book.commit()
+
+    def over_ssh(self, there):
+        """ssh, with another Python here as the other machine. -S: it has only the standard library there too."""
+        run, self.sent = subprocess.run, []
+
+        def ssh(command, input, **more):
+            self.sent.append(command)
+            return run([sys.executable, '-S', '-'], input=input, env={**os.environ, 'HOME': str(there)}, capture_output=True, text=True)
+        self.app.tailnet = lambda: {}
+        return mock.patch.object(self.app.subprocess, 'run', side_effect=ssh)
+
+    def test_another_machine(self):
+        now, there = time.time(), self.home / 'stove'
+        self.make(there / '.t3/userdata/statev2.sqlite', now, ('done', 'completed', 'You need to restart the Mac once.', {}), ('busy', 'running', '', {}))
+        self.app.LEFT.write_text('{"mine": {"thread": "x", "text": "Still here.", "at": 1}}')
+        with self.over_ssh(there):
+            out = self.app.elsewhere('stove')
+        self.assertEqual(self.sent[0][-2:], ['stove', 'python3 -'])
+        self.assertEqual((out['state'], [row['id'] for row in out['agents']['working']], [row['id'] for row in out['agents']['recent']]), ('on', ['stove:busy'], ['stove:done']))
+        self.assertEqual([(row['thread'], row['machine']) for row in out['agents']['owed']], [('stove:done', 'stove')])
+        self.assertEqual({(row['id'], row['machine']) for row in out['every']}, {('stove:done', 'stove'), ('stove:busy', 'stove')})
+        # What it left is kept by itself, so a look at this Mac cannot drop it, and the other way round.
+        kept = json.loads((self.home / 'left-stove.json').read_text())
+        self.assertEqual([item['thread'] for item in kept.values()], ['done'])
+        self.assertIn('mine', self.app.LEFT.read_text())
+        self.app.T3 = self.home / 'mac.sqlite'
+        self.make(self.app.T3, now)
+        self.app.agents()
+        self.assertEqual(json.loads((self.home / 'left-stove.json').read_text()), kept)
+
+    def test_a_machine_that_does_not_answer(self):
+        with self.over_ssh(self.home / 'empty'):
+            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'})
+        refused = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host t3os port 22: Connection refused\n')
+        with mock.patch.object(self.app.subprocess, 'run', return_value=refused):
+            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'ssh: connect to host t3os port 22: Connection refused'})
+        with mock.patch.object(self.app.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 30)):
+            self.assertEqual(self.app.elsewhere('t3os')['note'], 'It took too long to answer')
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='hello', stderr='')):
+            self.assertEqual(self.app.elsewhere('t3os')['state'], 'silent')
+        self.app.tailnet = lambda: {'t3os': False}
+        with mock.patch.object(self.app.subprocess, 'run', side_effect=AssertionError):
+            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'off'})
+
+    def test_every_thread(self):
+        self.app.T3 = self.home / 't3.sqlite'
+        self.make(self.app.T3, time.time(), ('stopped', 'cancelled', '', {}), ('cut', 'interrupted', '', {}), ('queued', 'queued', '', {}),
+                  ('old', 'completed', '', {'archived': True}), ('new', None, '', {}), ('gone', 'completed', '', {'deleted': True}))
+        out = {row['id']: row for row in self.app.record()['every']}
+        self.assertEqual({id: (row['end'], row.get('state'), row['archived']) for id, row in out.items()},
+                         {'stopped': ('stopped', None, False), 'cut': ('interrupted', None, False), 'queued': ('', 'queued', False),
+                          'old': ('', None, True), 'new': ('not started', None, False)})
+        self.assertEqual((out['old']['model'], out['old']['maker'], out['old']['project']), ('Sonnet 5.6', 'claude', 'CookOS'))
+        self.assertEqual([(row['id'], row['state']) for row in self.app.agents()['working']], [('queued', 'queued')])
+
+    def test_hours_and_context(self):
+        self.app.T3 = self.home / 't3.sqlite'
+        hour = time.time() // 3600 * 3600 - 7200
+        used = {'model': 'gpt-6.2-sol', 'turnTokenUsage': {'inputTokens': 900, 'outputTokens': 100, 'cachedInputTokens': 800}}
+        self.make(self.app.T3, hour + 7200, ('a', 'running', '', {}), turns=[
+            ('a', 'completed', hour - 600, hour + 1800, used),                              # A quarter of it in the hour before.
+            ('a', 'cancelled', hour + 3600 - 36000, hour + 3600, {'model': 'claude-opus-5-6'}),     # Closed long after it stopped.
+            ('a', 'running', hour + 7000, None, {'model': 'gemini-4-neon', 'tokenUsage': {'usedTokens': 50, 'maxTokens': 200}})])
+        out = self.app.record(hour + 7200)
+        hours = {(row['at'], row['maker']): (row['seconds'], row['tokens'], row['cached']) for row in out['hours']}
+        self.assertEqual((hours[hour - 3600, 'openai'], hours[hour, 'openai']), ((600, 250, 200), (1800, 750, 600)))
+        self.assertEqual(sum(spent for (_, maker), (spent, _, _) in hours.items() if maker == 'claude'), 3600)
+        [lane] = out['runs']
+        self.assertEqual([(span['maker'], span['live']) for span in lane['spans']], [('claude', False), ('openai', False), ('gemini', True)])
+        self.assertEqual(self.app.agents()['working'][0]['context'], [50, 200])
+
+    def test_the_app_carries_the_reader(self):
+        self.assertIn('cook-threads', self.app.CARRIES)
+        self.assertLessEqual({'record', 'trends', *self.app.MACHINES}, set(self.app.PARTS))
+
+
+class Pace(Base):
+    def test_when_a_limit_runs_out(self):
+        now = 1_000_000
+        one = {'id': 'w', 'window': '5-hour', 'percent': 80, 'resets': now + 3 * 3600}      # Two hours in.
+        self.app.paced(one, [[now - 3600, {'w': 30}]], now)
+        self.assertEqual((one['pace'], one['out'], one['begins']), (40, now + 1800, now - 2 * 3600))
+        self.assertEqual(one['line'], [[now - 3600, 30], [now, 80]])
+        slow = {'id': 'w', 'window': 'Weekly', 'percent': 10, 'resets': now + 86400}
+        self.app.paced(slow, [], now)
+        self.assertNotIn('out', slow)
+        for more in ({'percent': None}, {'percent': 100}, {'resets': None}, {'resets': now + 5 * 3600 - 60}):     # The last has only just begun.
+            none = {'id': 'w', 'window': '5-hour', 'percent': 50, 'resets': now + 3600, **more}
+            self.app.paced(none, [], now)
+            self.assertNotIn('pace', none, more)
+
+    def test_readings_are_kept_apart_and_not_for_ever(self):
+        now, file = 40 * 86400, self.app.past() / 'limits.jsonl'
+        file.parent.mkdir()
+        old = [now - 32 * 86400, now - 3 * 86400, now - 3 * 86400 + 600, now - 3 * 86400 + 3600, now - 900]
+        file.write_text(''.join(json.dumps([at, {'w': 1}]) + '\n' for at in old) + '[broken\n')
+        rows = self.app.limits_so_far([{'id': 'w', 'percent': 2}, {'id': 'x', 'percent': None}], now)
+        self.assertEqual([at for at, _ in rows], [now - 3 * 86400, now - 3 * 86400 + 3600, now - 900, now])
+        self.assertEqual(rows[-1][1], {'w': 2})
+        self.assertEqual(len(self.app.limits_so_far([{'id': 'w', 'percent': 3}], now + 60)), 4)    # Too soon for another row.
+
+
+class Past(Base):
+    def test_minutes_become_five(self):
+        rows = [{'time': 600, 'cpu': .2, 'memused': 1, 'memtotal': 4, 'netin': 10, 'netout': 0},
+                {'time': 660, 'cpu': .4, 'mem': 3, 'maxmem': 4, 'netin': 30},
+                {'time': 900}, {'cpu': 1}]
+        self.assertEqual(self.app.thinned(rows), [[600, .3, .5, 20, 0], [900, None, None, None, None]])
+
+    def test_each_machine_that_is_on(self):
+        self.app.KITCHEN.write_text('{}')
+        self.app.secret = lambda: TOKEN
+        rows = [{'type': 'node', 'node': 'kitchen', 'status': 'online'}, {'type': 'qemu', 'vmid': 100, 'name': 'stove', 'node': 'kitchen', 'status': 'running'},
+                {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'node': 'kitchen', 'status': 'stopped'}]
+        self.app.ask = lambda about, token, path: rows if path == 'cluster/resources' else [{'time': 600, 'cpu': 1}]
+        self.assertEqual([one['name'] for one in self.app.trends()['machines']], ['kitchen', 'stove'])
+        self.app.ask = mock.Mock(side_effect=OSError)
+        with self.assertRaises(self.app.Stop):
+            self.app.trends()
+        self.app.KITCHEN.unlink()
+        self.assertEqual(self.app.trends(), {'machines': []})
+
+    def test_disks_inside_a_vm(self):
+        found = [{'name': 'sda1', 'mountpoint': '/var/lib/x', 'type': 'ext4', 'used-bytes': 9, 'total-bytes': 10 ** 10},
+                 {'name': 'sda1', 'mountpoint': '/', 'type': 'ext4', 'used-bytes': 9, 'total-bytes': 10 ** 10},
+                 {'name': 'sdb1', 'mountpoint': '/home', 'type': 'ext4', 'used-bytes': 1, 'total-bytes': 10 ** 11},
+                 {'name': 'sda15', 'mountpoint': '/boot/efi', 'type': 'vfat', 'used-bytes': 1, 'total-bytes': 10 ** 8},
+                 {'name': 'loop0', 'mountpoint': '/snap/x', 'type': 'squashfs', 'used-bytes': 10 ** 10, 'total-bytes': 10 ** 10}]
+        self.app.ask = lambda *_: {'result': found}
+        self.assertEqual(self.app.volumes({}, TOKEN, 'kitchen', 100), [{'at': '/home', 'disk': [1, 10 ** 11]}, {'at': '/', 'disk': [9, 10 ** 10]}])
+        self.app.ask = mock.Mock(side_effect=self.app.Stop('no guest agent'))
+        self.assertEqual(self.app.volumes({}, TOKEN, 'kitchen', 100), [])
 
 
 class Merging(Base):

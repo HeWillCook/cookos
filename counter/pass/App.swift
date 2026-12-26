@@ -19,17 +19,34 @@ struct PassView: View {
                     ScrollView {
                         VStack(spacing: 4) {
                             if !model.running.isEmpty || !model.waiting.isEmpty { NowPlate(width: width) }
-                            if width >= 760 {
-                                HStack(spacing: 4) { NeedsPlate().id(Place.needs); AgentsPlate().id(Place.agents) }.fixedSize(horizontal: false, vertical: true)
+                            // Wide, what is looked at most is in two columns, each as tall as what is in it.
+                            if width >= 900 {
+                                let left = ((width - 20) * 0.43).rounded()
+                                HStack(alignment: .top, spacing: 4) {
+                                    VStack(spacing: 4) {
+                                        NeedsPlate().fixedSize(horizontal: false, vertical: true).id(Place.needs)
+                                        SousPlate(width: left).id(Place.sous)
+                                        TailnetPlate(width: left).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
+                                    }
+                                    .frame(width: left)
+                                    VStack(spacing: 4) {
+                                        AgentsPlate().fixedSize(horizontal: false, vertical: true).id(Place.agents)
+                                        WorkPlate(width: width - 20 - left)
+                                    }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
                             } else {
                                 NeedsPlate().fixedSize(horizontal: false, vertical: true).id(Place.needs)
                                 AgentsPlate().fixedSize(horizontal: false, vertical: true).id(Place.agents)
+                                WorkPlate(width: width).fixedSize(horizontal: false, vertical: true)
                             }
                             GrillPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.grill)
                             KitchenPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.kitchen)
                             CounterPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.counter)
-                            TailnetPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
-                            SousPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.sous)
+                            if width < 900 {
+                                TailnetPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.tailnet)
+                                SousPlate(width: width).fixedSize(horizontal: false, vertical: true).id(Place.sous)
+                            }
                         }
                         .padding(.horizontal, 8).padding(.bottom, 6)
                         .background { GeometryReader { rack in Color.clear.onAppear { Self.tall = rack.size.height }.onChange(of: rack.size.height) { Self.tall = $1 } } }
@@ -185,7 +202,7 @@ enum Entry {
         }
     }
 
-    /// Draw the window from saved `cook pass --json` output: ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [agents|a job's id|Grill or another part to go to]
+    /// Draw the window from saved `cook pass --json` output: ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [agents|agents=words|agents@stove|a job's id|Grill or another part to go to]
     @MainActor private static func picture(_ from: String, _ to: String, width: Double, height: Double?) {
         let model = PassModel.shared
         do {
@@ -201,7 +218,9 @@ enum Entry {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.jump = place }
                 return write(NSHostingView(rootView: PassView().environmentObject(model)), CGSize(width: width, height: height ?? 800), to, scale: 2)
             }
-            let what = name == "agents" ? Open.agents : (model.jobs?.contains { $0.id == name } == true ? .job(name) : .agent(name))
+            if name.hasPrefix("agents=") { model.find = String(name.dropFirst(7)) }
+            if name.hasPrefix("agents@") { model.host = String(name.dropFirst(7)) }
+            let what = name.hasPrefix("agents") ? Open.agents : (model.jobs?.contains { $0.id == name } == true ? .job(name) : .agent(name))
             write(NSHostingView(rootView: Front(what: what, room: CGSize(width: width, height: height ?? 600)).environmentObject(model).preferredColorScheme(.dark)), CGSize(width: width, height: height ?? 600), to, scale: 2)
             return
         }

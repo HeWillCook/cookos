@@ -28,44 +28,106 @@ struct Sheet<Content: View, Side: View>: View {
     }
 }
 
-/// What every agent is doing, asks or finished. T3 Code cannot be told to open one thread, so the title can be copied for its search.
+/// What every agent is doing, asks or finished, and every thread there ever was. T3 Code cannot be told to open one thread, so the title can be copied for its search.
 struct AllAgents: View {
     @EnvironmentObject var model: PassModel
     let room: CGSize
     var only: String?
+    /// How many of the older threads to list.
+    @State private var most = 40
 
     var body: some View {
-        let working = model.agents?.working ?? [], unread = model.agents?.unread ?? [], recent = (model.agents?.recent ?? []).filter { one in !unread.contains { $0.id == one.id } }
-        let one = only.flatMap { id in model.agents?.every.first { $0.id == id } }
-        Sheet(title: one?.title ?? (only == nil ? "Agents" : "That agent is not listed any more"), size: CGSize(width: min(one == nil ? 660 : 700, room.width), height: min(560, room.height)), sign: one.map { .maker($0.maker) } ?? Place.agents.sign) {
+        // The list of all threads only has the basics, so one that is listed with more goes first.
+        let one = only.flatMap { id in model.all?.every.first { $0.id == id } ?? model.index.first { $0.id == id } }
+        Sheet(title: one?.title ?? (only == nil ? "Agents" : "That agent is not listed any more"), size: CGSize(width: min(one == nil ? 780 : 700, room.width), height: min(only == nil ? 720 : 560, room.height)), sign: one.map { .maker($0.maker) } ?? Place.agents.sign) {
             if let one { Text(Self.state(one)).font(Face.strong).foregroundStyle(Self.color(one)).fixedSize() }
         } content: {
+            if only == nil { search }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let one { whole(one) } else {
-                        if working.isEmpty { Note(text: model.agents?.working == nil ? "T3 Code did not answer." : "No agent is working.").padding(12) }
-                        ForEach(working) { row($0) }
-                        let owed = model.owed, answered = model.left.filter(\.answered)
-                        if !owed.isEmpty { head("Left for you") }
-                        ForEach(owed) { Todo(one: $0, from: true) }
-                        if !answered.isEmpty { head("Left for you, but you wrote there since") }
-                        ForEach(answered) { Todo(one: $0, from: true) }
-                        if !unread.isEmpty { head("Finished, not opened yet") }
-                        ForEach(unread) { row($0) }
-                        if !recent.isEmpty { head("Finished lately") }
-                        ForEach(recent) { row($0) }
-                    }
-                }
+                if let one { whole(one).frame(maxWidth: .infinity, alignment: .leading) } else { list }
             }
             .glass()
             HStack(spacing: 18) {
+                if only != nil { Button("All agents") { model.open = .agents }.buttonStyle(KeyStyle()) }
                 Button("Open T3 Code") { Pass.agents() }.buttonStyle(KeyStyle())
                 if let one {
                     CopyButton(title: "Copy title", text: one.title)
-                    Note(text: "T3 Code opens where you left it. Search for the title there.")
+                    Note(text: "Search for the title in T3 Code\(one.machine.map { ", on \(Say.machine($0))" } ?? "").")
+                } else {
+                    Note(text: (model.missing.map { "\($0.why). " }.joined()) + "The Grill's threads are not here: its cook account cannot read your files.")
                 }
             }
         }
+    }
+
+    private var search: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Ink.soft)
+                TextField("Search every thread by title, project, model or group", text: $model.find).textFieldStyle(.plain).foregroundStyle(Ink.ink)
+                if !model.find.isEmpty { Button("Clear") { model.find = "" }.buttonStyle(LinkStyle()) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .glass()
+            HStack(spacing: 0) {
+                chip("All", model.host == nil) { model.host = nil }
+                chip("Counter", model.host == "") { model.host = "" }
+                ForEach(PassModel.machines, id: \.self) { name in chip(Say.machine(name), model.host == name) { model.host = name } }
+            }
+            .glass()
+        }
+    }
+
+    private func chip(_ name: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(name).font(Face.smallStrong).foregroundStyle(on ? Ink.ink : Ink.soft).padding(.horizontal, 10).padding(.vertical, 7)
+                .background(on ? Ink.calm.opacity(0.28) : .clear)
+        }
+        .buttonStyle(RowStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func here(_ machine: String?) -> Bool { model.host == nil || model.host == machine ?? "" }
+
+    /// Every word must be somewhere in what is known about it.
+    private func matches(_ thread: Agents.Thread, _ words: [Substring]) -> Bool {
+        let about = [thread.title, thread.project, thread.model, thread.group?.name ?? "", Say.host(thread.machine), thread.state ?? Say.finish(thread), thread.archived == true ? "archived" : ""].joined(separator: " ")
+        return words.allSatisfy { about.localizedCaseInsensitiveContains($0) }
+    }
+
+    @ViewBuilder private var list: some View {
+        let words = model.find.split(separator: " ")
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if !words.isEmpty {
+                let found = model.index.filter { here($0.machine) && matches($0, words) }
+                head(found.isEmpty ? "No thread matches" : found.count == 1 ? "1 thread" : "\(found.count) threads")
+                some(found)
+            } else {
+                let all = model.all, working = (all?.working ?? []).filter { here($0.machine) }, unread = (all?.unread ?? []).filter { here($0.machine) }
+                let recent = (all?.recent ?? []).filter { one in here(one.machine) && !unread.contains { $0.id == one.id } }
+                let owed = model.owed.filter { here($0.machine) }, answered = model.left.filter { $0.answered && here($0.machine) }
+                if working.isEmpty { Note(text: all?.working == nil ? "T3 Code did not answer." : "No agent is working.").padding(12) }
+                ForEach(working) { row($0) }
+                if !owed.isEmpty { head("Left for you") }
+                ForEach(owed) { Todo(one: $0, from: true) }
+                if !answered.isEmpty { head("Left for you, but you wrote there since") }
+                ForEach(answered) { Todo(one: $0, from: true) }
+                if !unread.isEmpty { head("Finished, not opened yet") }
+                ForEach(unread) { row($0) }
+                if !recent.isEmpty { head("Finished lately") }
+                ForEach(recent) { row($0) }
+                let shown = Set((working + unread + recent).map(\.id)), rest = model.index.filter { here($0.machine) && !shown.contains($0.id) }
+                if !rest.isEmpty {
+                    head("Every other thread, \(rest.count)")
+                    some(rest)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func some(_ threads: [Agents.Thread]) -> some View {
+        ForEach(threads.prefix(most)) { row($0) }
+        if threads.count > most { Button("Show more, \(threads.count - most) left") { most += 100 }.buttonStyle(LinkStyle()).padding(12) }
     }
 
     static func state(_ thread: Agents.Thread) -> String {
@@ -74,11 +136,12 @@ struct AllAgents: View {
         case "running": return Say.agent(thread)
         case "waiting": return "Waiting"
         case "starting": return "Starting"
-        default: return "\(thread.failed ? "Stopped with an error" : "Finished") \(Say.when(thread.at))"
+        case "queued": return "Queued"
+        default: return "\(Say.finish(thread)) \(Say.when(thread.at))" + (thread.archived == true ? ", archived" : "")
         }
     }
 
-    static func color(_ thread: Agents.Thread) -> Color { thread.asks ? Ink.look : thread.failed ? Ink.fail : thread.state == nil ? Ink.good : Ink.work }
+    static func color(_ thread: Agents.Thread) -> Color { thread.asks ? Ink.look : thread.failed ? Ink.fail : thread.state != nil ? Ink.work : thread.end?.isEmpty == false ? Ink.soft : Ink.good }
 
     private func head(_ text: String) -> some View { Text(text).font(Face.card).foregroundStyle(Ink.ink).padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 2) }
 
@@ -92,12 +155,15 @@ struct AllAgents: View {
                     Text(thread.title).font(Face.strong).foregroundStyle(Ink.ink)
                     if let group = thread.group { Glyph(sign: .group(group), size: 13) }
                     Spacer(minLength: 8)
-                    Text(Self.state(thread)).font(Face.small).foregroundStyle(thread.asks ? Ink.look : thread.failed ? Ink.fail : Ink.soft)
+                    Host(machine: thread.machine)
+                    Text(Self.state(thread)).font(Face.small).foregroundStyle(thread.asks ? Ink.look : thread.failed ? Ink.fail : Ink.soft).layoutPriority(1)
                 }
                 .lineLimit(1)
                 let on = thread.state == "waiting" ? thread.on.flatMap { $0.isEmpty ? nil : "Waits on: \($0)" } : nil
                 if let words = [thread.question, thread.why, on, thread.said].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
                     Text(words).foregroundStyle(thread.asks ? Ink.look : thread.failed ? Ink.fail : Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
+                } else {
+                    Text([thread.model, thread.project == "No project" ? "" : thread.project, thread.helper ? "a helper" : ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1)
                 }
                 if let act = [thread.step, thread.act].compactMap({ $0 }).first(where: { !$0.isEmpty }) { Text(act).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).truncationMode(.middle) }
               }
@@ -113,7 +179,7 @@ struct AllAgents: View {
     private func whole(_ thread: Agents.Thread) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let question = thread.question, !question.isEmpty { part("It asks you", question, Ink.look) }
-            let left = (model.agents?.owed ?? []).filter { $0.thread == thread.id }
+            let left = (model.all?.owed ?? []).filter { $0.thread == thread.id }
             if !left.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(left.contains(where: \.answered) ? "Left for you, but you wrote there since" : "Left for you").font(Face.smallStrong).foregroundStyle(Ink.soft)
@@ -126,6 +192,7 @@ struct AllAgents: View {
             if let step = thread.step, !step.isEmpty { part("Where it is in its plan", step) }
             if thread.state != nil, let act = thread.act, !act.isEmpty { part("Newest action" + (thread.act_at.map { ", \(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? ""), act) }
             if let said = thread.whole, !said.isEmpty { part(thread.state == nil ? "How it ended" : "What it said last", said, markdown: true) }
+            if thread.whole == nil { Note(text: "It is not among the threads of the last two days, so only its name and state are kept here.") }
             let jobs = model.jobs?.filter { $0.thread == thread.id } ?? []
             if !jobs.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -134,8 +201,10 @@ struct AllAgents: View {
                 }
             }
             HStack(spacing: 12) {
+              Host(machine: thread.machine)
               Belongs(group: thread.group)
               Text([thread.model, thread.place == thread.group?.name ? "" : thread.place, thread.parent.map { "helps \($0)" } ?? "", thread.state == nil ? "" : "asked \(Say.when(thread.at))"].filter { !$0.isEmpty }.joined(separator: ", ")).font(Face.small).foregroundStyle(Ink.soft)
+              if let context = thread.context, thread.state != nil { Fill(context: context) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -63,19 +63,17 @@ struct Lead: View {
     let tall: Bool
     /// How wide the picture is when it is beside the words.
     let look: CGFloat
-    /// There is room for the end of its log.
-    var log = false
 
     var body: some View {
         Button { model.open = .job(job.id) } label: {
             let layout = tall ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 Look(job: job)
-                    .frame(width: tall ? nil : look).frame(minHeight: 160, maxHeight: tall ? 220 : .infinity)
+                    .frame(width: tall ? nil : look).frame(minHeight: tall ? 110 : 0, maxHeight: tall ? 150 : .infinity)
                     .overlay(alignment: .bottomLeading) { Caption(job: job) }
                     .overlay(alignment: tall ? .bottom : .trailing) { Rectangle().fill(Ink.line).frame(width: tall ? nil : 1, height: tall ? 1 : nil) }
-                words.padding(.horizontal, 16).padding(.vertical, 9)
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: tall ? 160 : 157, maxHeight: .infinity, alignment: .topLeading)
+                words.padding(.horizontal, 12).padding(.vertical, 6)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .modifier(Card())
         }
@@ -89,19 +87,19 @@ struct Lead: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Key(sign: .kind(job), size: 24).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }.padding(.trailing, 3)
+                Key(sign: .kind(job), size: 20).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }.padding(.trailing, 3)
                 Text(job.name).font(Face.card).foregroundStyle(Ink.ink).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
                 Leads()
             }
-            Text("\(Say.program(job)) on the Grill, started \(Say.moment(job.ran ?? job.started))").foregroundStyle(Ink.soft).minimumScaleFactor(0.85).padding(.top, 4)
+            Text("\(Say.program(job)) on the Grill, started \(Say.moment(job.ran ?? job.started))").foregroundStyle(Ink.soft).minimumScaleFactor(0.85).padding(.top, 2)
             let into = job.into.map { "Saves to \($0)" }
             ViewThatFits(in: .horizontal) {
                 if let into, job.by != nil { HStack(spacing: 5) { Text("\(into),"); Sender(job: job, lead: "sent by") } }
                 VStack(alignment: .leading, spacing: 2) { if let into { Text(into) }; Sender(job: job).minimumScaleFactor(0.85) }
             }
-            .foregroundStyle(Ink.soft).padding(.top, 2)
+            .foregroundStyle(Ink.soft)
             // How far it is stays near its name, also when the card is tall.
-            Spacer(minLength: 8).frame(maxHeight: 30)
+            Spacer(minLength: 4).frame(maxHeight: 10)
             HStack(alignment: .bottom) {
                 if job.stage == "running", let part = job.fraction {
                     Text(Say.done(part)).font(Face.big).foregroundStyle(model.doubt(job) == nil ? Ink.work : Ink.soft)
@@ -111,20 +109,16 @@ struct Lead: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 1) { finish }
             }
-            Progress(job: job).frame(height: 14).padding(.top, 10)
+            Progress(job: job).frame(height: 10).padding(.top, 4)
             HStack {
                 Text(job.stage == "running" ? Say.label(job) : "").foregroundStyle(Ink.ink)
                 Spacer(minLength: 8)
                 Text(job.detail ?? "").foregroundStyle(Ink.soft)
             }
-            .padding(.top, 8)
-            if log, job.preview?.isEmpty == false || job.curve != nil {
-                Text("What it printed last").font(Face.small).foregroundStyle(Ink.soft).padding(.top, 14).padding(.bottom, 4)
-                Lines(job: job).frame(maxHeight: .infinity).glass()
-            } else if !tall, let last = job.last, !last.isEmpty {
-                Spacer(minLength: 8)
-                Text("Printed last").font(Face.small).foregroundStyle(Ink.soft)
-                Text(last).font(Face.code).foregroundStyle(Ink.soft).lineLimit(2).padding(.top, 2)
+            .padding(.top, 3)
+            if !tall, let last = job.last, !last.isEmpty {
+                Spacer(minLength: 3)
+                Text(last).font(Face.code).foregroundStyle(Ink.soft).help("What it printed last")
             }
         }
         .font(Face.text)
