@@ -1613,7 +1613,7 @@ def view(url):
 
 
 def usage():
-    """A month of AI use from every command-line tool, as usage-dash counted it: by model, by project, and when a limit was hit."""
+    """A month of AI use from every command-line tool, here and on the Oven, as usage-dash counted it: by machine, model and project, and when a limit was hit."""
     try:
         with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard?range=30d', timeout=15) as reply:
             said = json.load(reply)
@@ -1623,6 +1623,9 @@ def usage():
                 'unpriced': total.get('unpriced') or 0, 'events': total.get('events') or 0,
                 'models': [{'name': row['model'], 'provider': row['provider'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['models'], 10)],
                 'projects': [{'name': row['project'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['projects'], 8)],
+                # A usage-dash from before it read other machines says nothing about them.
+                'machines': [{'name': row['name'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0, 'silent': row.get('state') != 'ok',
+                              'seen': row['seenAt'] / 1000 if row.get('seenAt') else None} for row in said.get('machines') or []],
                 'hits': [{'id': row['id'], 'provider': row['provider'], 'at': row['timestamp'] / 1000, 'message': row.get('message') or '',
                           'resets': row['resetsAt'] / 1000 if row.get('resetsAt') else None}
                          for row in sorted(said.get('limits') or [], key=lambda row: -row['timestamp'])[:8]]}

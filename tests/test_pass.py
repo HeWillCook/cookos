@@ -1329,12 +1329,14 @@ class Reading(Base):
         model = lambda name, tokens: {'model': name, 'provider': 'claude', 'tokens': tokens, 'cost': 1}
         said = {'totals': {'tokens': 10, 'cacheRead': 4, 'cost': 2.5, 'unpriced': 1, 'events': 3}, 'models': [model('small', 1), model('big', 9)],
                 'projects': [{'project': 'x', 'tokens': 10, 'cost': None}],
+                'machines': [{'name': 'Counter', 'tokens': 8, 'cost': 2, 'state': 'ok', 'seenAt': 9000}, {'name': 'Oven', 'tokens': 2, 'cost': 0, 'state': 'silent', 'seenAt': None}],
                 'limits': [{'id': 'a', 'provider': 'codex', 'timestamp': 1000, 'message': 'Weekly limit reached', 'resetsAt': 5000},
                            {'id': 'b', 'provider': 'claude', 'timestamp': 2000, 'message': 'Limit', 'resetsAt': None}]}
         with mock.patch.object(self.app.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(said).encode())):
             out = self.app.usage()
         self.assertEqual((out['state'], out['tokens'], out['cached'], out['models'][0]['name'], out['projects'][0]['cost']), ('on', 10, 4, 'big', 0))
         self.assertEqual([(hit['id'], hit['at'], hit['resets']) for hit in out['hits']], [('b', 2.0, None), ('a', 1.0, 5.0)])
+        self.assertEqual([(one['name'], one['silent'], one['seen']) for one in out['machines']], [('Counter', False, 9.0), ('Oven', True, None)])
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
         self.assertIn('is not running', self.app.usage()['note'])
 

@@ -797,7 +797,10 @@ struct SousPage: View {
             layout {
                 used("By model", "\(Say.tokens(usage.tokens ?? 0)) tokens in 30 days, \(cached)", Sign(symbol: "brain", color: Brand.violet), usage.models ?? [], cut: 1)
                 used("By project", "30 days", Sign(symbol: "folder", color: Brand.cobalt), usage.projects ?? [], cut: 3)
-                hits(usage.hits ?? [])
+                VStack(spacing: 4) {
+                    if let machines = usage.machines, machines.count > 1 { ran(on: machines, of: usage.tokens ?? 0) }
+                    hits(usage.hits ?? [])
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -831,6 +834,27 @@ struct SousPage: View {
                 .font(Face.small).lineLimit(1)
                 .accessibilityElement(children: .combine)
                 if row.provider == nil { Bar(part: row.tokens / peak, color: Ink.calm, height: 4) }
+            }
+        }
+    }
+
+    /// Which machine the agents ran on. One that has stopped answering keeps what it had, and says so.
+    private func ran(on machines: [Usage.Machine], of all: Double) -> some View {
+        panel("By machine", "30 days", Sign(symbol: "server.rack", color: Brand.violet), cut: 5) {
+            ForEach(machines) { machine in
+                HStack(spacing: 6) {
+                    Text(machine.name).foregroundStyle(Ink.ink)
+                    Spacer(minLength: 6)
+                    if all > 0 { Text(Say.percent(machine.tokens / all)).foregroundStyle(Ink.soft) }
+                    Text(Say.tokens(machine.tokens)).font(Face.smallStrong).foregroundStyle(Ink.ink).frame(width: 46, alignment: .trailing)
+                }
+                .font(Face.small).lineLimit(1)
+                .accessibilityElement(children: .combine)
+                Bar(part: all > 0 ? machine.tokens / all : 0, color: Ink.calm, height: 4)
+                if machine.silent {
+                    Text(machine.seen.map { "Not answering. Counted up to \(Say.moment($0))" } ?? "Not read yet")
+                        .font(Face.small).foregroundStyle(Ink.look).lineLimit(2)
+                }
             }
         }
     }

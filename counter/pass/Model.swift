@@ -233,10 +233,12 @@ struct Space: Decodable {
 struct Usage: Decodable {
     struct Used: Decodable, Identifiable { let name: String; var provider: String?; let tokens, cost: Double; var id: String { name + (provider ?? "") } }
     struct Hit: Decodable, Identifiable { let id, provider, message: String; let at: Double; var resets: Double? }
+    struct Machine: Decodable, Identifiable { let name: String; let tokens, cost: Double; let silent: Bool; var seen: Double?; var id: String { name } }
     let state: String
     var note: String?
     var tokens, cached, cost, unpriced, events: Double?
     var models, projects: [Used]?
+    var machines: [Machine]?
     var hits: [Hit]?
 }
 
