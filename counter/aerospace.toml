@@ -94,7 +94,11 @@ if.app-id = 'com.apple.Notes'
 check-further-callbacks = true
 run = 'move-node-to-workspace 4'
 
-# 5 · School
+# 5 · School and The Pass
+[[on-window-detected]]
+if.app-id = 'local.cookos.ThePass'
+check-further-callbacks = true
+run = 'move-node-to-workspace 5'
 [[on-window-detected]]
 if.app-id = 'com.apple.iWork.Pages'
 check-further-callbacks = true

@@ -89,7 +89,7 @@ New windows get a home when AeroSpace detects them. Move any individual window t
 | 2 | Web | Zen, Chrome |
 | 3 | Terminal | Ghostty, Terminal |
 | 4 | Knowledge | Obsidian, Notes |
-| 5 | School | Pages, Numbers, Excel |
+| 5 | School | The Pass, Pages, Numbers, Excel |
 | 6 | Communication | Mail, Outlook, Calendar, Messages, Slack, Zoom |
 | 7 | Research | ChatGPT |
 | 8 | Media | Spotify, Music, Steam |
