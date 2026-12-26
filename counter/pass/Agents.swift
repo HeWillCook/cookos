@@ -81,7 +81,7 @@ struct WorkingPlate: View {
     @EnvironmentObject var model: PassModel
 
     var body: some View {
-        let all = model.all, working = all?.working ?? [], recent = (all?.recent ?? []).prefix(working.count > 5 ? 5 : 8), old = model.stale("agents")
+        let all = model.all, working = all?.working ?? [], old = model.stale("agents")
         Plate(cut: 3, lit: model.light(on: .agents)) {
             VStack(alignment: .leading, spacing: 6) {
                 Title(text: "Working now", note: working.isEmpty ? "" : model.light(.agents).say, sign: Place.agents.sign) {
@@ -97,11 +97,6 @@ struct WorkingPlate: View {
                         ThreadRow(thread: thread)
                         if thread.id != working.last?.id { Rule() }
                     }
-                    if !recent.isEmpty {
-                        if !working.isEmpty { Rule().padding(.top, 2) }
-                        Heading(text: "Finished lately")
-                        ForEach(recent) { ThreadRow(thread: $0) }
-                    }
                 }
                 .padding(.bottom, 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).glass()
@@ -112,6 +107,25 @@ struct WorkingPlate: View {
 
     private func say(_ text: String, _ color: Color) -> some View {
         Text(text).font(Face.small).foregroundStyle(color).padding(.horizontal, 10).padding(.vertical, 4)
+    }
+}
+
+/// The newest threads that are done. The home page puts it under whichever of its columns is shorter.
+struct FinishedPlate: View {
+    @EnvironmentObject var model: PassModel
+
+    var body: some View {
+        let recent = (model.all?.recent ?? []).prefix(8)
+        if !recent.isEmpty {
+            Plate(cut: 4, lit: model.light(on: .agents)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Title(text: "Finished lately", note: "", sign: Place.agents.sign) { EmptyView() }
+                    VStack(spacing: 0) { ForEach(recent) { ThreadRow(thread: $0) } }
+                        .padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .topLeading).glass()
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+        }
     }
 }
 
@@ -143,6 +157,8 @@ struct AgentsPage: View {
             }
             .padding(.horizontal, 8).padding(.bottom, 6)
         }
+        // Whichever shows at first stays, however the threads change places later.
+        .onChange(of: shown?.id, initial: true) { if model.picked == nil { model.picked = $1 } }
     }
 
     /// The thread shown beside the list: the one picked, or the first that works, or the newest that finished.

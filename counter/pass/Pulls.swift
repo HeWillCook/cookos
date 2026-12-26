@@ -45,6 +45,8 @@ struct PullsPage: View {
             }
         }
         .padding(.horizontal, 8).padding(.bottom, 6)
+        // Whichever shows at first stays, however the list is sorted later.
+        .onChange(of: shown, initial: true) { if model.reading == nil { model.reading = $1 } }
     }
 
     private func list(_ shown: String?) -> some View {
@@ -73,7 +75,7 @@ struct PullsPage: View {
 
     private func row(_ pull: Sous.Pull, _ shown: String?, merged: Bool = false) -> some View {
         let here = pull.url == shown, gone = merged || model.mergedHere.contains(pull.url)
-        let state = gone ? "Merged \(pull.closed > 0 ? Say.when(pull.closed) : "")" : model.unmerged[pull.url] != nil ? "Not merged" : pull.needs?.isEmpty == false ? pull.needs! : pull.state ?? "Open"
+        let state = gone ? pull.closed > 0 ? "Merged \(Say.when(pull.closed))" : "Merged" : model.unmerged[pull.url] != nil ? "Not merged" : pull.needs?.isEmpty == false ? pull.needs! : pull.state ?? "Open"
         let color = gone ? Ink.soft : model.unmerged[pull.url] != nil || pull.needs?.isEmpty == false ? Ink.fail : pull.yours ? Ink.calm : Ink.soft
         return Button { model.show(.pull(pull.url)) } label: {
             HStack(alignment: .top, spacing: 8) {
@@ -197,6 +199,7 @@ struct PullView: View {
                     }
                     Button("Open on GitHub") { visit(url) }.buttonStyle(LinkStyle())
                 }
+                .padding(.trailing, 6)         // Clear of the screw in the corner.
             }
             if let review {
                 HStack(spacing: 10) {

@@ -484,7 +484,7 @@ class Kitchen(Base):
                 good = self.headers['Authorization'] == f'PVEAPIToken=pass@pve!counter={TOKEN}'
                 path = self.path.split('/api2/json/')[1]
                 data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks,
-                        'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1, 'storage': 'freezer', 'next-run': 900, 'prune-backups': {'keep-daily': '7', 'keep-weekly': '4'}},
+                        'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1, 'storage': 'freezer', 'next-run': 900, 'prune-backups': {'keep-weekly': '4', 'keep-daily': '7'}},
                                            {'vmid': '101', 'schedule': '02:00', 'enabled': 1, 'next-run': 500, 'prune-backups': 'keep-weekly=4,keep-last=0'}],
                         'nodes/kitchen/status': {'cpuinfo': {'model': 'A Ryzen'}, 'pveversion': 'pve-manager/9.3.1/abc'},
                         'nodes/kitchen/disks/list': [{'devpath': '/dev/nvme0n1', 'model': 'Fast_One', 'size': 1000, 'health': 'PASSED', 'wearout': 97, 'type': 'nvme'},

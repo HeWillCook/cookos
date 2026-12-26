@@ -113,14 +113,53 @@ struct GrillPage: View {
                     Spacer(minLength: 0)
                 }
                 .lineLimit(1)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                    ForEach(over) { job in
-                        Button { model.show(.job(job.id)) } label: { JobRow(job: job, tall: true).padding(5).frame(height: 132) }
-                            .buttonStyle(RowStyle()).slot().help("\(job.name). \(Say.ending(job)), \(Say.files(job))")
+                // The newest that left a picture, large: beside the list when only a few did, or in rows above it.
+                let pictured = Array(over.filter { $0.preview?.isEmpty == false }.prefix(columns))
+                if pictured.count <= 3, width >= 1100 {
+                    HStack(alignment: .top, spacing: 6) {
+                        if !pictured.isEmpty { VStack(spacing: 6) { ForEach(pictured) { tile($0) } }.frame(width: 220) }
+                        list(over)
                     }
+                } else {
+                    if !pictured.isEmpty {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) { ForEach(pictured) { tile($0) } }
+                    }
+                    list(over)
                 }
             }
         }
+    }
+
+    private func tile(_ job: Job) -> some View {
+        Button { model.show(.job(job.id)) } label: { JobRow(job: job, tall: true).padding(5).frame(height: 132) }
+            .buttonStyle(RowStyle()).slot().help("\(job.name). \(Say.ending(job)), \(Say.files(job))")
+    }
+
+    private func list(_ over: [Job]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(over) { job in
+                Button { model.show(.job(job.id)) } label: { line(job) }.buttonStyle(RowStyle())
+                if job.id != over.last?.id { Rectangle().fill(Ink.line).frame(height: 1) }
+            }
+        }
+        .glass()
+    }
+
+    /// One finished job: what it was, what came of it, who sent it, when and how long it took.
+    private func line(_ job: Job) -> some View {
+        let result = job.bad ? Say.ending(job) : job.stage == "stopped" ? "Stopped" : job.fate.map { "\(Say.files(job)), \($0)" } ?? Say.files(job)
+        return HStack(spacing: 10) {
+            Glyph(sign: .kind(job), size: 14).frame(width: 18)
+            Text(job.name).font(Face.strong).foregroundStyle(Ink.ink).frame(maxWidth: .infinity, alignment: .leading)
+            Text(result).foregroundStyle(job.bad ? Ink.fail : job.fate != nil ? Ink.look : Ink.soft).frame(maxWidth: .infinity, alignment: .leading)
+            if width >= 900 { Sender(job: job, lead: "").foregroundStyle(Ink.soft).frame(maxWidth: .infinity, alignment: .leading) }
+            Text(Say.moment(job.ended ?? job.started)).foregroundStyle(Ink.soft).frame(width: 64, alignment: .trailing)
+            Text(Say.took(job)).foregroundStyle(Ink.ink).frame(width: 86, alignment: .trailing)
+        }
+        .font(Face.small).lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .help("\(job.name)\n\(result)")
+        .accessibilityElement(children: .combine)
     }
 
     private var graphs: some View {
@@ -248,9 +287,6 @@ struct KitchenPlate: View {
                     if let node {
                         Meter(name: "CPU", value: Say.percent(node.cpu), part: node.cpu, sign: Measure.cpu)
                         Meter(name: "Memory", value: Say.memory(node.memory), part: share(node.memory), warn: 0.95, sign: Measure.memory)
-                    }
-                    ForEach(kitchen?.stores ?? [], id: \.name) { store in
-                        Meter(name: "\(store.name), \(Say.percent(share(store.disk))) used", value: Say.free(store.disk), part: share(store.disk), warn: PassModel.full, sign: Measure.disk)
                     }
                 }
                 .frame(width: width >= 860 ? min(280, width * 0.2) : nil)
@@ -759,7 +795,7 @@ struct SousPage: View {
                                 Text(Self.pace(limit)).foregroundStyle(limit.pace == nil ? Ink.soft : Ink.ink).fixedSize()
                                 Text(limit.out.map(Say.clock) ?? (limit.left == 0 ? "Used up" : limit.pace == nil ? "—" : "After reset"))
                                     .foregroundStyle(limit.out != nil || limit.left == 0 ? Ink.look : Ink.soft).fixedSize()
-                                if drawn { Spark(limit: limit).frame(maxWidth: .infinity).frame(height: 30) }
+                                if drawn { Spark(limit: limit).frame(width: max(120, width - 800), height: 30) }
                             }
                         }
                         // No room for the columns, so only the one that matters: this will not last.

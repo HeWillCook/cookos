@@ -916,7 +916,8 @@ def schedules(jobs, rows):
         kept = job.get('prune-backups')
         if isinstance(kept, str):
             kept = dict(part.split('=', 1) for part in kept.split(',') if '=' in part)
-        keeps = ', '.join(f'{count} {word.removeprefix("keep-")}' for word, count in (kept or {}).items() if str(count) not in ('0', ''))
+        order = ('last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly')            # Proxmox lists them in any order.
+        keeps = ', '.join(f'{kept[f"keep-{word}"]} {word}' for word in order if str((kept or {}).get(f'keep-{word}', 0)) not in ('0', ''))
         out.append({'id': str(job.get('id') or of), 'of': of, 'when': str(job.get('schedule') or ''), 'next': job.get('next-run'),
                     'to': job.get('storage') or '', 'keeps': keeps, 'on': bool(job.get('enabled', 1))})
     return sorted(out, key=lambda job: (not job['on'], job['next'] or 1e12))

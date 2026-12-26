@@ -852,7 +852,7 @@ final class PassModel: ObservableObject {
 
     static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
                         "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "t3os": "t3os's threads",
-                        "unsaved": "Unsaved work", "history": "The graphs' past"]
+                        "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
     var unknown: [String] {
@@ -1106,6 +1106,7 @@ final class PassModel: ObservableObject {
         guard let head = pull.head, !merging.contains(pull.url), !mergedHere.contains(pull.url) else { return }
         merging.insert(pull.url)
         unmerged[pull.url] = nil
+        if page == .pulls { reading = pull.url }        // It stays in view once it moves down the list.
         Task {
             let said = await Pass.run("cook-pass", ["merge", pull.url, head])
             merging.remove(pull.url)

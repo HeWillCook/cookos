@@ -44,11 +44,20 @@ struct HomePage: View {
             Plate(cut: 2) { VStack(spacing: 4) { ForEach(going) { MoveRow(move: $0) } }.padding(.horizontal, 18).padding(.vertical, 8) }
                 .fixedSize(horizontal: false, vertical: true)
         }
-        let layout = width >= 900 ? AnyLayout(HStackLayout(alignment: .top, spacing: 4)) : AnyLayout(VStackLayout(spacing: 4))
-        layout {
-            NeedsPlate().fixedSize(horizontal: false, vertical: true)
-            WorkingPlate().fixedSize(horizontal: false, vertical: true)
+        if width >= 900 {
+            // Finished threads fill in under the column with less in it, so neither side is left empty.
+            let under = model.matters.count <= model.all?.working?.count ?? 0
+            HStack(alignment: .top, spacing: 4) {
+                column { NeedsPlate(); if under { FinishedPlate() } }
+                column { WorkingPlate(); if !under { FinishedPlate() } }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            column { NeedsPlate(); WorkingPlate(); FinishedPlate() }
         }
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func column(@ViewBuilder _ plates: () -> some View) -> some View {
+        VStack(spacing: 4) { plates() }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
     }
 }
