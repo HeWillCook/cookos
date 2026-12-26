@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Create or clone a CookOS project or school course in the right place.
+
+Personal projects go in ~/Developer/<name> with a private GitHub repo and T3 Code registration.
+School courses go in ~/School/<term>/<course>/{work,code}, with class repos inside code/.
+"""
+import argparse, datetime, os, re, shutil, subprocess, sys
+from pathlib import Path
+
+ROOT = Path(os.path.realpath(__file__)).parent.parent
+STARTER_GITIGNORE = """.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+target/
+"""
+
+
+class Stop(Exception):
+    pass
+
+
+def home_dir():
+    return Path(os.path.realpath(Path.home()))
+
+
+def default_term(today=None):
+    today = today or datetime.date.today()
+    if today.month <= 5:
+        season = 'spring'
+    elif today.month <= 7:
+        season = 'summer'
+    else:
+        season = 'fall'
+    return f'{today.year}-{season}'
+
+
+def is_git_source(text):
+    if re.match(r'^(https?://|ssh://|git@)', text):
+        return True
+    if text.endswith('.git'):
+        return True
+    if re.match(r'^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$', text):
+        return True
+    return False
+
+
+def repo_name_from_source(source):
+    tail = source.rstrip('/').rsplit('/', 1)[-1]
+    if ':' in tail and '@' in source:
+        tail = tail.rsplit(':', 1)[-1].rsplit('/', 1)[-1]
+    if tail.endswith('.git'):
+        tail = tail[:-4]
+    return clean_name(tail, 'repository name')
+
+
+def clean_name(name, label='name'):
+    name = (name or '').strip()
+    if not name or '/' in name or '\\' in name or name in ('.', '..') or name.startswith('.'):
+        raise Stop(f'Invalid {label}: {name!r}')
+    if re.search(r'[\r\n\0]', name):
+        raise Stop(f'Invalid {label}: {name!r}')
+    return name
+
+
+def clean_term(term):
+    term = (term or '').strip()
+    if not re.match(r'^[0-9]{4}-(spring|summer|fall)$', term):
+        raise Stop(f'Term should look like 2027-spring, 2027-summer, or 2027-fall (got {term!r}).')
+    return term
+
+
+def run_step(cmd, cwd=None, check=True):
+    return subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+def init_git_repo(target, name):
+    target.mkdir(parents=True, exist_ok=False)
+    (target / '.gitignore').write_text(STARTER_GITIGNORE)
+    (target / 'README.md').write_text(f'# {name}\n')
+    for cmd in (
+        ['git', 'init', '-q', '-b', 'main'],
+        ['git', 'add', '.gitignore', 'README.md'],
+        ['git', 'commit', '-q', '-m', 'Initial commit'],
+    ):
+        res = run_step(cmd, cwd=target)
+        if res.returncode:
+            why = res.stderr.strip() or res.stdout.strip() or f'exit {res.returncode}'
+            raise Stop(f'Git setup failed: {why}')
+
+
+def create_github_repo(target, name, public=False):
+    gh = shutil.which('gh')
+    if not gh:
+        return False, 'gh CLI not installed — skipped GitHub'
+    vis = '--public' if public else '--private'
+    res = run_step([gh, 'repo', 'create', name, vis, '--source', str(target), '--remote', 'origin', '--push'])
+    if res.returncode:
+        why = (res.stderr.strip() or res.stdout.strip()).splitlines()
+        return False, f'GitHub skipped: {why[0] if why else res.returncode}'
+    kind = 'public' if public else 'private'
+    return True, f'Created {kind} GitHub repo {name}'
+
+
+def clone_repo(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise Stop(f'Already exists: {target}')
+    if re.match(r'^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$', source) and shutil.which('gh'):
+        cmd = [shutil.which('gh'), 'repo', 'clone', source, str(target)]
+    else:
+        url = f'https://github.com/{source}.git' if re.match(r'^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$', source) else source
+        cmd = ['git', 'clone', url, str(target)]
+    res = run_step(cmd)
+    if res.returncode:
+        why = res.stderr.strip() or res.stdout.strip() or f'exit {res.returncode}'
+        raise Stop(f'Could not clone {source}:\n{why}')
+
+
+def register_t3(target):
+    t3 = shutil.which('t3')
+    if not t3:
+        return False, 't3 CLI not installed'
+    res = run_step([t3, 'project', 'add', str(target)])
+    if res.returncode:
+        why = (res.stderr.strip() or res.stdout.strip()).splitlines()
+        return False, f'T3 Code skipped: {why[0] if why else res.returncode}'
+    return True, 'Added to T3 Code'
+
+
+def create_personal(name_or_url, visibility='private', add_t3=True, home=None, log=print):
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    if is_git_source(name_or_url):
+        name = repo_name_from_source(name_or_url)
+        target = home / 'Developer' / name
+        log(f'Cloning {name_or_url} into ~/Developer/{name}…')
+        clone_repo(name_or_url, target)
+        log(f'✓ Cloned ~/Developer/{name}')
+    else:
+        name = clean_name(name_or_url, 'project name')
+        target = home / 'Developer' / name
+        if target.exists():
+            raise Stop(f'Already exists: {target}')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        init_git_repo(target, name)
+        log(f'✓ Created ~/Developer/{name}')
+        if visibility != 'local':
+            ok, msg = create_github_repo(target, name, public=(visibility == 'public'))
+            log(f'{"✓" if ok else "•"} {msg}')
+    if add_t3:
+        ok, msg = register_t3(target)
+        if ok or 'not installed' not in msg:
+            log(f'{"✓" if ok else "•"} {msg}')
+    return target
+
+
+def create_school(course, repo=None, term=None, visibility='private', add_t3=True, home=None, log=print):
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    course = clean_name(course, 'course name')
+    term = clean_term(term or default_term())
+    course_dir = home / 'School' / term / course
+    (course_dir / 'work').mkdir(parents=True, exist_ok=True)
+    (course_dir / 'code').mkdir(parents=True, exist_ok=True)
+    if not repo:
+        log(f'✓ Ready ~/School/{term}/{course} (work/ + code/)')
+        return course_dir
+    if is_git_source(repo):
+        name = repo_name_from_source(repo)
+        target = course_dir / 'code' / name
+        log(f'Cloning {repo} into ~/School/{term}/{course}/code/{name}…')
+        clone_repo(repo, target)
+        log(f'✓ Cloned ~/School/{term}/{course}/code/{name}')
+    else:
+        name = clean_name(repo, 'repo name')
+        target = course_dir / 'code' / name
+        if target.exists():
+            raise Stop(f'Already exists: {target}')
+        init_git_repo(target, name)
+        log(f'✓ Created ~/School/{term}/{course}/code/{name}')
+        if visibility != 'local':
+            ok, msg = create_github_repo(target, name, public=(visibility == 'public'))
+            log(f'{"✓" if ok else "•"} {msg}')
+    if add_t3:
+        ok, msg = register_t3(target)
+        if ok or 'not installed' not in msg:
+            log(f'{"✓" if ok else "•"} {msg}')
+    return target
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog='cook new',
+        description='Create or clone a project in ~/Developer or a course/repo in ~/School.',
+    )
+    parser.add_argument('target', nargs='?', help='project name, owner/repo, Git URL, or class repo name')
+    parser.add_argument('--class', dest='course', metavar='COURSE', help='create a school class (or a repo inside it)')
+    parser.add_argument('--term', help=f'school term (default: {default_term()})')
+    vis = parser.add_mutually_exclusive_group()
+    vis.add_argument('--private', action='store_true', help='create a private GitHub repo (default)')
+    vis.add_argument('--public', action='store_true', help='create a public GitHub repo')
+    vis.add_argument('--local', action='store_true', help='keep local only, do not create a GitHub repo')
+    parser.add_argument('--no-t3', action='store_true', help='do not register in T3 Code')
+    parser.add_argument('--no-open', action='store_true', help='do not open a tmux session afterward')
+    args = parser.parse_args(argv)
+
+    if not args.course and not args.target:
+        parser.print_help(sys.stderr)
+        return 2
+
+    visibility = 'local' if args.local else ('public' if args.public else 'private')
+    try:
+        if args.course:
+            dest = create_school(args.course, repo=args.target, term=args.term,
+                                 visibility=visibility, add_t3=not args.no_t3)
+        else:
+            dest = create_personal(args.target, visibility=visibility, add_t3=not args.no_t3)
+    except Stop as error:
+        print(error, file=sys.stderr)
+        return 1
+
+    if not args.no_open:
+        os.execv(str(ROOT / 'bin/cook-project'), [str(ROOT / 'bin/cook-project'), str(dest)])
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

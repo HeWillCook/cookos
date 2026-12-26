@@ -87,7 +87,7 @@ if [ -n "$client" ]; then
         sleep 0.15
         tmux set-option -t "$client" -p @cook_popup 1
         [ -x /usr/bin/notifyutil ] && /usr/bin/notifyutil -p local.cookos.pane
-        tmux display-popup -c "$client" -E -w 72% -h 60% -T " Projects · $(hostname -s) " -e COOK_POPUP=1 'cook project' || true
+        tmux display-popup -c "$client" -E -w 80% -h 72% -T " CookOS · $(hostname -s) " -e COOK_POPUP=1 'cook project' || true
         tmux set-option -t "$client" -pu @cook_popup
         [ -x /usr/bin/notifyutil ] && /usr/bin/notifyutil -p local.cookos.pane
     ) >/dev/null 2>&1 &

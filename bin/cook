@@ -7,9 +7,12 @@ usage() {
 CookOS
 
 Everyday:
-  cook project [folder]        Switch projects (local, Stove, or archived in Pantry)
+  cook                         Open the Project & Pantry TUI (same as Option + P)
+  cook project [folder]        Open the Project TUI, or jump straight to a folder
+  cook new [name | --class C]  Create a personal project, school class/repo, or clone a URL
   cook stove [cmd | folder]    Sync this project to Stove & open a terminal or run a command
   cook grill [run <command>]   Run GPU work on the Grill (auto-wakes if asleep)
+  cook pantry [open | folder]  Open the Pantry TUI, open in Finder, or configure it
   cook store [path]            Put something away in Pantry (picker if no path given)
   cook find [words]            Search Pantry and bring something back
   cook pass [--json]           Open The Pass, every job and machine in one window
@@ -18,7 +21,6 @@ Everyday:
 
 More:
   cook dev [project]           Open a project already on Stove by name
-  cook pantry [open | folder]  Show Pantry, open in Finder, or configure it
   cook get <path>              Bring one Pantry path here
   cook counter [--json]        Show what is out here and what is saved elsewhere
   cook status [--json]         Quick health check (host, disk, Tailscale, tmux)
@@ -36,6 +38,7 @@ More:
   cook doctor                  Check this machine without changing it
   cook clipboard               Copy or paste Mac files and images
   cook intro                   Replay the CookOS welcome
+  cook help                    Show this guide
 EOF
 }
 
@@ -47,7 +50,7 @@ CookOS  /  Keyboard shortcuts
              Hyper + V     Record voice note → clipboard (tap Esc to copy)
              Hyper + /     Toggle floating Shortcut HUD
 
-  tmux       Option + P    Switch projects (Ctrl+S opens highlighted on Stove)
+  tmux       Option + P    Project & Pantry TUI (^E nvim · ^S Stove · ^N new · ^A Pantry · ^X kill)
              Option + S    Sync & open this project on Stove
              Option + G    Review this repository
              Option + 1–9  Jump to window 1–9
@@ -164,9 +167,19 @@ if [ "${1:-}" = clipboard ]; then
     exec "$binary" "$@"
 fi
 
-if [ "${1:-}" = project ] && [ "$#" -le 2 ]; then
+if [ "${1:-}" = project ] && [ "$#" -le 3 ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-project" "$@"
+fi
+
+if [ "${1:-}" = new ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-new" "$@"
+fi
+
+if [ "${1:-}" = tui ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-tui" "$@"
 fi
 
 if [ "${1:-}" = storage ]; then
@@ -175,7 +188,13 @@ if [ "${1:-}" = storage ]; then
 fi
 
 case "${1:-}" in
-    find|get|store|counter|pantry)
+    pantry)
+        if [ "$#" -eq 1 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
+            exec "$(dirname "$(realpath "$0")")/cook-tui" --tab pantry
+        fi
+        exec "$(dirname "$(realpath "$0")")/cook-pantry" "$@"
+        ;;
+    find|get|store|counter)
         exec "$(dirname "$(realpath "$0")")/cook-pantry" "$@"
         ;;
     backup)
@@ -295,11 +314,19 @@ if [ "${1:-}" = voice ]; then
     esac
 fi
 
+if [ "$#" -eq 0 ]; then
+    if [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
+        exec "$(dirname "$(realpath "$0")")/cook-tui" --tab projects
+    fi
+    usage
+    exit 0
+fi
+
 if [ "$#" -gt 1 ]; then
     usage >&2
     exit 2
 fi
-case "${1:-help}" in
+case "$1" in
     help|-h|--help) usage ;;
     intro) exec "$(dirname "$(realpath "$0")")/../terminal/forge/welcome" ;;
     keys) keys ;;

@@ -209,22 +209,27 @@ An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 
 
 Run `cook clean --dry-run` to preview, `cook clean` to sweep now, or `cook clean on` from `~/Developer/cookos` to run it automatically once a week (`~/Library/Logs/cook-clean.log`). Run the tests with `python3 tests/test_clean.py`.
 
-## Project sessions
+## Project & Pantry TUI
 
-Run `cook project` in Ghostty (or press **Option + P** inside tmux) to see every project in one list: your local folders under `~/Developer` and `~/School`, active sessions on Stove (`[stove]`), and archived projects sitting in Pantry (`[pantry]`).
+Run **`cook`** (or **`cook project`**, or press **Option + P** inside tmux) to open the Precision Forge Project & Pantry TUI. It shows every project grouped by **Personal** (`~/Developer`), **School** (`~/School/<term>`), active **Stove** sessions, and archived **Pantry** projects, along with active tmux session/window counts (`● 2w`), Git state, and disk free space.
 
-- Press **Enter** on a local project to switch straight to its tmux session here.
-- Press **Ctrl + S** on any local project (or **Option + S** from any pane) to sync your current files to Stove via `rsync` and open a clean, non-nested Ghostty window there.
-- Press **Enter** on a `[pantry]` project to automatically pull it back from Pantry and open its session.
-- Press **Enter** on a `[stove]` session to open it in a clean Ghostty window.
+- **Type** to filter immediately; **`↑`/`↓`** (or **`^J`/`^K`**) to move.
+- **`Enter`** — open the project here *(restores automatically if archived in Pantry; opens a clean Ghostty window if only on Stove)*.
+- **`^E`** — open the project directly in **Neovim** inside its tmux session.
+- **`^S`** — rsync your current files to **Stove** and open a clean, non-nested Ghostty window there *(or press **Option + S** from any pane)*.
+- **`^X`** — close the highlighted project’s active tmux session.
+- **`^N`** — create a new **Personal** project (`~/Developer/<name>` + private GitHub repo + T3 Code), **School class** (`work/` + `code/`), **School repo**, or clone a Git URL *(also available directly as **`cook new`**)*.
+- **`^A`** — archive the highlighted project to **Pantry** (with a confirm card; press `k` to keep a local copy).
+- **`^O`** — open the highlighted folder (or Pantry, on the Pantry tab) in Finder.
+- **`Tab`** — switch to the **Pantry** tab to see everything on your Mac sorted largest-first alongside everything archived in Pantry (`cook pantry` opens straight on this tab).
 
-For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name (**Swiss Scarlet** on Counter, **Electric Cobalt** on Stove). Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
+For a folder elsewhere, run `cook project .` at its root or pass its path. The status line shows the host and session name (**Swiss Scarlet** on Counter, **Electric Cobalt** on Stove). Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
 
 ## Terminal navigation
 
 | Shortcut | Inside tmux |
 | --- | --- |
-| Option + P | Pick a project (Enter here · Ctrl + S on Stove) |
+| Option + P | Open the Project & Pantry TUI |
 | Option + S | Sync & open this project on Stove in a clean window |
 | Option + T | New tmux window in the current directory |
 | Option + 1–9 | Jump directly to tmux window 1–9 |
