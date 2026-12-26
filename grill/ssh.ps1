@@ -2,12 +2,14 @@
 #   grill\ssh.ps1 -Key <public key file>     install, or replace the Counter's key
 #   grill\ssh.ps1 -OvenKey '<public key>' -OvenAddress <Oven's Tailscale IPv4>
 #                                            let Oven in too, or replace its key
+#   grill\ssh.ps1                            build it all again with the keys it has
 #   grill\ssh.ps1 -Undo                      take the server, rules and accounts off again
 #
 # Only key logins, only over Tailscale, and only as accounts without admin rights: `cook` for the
 # Counter and `oven` for Oven. Oven's agents run with nobody watching and nothing holds them back there, so
 # `oven` is shut in much further here:
 #   - everything it starts runs at low integrity (grill\low.cs), which can change nothing outside its own folder
+#     and the hidden desktop of its own login (grill\desk.cs)
 #   - it can connect to the internet, and to nothing at home, on the tailnet or on this PC (grill\walls.cs)
 #   - it cannot open the folders that every other account can
 # Run this again after adding a folder straight on a drive.
@@ -17,9 +19,10 @@ $User = 'cook'; $Rule = 'CookOS-SSH-Tailscale'
 $Dir = "$env:ProgramData\ssh"; $Keys = "$Dir\cook_authorized_keys"; $Config = "$Dir\sshd_config"
 $Hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
 $Oven = 'oven'; $OvenRule = 'CookOS-Oven-Walls'; $OvenKeys = "$Dir\oven_authorized_keys"
+$OvenNext = "$OvenKeys.next"                    # The key while the walls go up. sshd does not read this one.
 $Base = "$env:ProgramData\CookOS"              # Only admins change this folder. Its subfolders say who else may.
 $Shared = "$Base\jobs"                          # One job lock for both accounts. bin/cook-grill looks here.
-$OvenHome = "$Base\oven"; $Low = "$Base\bin\low.exe"
+$OvenHome = "$Base\oven"; $Low = "$Base\bin\low.exe"; $Desk = "$Base\bin\desk.exe"
 # Where `oven` may not connect: the home network, the tailnet and IPv6. The internet over IPv4 stays open.
 $Walls = '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255',
          '2000::/3', 'fc00::/7', 'fe80::/10', 'ff00::/8'
@@ -77,7 +80,7 @@ try {
             Remove-LocalUser $Oven
         }
         Remove-ItemProperty $Hide -Name $Oven -ErrorAction SilentlyContinue
-        Remove-Item $OvenKeys -ErrorAction SilentlyContinue
+        Remove-Item $OvenKeys, $OvenNext -ErrorAction SilentlyContinue
         Remove-Item $Base -Recurse -Force -ErrorAction SilentlyContinue
         Remove-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
         Remove-Item $Keys, "$env:ProgramFiles\WinGet\Links\blender.cmd" -ErrorAction SilentlyContinue
@@ -102,9 +105,18 @@ try {
     if ($Key) { Set-Content $Keys (Read-Key (Get-Content -LiteralPath $Key -Raw)) -Encoding ascii }
     icacls $Keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
 
+    if (-not $OvenKey) {
+        foreach ($file in $OvenNext, $OvenKeys) {
+            if ((Test-Path $file) -and (Get-Content -LiteralPath $file -Raw) -match 'from="([\d.]+)" (ssh-ed25519 .+)') {
+                $OvenAddress, $OvenKey = $Matches[1], $Matches[2]; break
+            }
+        }
+    }
     if ($OvenKey) {
         $line = Read-Key $OvenKey
         if ($OvenAddress -notmatch '^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$') { throw "-OvenAddress is Oven's Tailscale address, from: tailscale ip -4" }
+        Set-Content $OvenNext "restrict,from=`"$OvenAddress`" $line" -Encoding ascii
+        icacls $OvenNext /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
         Remove-Item $OvenKeys -ErrorAction SilentlyContinue      # Nobody gets in until every wall below is up.
         Add-Runner $Oven 'Runs GPU jobs sent from Oven'
         $sid = (Get-LocalUser $Oven).SID.Value
@@ -141,14 +153,16 @@ try {
         }
 
         # A program labelled low starts at low integrity, and so does everything it starts.
-        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$Low" "$PSScriptRoot\low.cs"
-        if ($LASTEXITCODE) { throw 'Could not build low.exe' }
+        foreach ($program in $Low, $Desk) {
+            $source = [IO.Path]::GetFileNameWithoutExtension($program) + '.cs'
+            & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$program" "$PSScriptRoot\$source"
+            if ($LASTEXITCODE) { throw "Could not build $source" }
+        }
         icacls $Low /setintegritylevel L | Out-Null
         if ($LASTEXITCODE) { throw 'Could not label low.exe' }
         Say 'sandbox ready'
 
-        Set-Content $OvenKeys "restrict,from=`"$OvenAddress`" $line" -Encoding ascii
-        icacls $OvenKeys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+        Move-Item $OvenNext $OvenKeys
         Say "$Oven ready"
     }
     $both = Test-Path $OvenKeys
@@ -169,7 +183,7 @@ try {
         'Subsystem sftp sftp-server.exe')
     if ($both) {
         $settings += "Match User $Oven", '    AuthorizedKeysFile __PROGRAMDATA__/ssh/oven_authorized_keys',
-                     "    ForceCommand $Low $OvenHome",     # Whatever it asks for, it gets it at low integrity.
+                     "    ForceCommand $Desk $OvenHome",    # Whatever it asks for, it gets it at low integrity, through low.exe.
                      '    AllowTcpForwarding no', '    AllowStreamLocalForwarding no', '    PermitTunnel no', '    PermitTTY no'
     }
     Set-Content $Config -Encoding ascii -Value $settings

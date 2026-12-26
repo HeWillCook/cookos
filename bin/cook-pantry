@@ -20,6 +20,8 @@ MARK = '.pantry'
 HOMES = ('School', 'Developer', 'Documents')          # come back to the same place
 BOX = 'Documents/To Pantry'                           # boxed up, waiting for Pantry
 BORROWED = 'Downloads/From Pantry'                    # everything else lands here
+OVEN = 'oven'                                         # SSH name of the machine `cook lend` copies to
+LENT = ('Developer', 'Media')                         # All it may be lent from. The rest is personal.
 HIDDEN = {'.versions', MARK, '.DS_Store', '.Trashes', '.Spotlight-V100', '.fseventsd'}
 
 
@@ -556,6 +558,112 @@ def get(args):
     bring(root, shelf)
 
 
+
+# Runs on Pantry and on Oven. Reads what is under <folder>/<name>, without what no other machine should get.
+LOOK = r"""
+import hashlib, json, os, re, sys
+top, name = os.path.join(os.path.expanduser('~'), sys.argv[1]), sys.argv[2]
+rebuilt = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', '.versions'}
+secret = re.compile(r'\.env(?!\.(example|sample|template)$)(\..*)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|kdbx)|.*(credential|secret).*\.json', re.I)
+files, left = {}, []
+def look(path, rel):
+    leaf = os.path.basename(path)
+    if os.path.islink(path) or leaf in rebuilt or leaf == '.DS_Store':
+        return
+    if os.path.isdir(path):
+        for child in sorted(os.listdir(path)):
+            look(os.path.join(path, child), rel + '/' + child)
+    elif os.path.isfile(path):
+        if secret.fullmatch(leaf):
+            left.append(rel)
+            return
+        digest = hashlib.sha256()
+        with open(path, 'rb') as source:
+            for block in iter(lambda: source.read(1 << 20), b''):
+                digest.update(block)
+        files[rel] = [os.path.getsize(path), digest.hexdigest()]
+look(os.path.join(top, name), name)
+home = os.statvfs(os.path.expanduser('~'))
+print('COOK' + json.dumps({'there': os.path.lexists(os.path.join(top, name)), 'files': files, 'left': left, 'free': home.f_bavail * home.f_frsize}))
+"""
+# Runs on Oven. Puts a checked copy in place, never over something.
+PLACE = r"""
+import os, sys
+home = os.path.expanduser('~')
+stage, name, target = os.path.join(home, sys.argv[1]), sys.argv[2], os.path.join(home, sys.argv[3])
+os.makedirs(os.path.dirname(target), exist_ok=True)
+if os.path.lexists(target):
+    sys.exit('Something is already there.')
+os.rename(os.path.join(stage, name), target)
+os.rmdir(stage)
+"""
+
+
+def there(host, script, *args):
+    """A command that runs a Python script on another machine."""
+    return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, shlex.join(['python3', '-c', script, *map(str, args)])]
+
+
+def seen(host, folder, name):
+    asked = subprocess.run(there(host, LOOK, folder, name), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    for line in asked.stdout.splitlines():
+        if line.startswith('COOK'):
+            return json.loads(line[4:])
+    raise Stop(f'{host} did not answer.\n{asked.stderr.strip()}'.strip())
+
+
+def lend(args):
+    """Copy one thing from Pantry to Oven, through this machine and never onto it. Oven has no way to ask for it,
+    because whatever can read Pantry can read every project's secrets."""
+    shelf = clean_shelf(args.path)
+    if shelf.parts[0] not in LENT or len(shelf.parts) < 2:
+        raise Stop(f'Oven only gets single things from {" and ".join(LENT)}, like Developer/<project>.')
+    try:
+        host, library = BY_SSH.read_text().strip().split(':', 1)
+    except (OSError, ValueError):
+        raise Stop('This needs Pantry over SSH. Run: cook pantry --ssh <host>:<folder>') from None
+    print(f'Checking {shelf}...', flush=True)
+    folder = Path(library) / shelf.parent
+    with ThreadPoolExecutor(2) as pool:
+        ours, theirs = pool.map(lambda ask: seen(*ask), ((host, folder, shelf.name), (OVEN, shelf.parent, shelf.name)))
+    files = ours['files']
+    if not files:
+        raise Stop(f'Pantry has nothing to lend at {shelf}.')
+    if ours['left']:
+        print(f'Left out {len(ours["left"])} files that look like secrets: {", ".join(ours["left"][:5])}')
+    if theirs['there']:
+        if theirs['files'] == files:
+            print(f'Oven already has it, at ~/{shelf}.')
+            return
+        differ = sorted(name for name in files if theirs['files'].get(name) != files[name])
+        raise Stop(f'Oven has its own ~/{shelf}, and {len(differ)} files there are missing or changed, so nothing was touched.\n'
+                   f'Move it aside on Oven first if you want Pantry\'s copy.')
+    need = sum(length for length, _ in files.values())
+    if need > theirs['free'] * 0.8:
+        raise Stop(f'It needs {size(need)} and Oven has {size(theirs["free"])} free.')
+    print(f'Copying {len(files)} files ({size(need)})...', flush=True)
+    stage = f'.cook-lend-{secrets.token_hex(6)}'
+    try:
+        pack = f'tar -C {shlex.quote(str(folder))} --null -T - -cf -'
+        with subprocess.Popen(['ssh', '-o', 'BatchMode=yes', host, pack], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as source:
+            with subprocess.Popen(['ssh', '-o', 'BatchMode=yes', OVEN, f'mkdir -m 700 {stage} && tar -C {stage} -xf -'], stdin=source.stdout) as sink:
+                source.stdout.close()
+                with contextlib.suppress(BrokenPipeError):
+                    source.stdin.write(b'\0'.join(name.encode() for name in files))
+                    source.stdin.close()
+        if source.returncode or sink.returncode:
+            raise Stop('The copy stopped halfway. Oven has nothing new.')
+        if seen(OVEN, stage, shelf.name)['files'] != files:
+            raise Stop('What arrived does not match Pantry, so Oven has nothing new.')
+        placed = subprocess.run(there(OVEN, PLACE, stage, shelf.name, shelf), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if placed.returncode:
+            raise Stop(f'Could not put it in place. {placed.stderr.strip()}')
+    except BaseException:
+        subprocess.run(['ssh', '-o', 'BatchMode=yes', OVEN, f'rm -rf {stage}'], stdin=subprocess.DEVNULL, capture_output=True)
+        raise
+    print(f'Oven has it at ~/{shelf}, all checked. Pantry keeps the original.')
+
+
 def bring(root, shelf):
     move = Move(shelf.name, str(shelf), incoming=True)
     try:
@@ -802,6 +910,9 @@ def main():
     p = commands.add_parser('get', help='bring one path here')
     p.add_argument('path', help='path inside Pantry')
     p.set_defaults(run=get)
+    p = commands.add_parser('lend', help='copy one path from Pantry to Oven')
+    p.add_argument('path', help='path inside Pantry, like Developer/<project>')
+    p.set_defaults(run=lend)
     p = commands.add_parser('store', help='put a file or folder away in Pantry')
     p.add_argument('path', nargs='?')
     p.add_argument('--as', dest='shelf', metavar='PATH', help='where it goes inside Pantry')

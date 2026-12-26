@@ -150,6 +150,7 @@ Pantry's Library is a library, and the Counter holds what is checked out. Paths 
 | See what is out, and what is saved elsewhere | `cook counter` |
 | Continue work on Stove | `cook stove`, or push and pull |
 | Continue a project on Oven | T3 thread handoff, or push and pull |
+| Give Oven files too big for Git | `cook lend <path>` |
 
 - `cook store` copies, checks every file, then moves the Mac copy to the Trash. Empty the Trash after the next backup.
 - It stops when both copies changed. Replaced files are kept in Pantry's `.versions`.

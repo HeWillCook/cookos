@@ -75,6 +75,53 @@ class Pantry(unittest.TestCase):
         (self.bin / 'ssh').write_text(f'#!/bin/sh\necho asked >> "{self.tmp}/asked"\n{before}\nfor last; do :; done\nexec sh -c "$last"\n')
         (self.bin / 'ssh').chmod(0o755)
 
+    def machines(self, after=':'):
+        """Pantry and Oven as folders. SSH runs the command there, then does something."""
+        (self.bin / 'ssh').write_text(f"""#!/bin/sh
+for last; do host=$command; command=$last; done
+mkdir -p "{self.tmp}/$host"; cd "{self.tmp}/$host"; HOME=$PWD; export HOME
+sh -c "$command"; code=$?
+{after}
+exit $code
+""")
+        (self.bin / 'ssh').chmod(0o755)
+        (self.home / '.config/cookos/pantry-ssh').write_text('box:Pantry/Library\n')
+        self.film, self.oven = self.tmp / 'box/Pantry/Library/Developer/film', self.tmp / 'oven'
+        self.write('frames/a b.exr', 'light', self.film)
+        self.write("it's.npz", 'where', self.film)
+
+    def test_lend_gives_oven_a_checked_copy_without_secrets(self):
+        self.machines()
+        for name in ('.env', '.env.local', 'deploy.pem', '.git/config', 'node_modules/x.js'):
+            self.write(name, 'hidden', self.film)
+        self.write('.env.example', 'KEY=', self.film)
+        (self.film / 'way-out').symlink_to(self.home)
+        out = self.cook('lend', 'Developer/film')
+        self.assertIn('Left out 3 files', out)
+        got = self.oven / 'Developer/film'
+        self.assertEqual(sorted(str(p.relative_to(got)) for p in got.rglob('*') if not p.is_dir()), ['.env.example', 'frames/a b.exr', "it's.npz"])
+        self.assertEqual([p.name for p in self.oven.iterdir()], ['Developer'])
+        self.assertFalse((self.home / 'Developer').exists())            # Nothing stays on this machine.
+        self.assertIn('already has it', self.cook('lend', 'Developer/film'))
+
+    def test_lend_never_replaces_work_on_oven(self):
+        self.machines()
+        self.cook('lend', 'Developer/film')
+        mine = self.write('frames/a b.exr', 'better light', self.oven / 'Developer/film')
+        self.assertIn('1 files there are missing or changed', self.cook('lend', 'Developer/film', ok=False))
+        self.assertEqual(mine.read_text(), 'better light')
+
+    def test_lend_keeps_personal_things_home(self):
+        self.machines()
+        for path in ('School/2026-fall/CS-3210', 'Documents/Records', 'Developer', '../Backups', 'Developer/../../Backups/x'):
+            self.cook('lend', path, ok=False)
+        self.assertFalse(self.oven.exists())
+
+    def test_lend_drops_a_copy_that_arrived_wrong(self):
+        self.machines('for f in "$HOME"/.cook-lend-*/film/frames/*; do [ ! -f "$f" ] || echo junk >> "$f"; done')
+        self.assertIn('does not match', self.cook('lend', 'Developer/film', ok=False))
+        self.assertEqual(list(self.oven.iterdir()), [])
+
     def test_restore_progress_includes_direction_and_bytes(self):
         self.write('a.txt', 'hello')
         self.cook('store', self.course)
