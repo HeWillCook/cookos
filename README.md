@@ -27,11 +27,11 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 
 ## Updating
 
-`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
+`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. On the Mac, Stove and Oven it also rewrites the CookOS section of the [agent instructions](#what-agents-are-told). `cook update --here` does only this machine.
 
 - It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
 - A machine that is off is skipped.
-- A setting that differs from CookOS is named, never replaced.
+- A setting that differs from CookOS is named, never replaced. The CookOS section of the agent instructions is the exception.
 - The Grill updates itself: run `cook update` there. It restarts CookOS if it was running.
 - It does not touch Pantry's own copy of [pantry-offsite.sh](remote/pantry-offsite.sh), t3os itself, or any other software.
 
@@ -407,7 +407,7 @@ The name is what The Pass shows. You can leave it out in a terminal, which uses 
 
 `.git`, `node_modules` and virtual environments are not sent. If the Grill is asleep and registered with `cook wake --add`, `cook grill run` automatically wakes it before running (pass `--no-wake` to skip). `cook grill clean` deletes the folder's copy there.
 
-`cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
+Agents in every project are told to send GPU work to the Grill, and never to render on the Mac. See [What agents are told](#what-agents-are-told).
 
 [grill/ssh.ps1](grill/ssh.ps1) sets up the PC, run as administrator. It accepts one key, only over Tailscale, and only for `cook`, a Windows account without admin rights that cannot open your files. `-Undo` removes it. The key and address live in `~/.ssh` on the Mac. Run the tests with `python3 tests/test_grill.py`.
 
@@ -427,5 +427,9 @@ Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machin
 - **`btop`** provides a live interactive CPU, memory, disk, network, and process dashboard in Ghostty or over SSH on Stove. `cook setup` links [terminal/btop.conf](terminal/btop.conf) and the [Precision Forge btop theme](terminal/forge/btop.theme) with transparent background and Vim keys (`j`/`k`, `q` to quit).
 
 ## Sous (agent interface)
+
+### What agents are told
+
+The Counter, Oven and Stove each have a short text in [sous/context](sous/context) that tells agents which machine they are on, what the others are for and what not to do. `cook setup` and `cook update` write it into the global instructions of Claude (which opencode also reads), Codex and Gemini (Antigravity), between two `cookos` marker lines. Change the text here, not there: edits between the markers are replaced, and everything outside them is left alone. `cook setup --check` says if a copy is out of date. Run the tests with `python3 tests/test_context.py`.
 
 [sous/COOKOS.md](sous/COOKOS.md) is the concise operating manual for AI coding agents working inside CookOS — covering the machine map, mirrored folder conventions (`~/Developer` and `~/School`), non-interactive CLI commands (`cook status --json`, `cook doctor`, `cook setup --check`), and security boundaries.

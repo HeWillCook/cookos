@@ -37,6 +37,7 @@ class Update(unittest.TestCase):
         loader.exec_module(self.update)
         self.update.ROOT = self.clone('homes/here/Developer/cookos')
         self.update.MACHINES = ()
+        self.update.context = lambda: None
         self.update.link = lambda: None
         self.update.apps = lambda: []
 
@@ -101,6 +102,18 @@ class Update(unittest.TestCase):
             self.assertIn(line, out)
         self.assertEqual([self.head(at) for at in (stove, oven, busy)], ['Two', 'Two', 'One'])
         self.assertIn('stove    already up to date', self.cook())
+
+    def test_other_machines_rewrite_their_agent_instructions(self):
+        stove = self.clone('homes/stove/Developer/cookos')
+        (self.work / 'bin').mkdir()
+        (self.work / 'bin/cook-context').write_text('#!/bin/sh\ntouch "$HOME/told"\n')
+        (self.work / 'bin/cook-context').chmod(0o755)
+        self.push('Two')
+        self.update.MACHINES = ('stove',)
+        self.assertIn('stove    updated, 1 new commit', self.cook())
+        self.assertTrue((self.tmp / 'homes/stove/told').exists())
+        (stove / 'bin/cook-context').write_text('#!/bin/sh\nexit 1\n')
+        self.assertIn('agent instructions were not updated', self.cook(code=1))
 
     def test_a_machine_that_cannot_pull_counts_as_wrong(self):
         stove = self.clone('homes/stove/Developer/cookos')

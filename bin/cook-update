@@ -14,7 +14,8 @@ MACHINES = ('stove', 'oven', 'pantry')         # Names in ~/.ssh/config.d. Any o
 USAGE = """Usage: cook update [--here]
 
 Pull CookOS on this machine, link new settings, and rebuild The Pass and the
-Workspace Bar if they changed. Then pull it on Stove, oven and Pantry.
+Workspace Bar if they changed. Then pull it on Stove, Oven and Pantry.
+The CookOS section of the agent instructions is rewritten on each.
 
   --here   Only this machine
 
@@ -30,6 +31,7 @@ branch=$(git branch --show-current)
 was=$(git rev-parse HEAD)
 export GIT_TERMINAL_PROMPT=0
 git pull -q --ff-only >&2 </dev/null || exit 1
+[ ! -x bin/cook-context ] || bin/cook-context >&2 </dev/null || { echo 'context'; exit 0; }
 [ "$was" = "$(git rev-parse HEAD)" ] && echo same || echo "new $(git rev-list --count "$was..HEAD")"
 """
 
@@ -78,6 +80,15 @@ def link():
         return 'Linked new settings. Open a new shell to use them.'
 
 
+def context():
+    """The CookOS section of the agent instructions follows the checkout."""
+    said = subprocess.run([str(ROOT / 'bin/cook-context')], capture_output=True, text=True)
+    if said.returncode:
+        return 'The agent instructions were not updated. See: cook setup --check'
+    if any(line.split()[0] in ('updated', 'added') for line in said.stdout.splitlines()):
+        return 'Updated the agent instructions.'
+
+
 def apps():
     """The Mac apps. Each one rebuilds only when its source changed."""
     failed = []
@@ -100,6 +111,8 @@ def there(name):
     if said.returncode == 255:
         return f'skipped, no answer ({why or "SSH failed"})', False
     word, _, rest = (said.stdout.strip().splitlines() or [''])[-1].partition(' ')
+    if word == 'context':
+        return 'pulled, but its agent instructions were not updated. See: cook setup --check there', True
     if said.returncode or word not in ('none', 'branch', 'same', 'new'):
         return f'not updated: {why or "no reason given"}', True
     if word == 'new':
@@ -122,9 +135,9 @@ def main(args):
             print(f'           - {title}')
         if len(new) > 8:
             print(f'           and {len(new) - 8} more')
-        note = link()
-        if note:
-            print(f'           {note}')
+        for note in (context(), link()):
+            if note:
+                print(f'           {note}')
         if sys.platform == 'darwin':
             failed = apps()
             if failed:
