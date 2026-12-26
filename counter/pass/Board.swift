@@ -5,7 +5,7 @@ import SwiftUI
 enum Place: Int, CaseIterable, Identifiable {
     case needs, agents, pulls, grill, kitchen, counter, tailnet, sous
     var id: Int { rawValue }
-    var name: String { ["Needs you", "Agents", "Pulls", "Grill", "Kitchen", "Counter", "Tailnet", "Sous"][rawValue] }
+    var name: String { ["Home", "Agents", "Pulls", "Grill", "Kitchen", "Counter", "Tailnet", "Sous"][rawValue] }
 }
 
 extension PassModel {
@@ -14,32 +14,45 @@ extension PassModel {
         switch place {
         case .needs:
             guard let worst = matters.first else { return unknown.isEmpty ? ("Nothing", Ink.good) : ("Still checking", Ink.look) }
-            return (tally, worst.color)
+            return (matters.count == 1 ? "1 item" : "\(matters.count) items", worst.color)
         case .agents:
             guard let all = self.all?.working, !all.isEmpty || stale("agents") == nil else { return (agents == nil ? "Checking" : "No answer", agents == nil ? Ink.soft : Ink.look) }
             let asks = all.filter(\.asks).count, busy = all.filter(\.active).count
             return asks > 0 ? ("\(asks) waiting for you", Ink.look) : busy > 0 ? ("\(busy) working", Ink.work) : all.isEmpty ? ("None working", Ink.soft) : ("\(all.count) waiting", Ink.soft)
         case .pulls:
-            if let old = stale("sous") { return ("Checked \(old) ago", Ink.look) }
-            guard let open = sous?.pulls else { return sous == nil ? ("Checking", Ink.soft) : ("Not known", Ink.look) }
+            if let old = stale("pulls") { return ("Checked \(old) ago", Ink.look) }
+            guard let open = pullList?.pulls else { return pullList == nil ? ("Checking", Ink.soft) : ("Not known", Ink.look) }
             let yours = open.filter { $0.yours && !mergedHere.contains($0.url) }.count, broken = open.filter { $0.needs?.isEmpty == false }.count
-            if yours > 0 { return ("\(yours) to merge", Ink.calm) }
+            if yours > 0 { return ("\(yours) to review", Ink.calm) }
             if broken > 0 { return ("\(broken) need\(broken == 1 ? "s" : "") work", Ink.look) }
-            return open.isEmpty ? ("None open", Ink.soft) : ("\(sous?.open ?? open.count) open", Ink.soft)
+            return open.isEmpty ? ("None open", Ink.soft) : ("\(pullList?.open ?? open.count) open", Ink.soft)
         case .grill:
-            if let job = running.first, doubt(job) == nil { return (Say.doing(job) + (job.stage == "running" ? job.fraction.map { ", \(Say.done($0))" } ?? "" : ""), stalled(job) == nil ? Ink.work : Ink.look) }
+            if let job = running.first, doubt(job) == nil {
+                if stalled(job) != nil { return ("Stalled", Ink.look) }
+                return (job.stage == "running" ? job.fraction.map(Say.done) ?? Say.doing(job) : Say.doing(job), Ink.work)
+            }
             return health("grill").first.map { ($0.short, $0.color) } ?? opening
         case .kitchen:
             guard let kitchen, stale("kitchen") == nil || kitchen.state == "unset" else { return (self.kitchen == nil ? "Checking" : "No answer", self.kitchen == nil ? Ink.soft : Ink.look) }
             if kitchen.state == "unset" { return ("Not set up yet", Ink.soft) }
-            return health("kitchen").first.map { ($0.short, $0.color) } ?? ("All machines on", Ink.good)
+            if let issue = health("kitchen").first { return (issue.short, issue.color) }
+            if stale("moves") == nil, let move = moves?.first(where: { $0.ended == nil }) { return (move.phase, Hue.cyan) }
+            return ("All machines on", Ink.good)
         case .counter:
             if counter == nil || stale("counter") != nil { return (counter == nil ? "Checking" : "No answer", counter == nil ? Ink.soft : Ink.look) }
-            return health("counter").first.map { ($0.short, $0.color) } ?? (strained ? ("Heavy load", Ink.look) : ("No warnings", Ink.good))
+            if let issue = health("counter").first {
+                if issue.id == "disk", let counter { return ("\(Say.roomy(counter.disk.free)) free", Ink.look) }
+                return (issue.short, issue.color)
+            }
+            return (strained ? ("Heavy load", Ink.look) : ("No warnings", Ink.good))
         case .tailnet:
             guard let tailnet, stale("tailnet") == nil else { return (self.tailnet == nil ? "Checking" : "No answer", self.tailnet == nil ? Ink.soft : Ink.look) }
             return health("tailnet").first.map { ($0.short, $0.color) } ?? (tailnet.state == "on" ? (tailnet.tally, Ink.good) : ("Connecting", Ink.look))
-        case .sous: return allowance
+        case .sous:
+            if stale("sous") == nil, let low = sous?.limits?.filter(\.low).min(by: { ($0.left ?? 100) < ($1.left ?? 100) }) {
+                return ("\(low.amount) left", Ink.look)
+            }
+            return allowance
         }
     }
 
@@ -70,30 +83,39 @@ struct TopBar: View {
     var body: some View {
         Plate(buttons: true) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.headline).font(Face.title).foregroundStyle(Ink.ink).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                    .padding(.leading, 78).padding(.trailing, 18).frame(height: 28)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: width < 1100 ? 4 : 8), spacing: 4) {
+                HStack {
+                    Text("The Pass").font(Face.make(17, 680)).foregroundStyle(Ink.ink).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Text(model.page == .needs ? model.tally : model.page.name).font(Face.smallStrong).foregroundStyle(Ink.soft)
+                }
+                .padding(.leading, 78).padding(.trailing, 20).frame(height: 34).help(model.headline)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: width < 960 ? 4 : 8), spacing: 4) {
                     ForEach(Place.allCases) { tab($0) }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 6)
+                .padding(.horizontal, 18).padding(.bottom, 10)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tab(_ place: Place) -> some View {
-        let light = model.light(place), lit = model.light(on: place), here = model.page == place, narrow = width < 620
+        let light = model.light(place), lit = model.light(on: place), here = model.page == place
+        let inline = width >= 660 && width < 960
         return Button { model.page = place; model.open = nil } label: {
-            HStack(spacing: 6) {
-                Rectangle().fill(light.color).frame(width: 3)
-                if !narrow { Glyph(sign: place.sign, size: 14).frame(width: 17).opacity(here ? 1 : 0.7 + 0.3 * lit.glow).shadow(color: lit.hue.opacity(0.9 * lit.glow), radius: 6) }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(place.name).font(Face.strong).foregroundStyle(Ink.ink)
+            HStack(spacing: 7) {
+                Rectangle().fill(place.sign.color).frame(width: 3)
+                let layout = inline ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                layout {
+                    HStack(spacing: 5) {
+                        if width >= 960 { Glyph(sign: place.sign, size: 15) }
+                        Text(place.name).font(Face.strong).foregroundStyle(Ink.ink)
+                    }
+                    if inline { Spacer(minLength: 0) }
                     Text(light.say).font(Face.small).foregroundStyle(light.color).minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: 0)
+                if !inline { Spacer(minLength: 0) }
             }
-            .lineLimit(1).frame(height: 32).padding(.trailing, 4)
+            .lineLimit(1).frame(height: inline ? 34 : 48).padding(.trailing, 6)
             // The page that shows is lit in its color and underlined. The others only glow with their work.
             .background(here ? AnyShapeStyle(place.sign.color.opacity(0.30)) : AnyShapeStyle(LinearGradient(colors: [lit.hue.opacity(0.22 * lit.glow), .clear], startPoint: .leading, endPoint: .trailing)), ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { if here { Rectangle().fill(place.sign.color).frame(height: 2) } }
@@ -188,59 +210,72 @@ struct NowPlate: View {
 
 /// Everything that waits for the user, whole, sorted by what kind of thing it is, with what can be done about it beside it.
 struct NeedsPlate: View {
+    @State private var showAll = false
     @EnvironmentObject var model: PassModel
 
     var body: some View {
         let all = model.matters, unknown = model.unknown, silent = unknown.filter { name in !model.troubles.keys.contains { PassModel.parts[$0] == name } }
-        let settled = model.left.filter(\.answered).count
-        Plate(right: true, cut: 2, lit: model.light(on: .needs)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Title(text: "Needs you", note: model.tally, sign: Place.needs.sign) {
-                    if let last = model.undo { Button("Undo") { model.reopen(last) }.buttonStyle(LinkStyle()).help("Put back what you just ticked or dismissed") }
+        func priority(_ item: Matter) -> Int {
+            if item.rank == .question { return 0 }
+            if item.pull?.waits == true { return 1 }
+            if item.rank == .failure { return 2 }
+            return item.rank == .ready ? 3 : item.rank.rawValue + 1
+        }
+        let items = all.filter { $0.rank != .left }.sorted { priority($0) < priority($1) }
+        let limit = max(3, items.prefix { priority($0) <= 1 }.count)
+        let visible = showAll ? items.count : limit
+        let tasks = model.owed, firstTasks = max(0, 3 - items.count)
+        let extra = max(0, items.count - limit) + max(0, tasks.count - firstTasks)
+        return Plate(cut: 2, lit: Lit(hue: Brand.scarlet)) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Needs you").font(Face.name).foregroundStyle(Ink.ink)
+                    Spacer()
+                    if let last = model.undo { Button("Undo") { model.reopen(last) }.buttonStyle(LinkStyle()) }
+                    Text("\(all.count) item\(all.count == 1 ? "" : "s")").font(Face.small).foregroundStyle(Ink.soft)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if all.isEmpty {
-                        Text(unknown.isEmpty ? "Nothing. No questions, failures, full disks or limits running out." : "Still checking").foregroundStyle(unknown.isEmpty ? Ink.soft : Ink.look).padding(10)
+                        Text(unknown.isEmpty ? "You’re all caught up." : "Still checking").foregroundStyle(unknown.isEmpty ? Ink.soft : Ink.look).padding(12)
                     }
-                    group("Waiting for your answer", all.filter { $0.rank == .question })
-                    group("Failed", all.filter { $0.rank == .failure })
-                    if !model.owed.isEmpty {
-                        Part(text: "Left for you by agents")
-                        ForEach(model.owed) { Todo(one: $0, from: true) }
+                    ForEach(items.prefix(visible)) { matter in
+                        row(matter)
+                        Divider()
                     }
-                    if settled > 0 {
-                        Button("\(settled) more in threads you wrote in since") { model.show(.agents) }.buttonStyle(LinkStyle()).padding(.horizontal, 10).padding(.vertical, 3)
+                    ForEach(tasks.prefix(showAll ? tasks.count : firstTasks)) { Todo(one: $0, from: true); Divider() }
+                    if extra > 0 {
+                        Button(showAll ? "Show fewer" : "Show all \(all.count) items") { showAll.toggle() }.buttonStyle(LinkStyle()).padding(11)
                     }
-                    group("Worth a look", all.filter { [.problem, .room].contains($0.rank) })
-                    group("Ready to merge", all.filter { $0.rank == .ready })
                     if !silent.isEmpty { Text("Not checked: \(silent.joined(separator: ", "))").font(Face.small).foregroundStyle(Ink.look).padding(10) }
                 }
-                .padding(.bottom, 5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).glass()
+                .frame(maxWidth: .infinity, alignment: .topLeading).glass()
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-        }
-    }
-
-    @ViewBuilder private func group(_ name: String, _ some: [Matter]) -> some View {
-        if !some.isEmpty {
-            Part(text: name)
-            ForEach(some) { row($0) }
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
     }
 
     private func row(_ matter: Matter) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(spacing: 7) {
             if case .none = matter.go { face(matter) } else { Button { follow(matter.go) } label: { face(matter) }.buttonStyle(RowStyle()) }
-            if let pull = matter.pull { MergeButton(pull: pull).padding(.trailing, 12) }
-            if matter.dismiss { Button("Dismiss") { model.dismiss(matter.id) }.buttonStyle(LinkStyle()).padding(.trailing, 12) }
-        }
+            if let pull = matter.pull {
+                MergeButton(pull: pull)
+            } else if matter.id == "disk" {
+                Button("Inspect") { model.page = .counter }.buttonStyle(ConsoleKey())
+            } else if matter.id.hasPrefix("limit ") {
+                Button("Limits") { model.page = .sous }.buttonStyle(ConsoleKey())
+            } else if matter.dismiss {
+                Button("Dismiss") { model.dismiss(matter.id) }.buttonStyle(ConsoleKey())
+            } else if case .agent = matter.go {
+                Button("Open") { follow(matter.go) }.buttonStyle(ConsoleKey())
+            }
+        }.padding(.trailing, 10)
     }
 
     private func follow(_ go: Matter.Go) {
         switch go {
         case .job(let id): model.show(.job(id))
         case .link(let url): NSWorkspace.shared.open(url)
+        case .page(let page): model.page = page
         case .agent(let id): model.show(.agent(id))
         case .pull(let url): model.show(.pull(url))
         case .none: break
@@ -249,21 +284,20 @@ struct NeedsPlate: View {
 
     private func face(_ matter: Matter) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Rectangle().fill(matter.color).frame(width: 3).padding(.vertical, 2)
-            Key(sign: .matter(matter, model), size: 20).padding(.top, 3)
+            Glyph(sign: .matter(matter, model), size: 17).padding(.top, 3)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(matter.title).font(Face.strong).foregroundStyle(Ink.ink)
+                    Text(matter.title).font(Face.strong).foregroundStyle(Ink.ink).lineLimit(showAll ? nil : 2)
                     switch matter.go { case .none: EmptyView(); case .link: Leads(out: true); default: Leads() }
                 }
                 // Long enough for a whole question or error. The rest is one click away.
-                Text(matter.note).foregroundStyle(matter.color == Ink.fail || matter.rank == .question ? matter.color : Ink.soft).lineLimit(matter.rank == .question || matter.rank == .failure ? 4 : 2)
+                Text(matter.pull.map { "\($0.repo) #\($0.number) · \($0.state ?? "Open")" } ?? matter.note).font(Face.small).foregroundStyle(matter.color == Ink.fail || matter.rank == .question ? matter.color : Ink.soft).lineLimit(showAll || matter.rank == .question ? nil : 2)
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10).padding(.vertical, 2)
+        .padding(.horizontal, 10).padding(.vertical, 12)
         .help("\(matter.title)\n\(matter.note)")
         .accessibilityElement(children: .combine)
     }
@@ -277,22 +311,25 @@ struct MergeButton: View {
 
     var body: some View {
         let busy = model.merging.contains(pull.url)
+        let action = busy ? "Merging…" : pull.waits == true ? "Approve & merge" : "Merge"
         if model.mergedHere.contains(pull.url) {
             Text("Merged").font(Face.strong).foregroundStyle(Ink.good)
         } else {
             Group {
                 if big {
-                    Button(busy ? "Merging…" : "Merge") { model.merge(pull) }.buttonStyle(KeyStyle(color: busy ? Ink.work : Ink.good))
+                    Button(action) { model.merge(pull) }.buttonStyle(KeyStyle(color: busy ? Ink.work : Ink.good))
+                } else if pull.ready != true && pull.waits != true {
+                    Button("Review") { model.show(.pull(pull.url)) }.buttonStyle(ConsoleKey())
                 } else {
                     Button { model.merge(pull) } label: {
-                        Text(busy ? "Merging…" : "Merge").padding(.horizontal, 9).padding(.vertical, 2)
+                        Text(action).padding(.horizontal, 9).padding(.vertical, 2)
                             .overlay { Rectangle().strokeBorder((busy ? Ink.work : Ink.calm).opacity(0.7), lineWidth: 1) }
                     }
                     .buttonStyle(LinkStyle(color: busy ? Ink.work : Ink.calm, font: Face.strong))
                 }
             }
             .disabled(busy).fixedSize()
-            .help(pull.waits == true ? "Approves it, waits for GitHub, then merges the commit shown here" : "Merges the commit shown here")
+            .help(!big && pull.ready != true && pull.waits != true ? "Review the changes before merging" : pull.waits == true ? "Approves it, waits for GitHub, then merges the commit shown here" : "Merges the commit shown here")
         }
     }
 }

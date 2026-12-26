@@ -107,9 +107,13 @@ struct TailnetPage: View {
                     Button("Admin console") { NSWorkspace.shared.open(Pass.admin) }.buttonStyle(LinkStyle())
                 }
                 if let net, net.state == "on" {
-                    let layout = width >= 560 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                    let layout = width >= 720 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                     layout {
-                        mac(net)
+                        HStack(spacing: 12) {
+                            let count = net.devices.filter(\.online).count
+                            Dial(part: Double(count) / Double(max(1, net.devices.count)), value: "\(count)/\(net.devices.count)", color: Ink.good)
+                            mac(net)
+                        }
                         exposed(net)
                         served(net)
                     }
@@ -126,7 +130,7 @@ struct TailnetPage: View {
     }
 
     /// Room for where each is and how much went to it.
-    private var wide: Bool { width >= 800 }
+    private var wide: Bool { width >= 760 }
 
     private func card<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -170,7 +174,7 @@ struct TailnetPage: View {
 
     private func table(_ net: Tailnet) -> some View {
         VStack(spacing: 0) {
-            line { Text("Machine") } path: { Text("Path from this Mac") } more: { Text("Address") } traffic: { Text("Traffic since Tailscale started") } end: { Text("Sign-in ends") }
+            line { Text("Machine") } path: { Text("Connection") } more: { Text("Address") } traffic: { Text("Traffic since Tailscale started") } end: { Text("Sign-in ends") }
                 .font(Face.small).foregroundStyle(Ink.soft)
             ForEach(net.devices.sorted { $0.place < $1.place }) { device in
                 Rectangle().fill(Ink.line).frame(height: 1)
@@ -186,18 +190,18 @@ struct TailnetPage: View {
             path().frame(maxWidth: .infinity, alignment: .leading)
             if wide {
                 more().frame(width: 190, alignment: .leading)
-                traffic().frame(width: 190, alignment: .leading)
+                if width >= 1040 { traffic().frame(width: 206, alignment: .leading) }
             }
             end().frame(width: 92, alignment: .trailing)
         }
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .padding(.horizontal, 12).padding(.vertical, 9)
     }
 
     private func row(_ device: Tailnet.Device) -> some View {
         let now = Date().timeIntervalSince1970, new = device.new && !model.seen.contains("device \(device.id)")
         let off: Color = device.always ? Ink.fail : Ink.soft
         let time = device.ms.map { " · \($0 < 1 ? "under 1" : String(Int($0.rounded()))) ms" } ?? ""
-        let path: (String, String, Color) = device.this ? ("—", "", Ink.soft)
+        let path: (String, String, Color) = device.this ? ("This Mac", "", Ink.soft)
             : !device.online ? ("Off", device.seen.map { "Last seen \(Say.rough(max(60, now - $0))) ago" } ?? "", off)
             : device.path == "local" ? ("Direct", "Same network" + time, Ink.good)
             : device.path == "direct" ? ("Direct", "Over the internet" + time, Ink.good)
@@ -215,12 +219,19 @@ struct TailnetPage: View {
                         if new { Text("New").font(Face.smallStrong).foregroundStyle(Ink.look) }
                     }
                     Text(device.role).font(Face.small).foregroundStyle(Ink.soft)
+                    if !wide, let address = device.address {
+                        CopyButton(title: address, text: address).help("Copy \(address)")
+                    }
                 }
             }
         } path: {
             VStack(alignment: .leading, spacing: 1) {
                 Text(path.0).font(Face.smallStrong).foregroundStyle(path.2)
-                if !path.1.isEmpty { Text(path.1).font(Face.small).foregroundStyle(Ink.soft) }
+                if !path.1.isEmpty { Text(path.1).font(Face.small).foregroundStyle(Ink.soft).lineLimit(2) }
+                if device.online, let ms = device.ms {
+                    Bar(part: ms / 100, color: ms >= 100 ? Ink.look : Ink.calm, height: 3)
+                        .frame(maxWidth: 150).padding(.top, 3).help("Latency · 0–100 ms")
+                }
             }
         } more: {
             HStack(spacing: 10) {

@@ -7,7 +7,7 @@ import SwiftUI
 enum Ink {
     static let back  = Color(hex: 0x04060C)
     static let ink   = Color(hex: 0xF0F3F8)
-    static let soft  = Color(hex: 0x9AA5B8)
+    static let soft  = Color(hex: 0xB1BDCE)
     static let line  = Color(hex: 0x1F2632)
     static let track = Color(hex: 0x262D3C)
     static let card  = Color(hex: 0x0D111A)
@@ -28,9 +28,9 @@ extension Color {
 
 /// Archivo, one file with every weight and width in it. Numbers always line up.
 enum Face {
-    static let text  = make(12, 450), strong = make(12, 600), small = make(11, 450), smallStrong = make(11, 600)
+    static let text  = make(13, 450), strong = make(13, 620), small = make(12, 450), smallStrong = make(12, 600)
     static let title = make(15, 600, 112), name = make(15, 600, 114), card = make(14, 600, 112), big = make(24, 600, 114)
-    static let code  = Font.system(size: 11, design: .monospaced)
+    static let code  = Font.system(size: 12, design: .monospaced)
 
     private static let file: CTFontDescriptor? = {
         let url = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("fonts/Archivo.ttf")
@@ -86,7 +86,7 @@ struct Plate<Content: View>: View {
                     if let lit {
                         lit.hue.opacity(lit.tint + (0.22 - lit.tint) * lit.glow).blendMode(.color)
                         // The lit edge shines on the metal below it.
-                        LinearGradient(colors: [lit.hue.opacity(0.30 * lit.glow), .clear], startPoint: .top, endPoint: .bottom).frame(height: 110).frame(maxHeight: .infinity, alignment: .top)
+                        LinearGradient(colors: [lit.hue.opacity(0.12 * lit.glow), .clear], startPoint: .top, endPoint: .bottom).frame(height: 110).frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
                 // It changes at once. A fade would draw the whole plate again for every frame, at nearly every reading.
@@ -131,7 +131,7 @@ struct Plate<Content: View>: View {
 struct Glass: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(LinearGradient(colors: [Color(hex: 0x030406), Color(hex: 0x06080D)], startPoint: .top, endPoint: .bottom), ignoresSafeAreaEdges: [])       // Or it grows into the title bar.
+            .background(LinearGradient(colors: [Color(hex: 0x0C1018), Color(hex: 0x06090F)], startPoint: .top, endPoint: .bottom), ignoresSafeAreaEdges: [])       // Or it grows into the title bar.
             .overlay { Rectangle().strokeBorder(Ink.rim, lineWidth: 1).allowsHitTesting(false) }
             .padding(1)
             .background(.black, ignoresSafeAreaEdges: [])
@@ -340,5 +340,49 @@ struct CopyButton: View {
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
         }
         .buttonStyle(LinkStyle())
+    }
+}
+
+/// Keep current readings visible while leaving the history available on demand.
+struct HistoryToggle: View {
+    let title: String
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button { expanded.toggle() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right").frame(width: 12)
+                Text(title)
+            }
+            .padding(.vertical, 5).contentShape(Rectangle())
+        }
+        .buttonStyle(LinkStyle(font: Face.strong))
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+    }
+}
+
+struct ConsoleKey: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(Face.smallStrong).foregroundStyle(Ink.calm)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(LinearGradient(colors: [Ink.track, Ink.card], startPoint: .top, endPoint: .bottom))
+            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.calm.opacity(configuration.isPressed ? 1 : 0.42)) }
+            .clipShape(RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle()).pointing()
+    }
+}
+
+/// A fraction with a readable value, including when the ring is nearly empty.
+struct Dial: View {
+    let part: Double
+    let value: String
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Ink.track, lineWidth: 5)
+            Circle().trim(from: 0, to: min(1, max(0, part))).stroke(color, lineWidth: 5).rotationEffect(.degrees(-90))
+            Text(value).font(Face.card).foregroundStyle(Ink.ink).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(width: 57, height: 57).padding(4)
     }
 }

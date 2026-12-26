@@ -23,7 +23,7 @@ struct ThreadRow: View {
         Button { model.show(.agent(thread.id)) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Key(sign: .maker(thread.maker), size: 22, lit: thread.active && (Say.quiet(thread) ?? 0) <= 180).padding(.top, 3)
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         if new { Circle().fill(Ink.calm).frame(width: 6, height: 6).accessibilityLabel("Not opened yet") }
                         Text(thread.title).font(Face.strong).foregroundStyle(Ink.ink)
@@ -37,14 +37,11 @@ struct ThreadRow: View {
                             .lineLimit(thread.asks ? 3 : 1).truncationMode(.tail).multilineTextAlignment(.leading)
                         Spacer(minLength: 4)
                         Host(machine: thread.machine)
-                        if thread.state != nil {
-                            Text(thread.model).font(Face.small).foregroundStyle(Ink.ink).lineLimit(1).fixedSize()
-                            if let context = thread.context { Fill(context: context, word: false) }
-                        }
+
                     }
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10).padding(.vertical, model.page == .needs ? 13 : 8)
             .background(picked ? Ink.calm.opacity(0.20) : .clear)
             .overlay(alignment: .leading) { if picked { Rectangle().fill(Ink.calm).frame(width: 3) } }
         }
@@ -82,12 +79,14 @@ struct WorkingPlate: View {
 
     var body: some View {
         let all = model.all, working = all?.working ?? [], old = model.stale("agents")
-        Plate(cut: 3, lit: model.light(on: .agents)) {
+        Plate(cut: 3, lit: Lit(hue: Brand.cobalt)) {
             VStack(alignment: .leading, spacing: 6) {
-                Title(text: "Working now", note: working.isEmpty ? "" : model.light(.agents).say, sign: Place.agents.sign) {
-                    if all != nil { Button("All agents") { model.show(.agents) }.buttonStyle(LinkStyle()) }
-                    Button("Open T3 Code") { Pass.agents() }.buttonStyle(LinkStyle())
+                HStack {
+                    Text("Agents").font(Face.name).foregroundStyle(Ink.ink)
+                    Spacer()
+                    Button("All threads →") { model.show(.agents) }.buttonStyle(LinkStyle())
                 }
+                .padding(.bottom, 4)
                 VStack(alignment: .leading, spacing: 0) {
                     if let old { say("This Mac's T3 Code last answered \(old) ago", Ink.look) }
                     else if model.agents != nil, model.agents?.working == nil { say("This Mac's T3 Code did not answer", Ink.look) }
@@ -101,7 +100,7 @@ struct WorkingPlate: View {
                 .padding(.bottom, 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).glass()
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
     }
 
@@ -110,31 +109,13 @@ struct WorkingPlate: View {
     }
 }
 
-/// The newest threads that are done. The home page puts it under whichever of its columns is shorter.
-struct FinishedPlate: View {
-    @EnvironmentObject var model: PassModel
-
-    var body: some View {
-        let recent = (model.all?.recent ?? []).prefix(8)
-        if !recent.isEmpty {
-            Plate(cut: 4, lit: model.light(on: .agents)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Title(text: "Finished lately", note: "", sign: Place.agents.sign) { EmptyView() }
-                    VStack(spacing: 0) { ForEach(recent) { ThreadRow(thread: $0) } }
-                        .padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .topLeading).glass()
-                }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-            }
-        }
-    }
-}
-
 /// The Agents page: what ran when across the top, then every thread and the one picked, each scrolling on its own.
 struct AgentsPage: View {
     @EnvironmentObject var model: PassModel
     let room: CGSize
     /// How tall the history is, so the threads get what is left of the window.
-    @State private var above: CGFloat = 300
+    @State private var above: CGFloat = 44
+    @State private var showHistory = false
     /// How many of the older threads to list.
     @State private var most = 40
 
@@ -142,8 +123,20 @@ struct AgentsPage: View {
         let wide = room.width >= 900, left = min(480, max(340, room.width * 0.34))
         ScrollView {
             VStack(spacing: 4) {
-                WorkPlate(width: room.width - 16).fixedSize(horizontal: false, vertical: true)
-                    .background { GeometryReader { box in Color.clear.onAppear { above = box.size.height }.onChange(of: box.size.height) { above = $1 } } }
+                VStack(spacing: 4) {
+                    HStack(spacing: 12) {
+                        Text("Agent threads").font(Face.name).foregroundStyle(Ink.ink)
+                        Text(model.light(.agents).say).foregroundStyle(model.light(.agents).color)
+                        Spacer(minLength: 0)
+                        if room.width >= 730, !showHistory, model.record != nil {
+                            ThreadActivity(lanes: model.lanes)
+                        }
+                        HistoryToggle(title: "Activity history", expanded: $showHistory)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+                    if showHistory { WorkPlate(width: room.width - 16).fixedSize(horizontal: false, vertical: true) }
+                }
+                .background { GeometryReader { box in Color.clear.onAppear { above = box.size.height }.onChange(of: box.size.height) { above = $1 } } }
                 if wide {
                     HStack(alignment: .top, spacing: 4) {
                         list.frame(width: left)
@@ -151,7 +144,7 @@ struct AgentsPage: View {
                     }
                     .frame(height: max(440, room.height - above - 10))
                 } else {
-                    list.frame(height: 420)
+                    list.frame(height: min(320, max(180, room.height * 0.42)))
                     detail.frame(height: 560)
                 }
             }
@@ -164,8 +157,11 @@ struct AgentsPage: View {
     /// The thread shown beside the list: the one picked, or the first that works, or the newest that finished.
     private var shown: Agents.Thread? {
         let all = model.all
-        if let id = model.picked { return all?.every.first { $0.id == id } ?? model.index.first { $0.id == id } }
-        return all?.working?.first ?? all?.recent?.first ?? model.index.first
+        let words = model.find.split(separator: " ")
+        if let id = model.picked, let thread = all?.every.first(where: { $0.id == id }) ?? model.index.first(where: { $0.id == id }),
+           here(thread.machine), matches(thread, words) { return thread }
+        if !words.isEmpty { return model.index.first { here($0.machine) && matches($0, words) } }
+        return all?.every.first { here($0.machine) } ?? model.index.first { here($0.machine) }
     }
 
     // MARK: The list
@@ -175,7 +171,7 @@ struct AgentsPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 search
                 ScrollView { rows.padding(.bottom, 6) }.glass()
-                Note(text: (model.missing.map { "\($0.why). " }.joined()) + "The Grill's threads are not here: its cook account cannot read your files.")
+                if !model.missing.isEmpty { Note(text: model.missing.map(\.why).joined(separator: " · ")) }
             }
             .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 8)
         }
@@ -185,7 +181,7 @@ struct AgentsPage: View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Ink.soft)
-                TextField("Search every thread by title, project, model or group", text: $model.find).textFieldStyle(.plain).foregroundStyle(Ink.ink)
+                TextField("Search threads, projects, models or groups", text: $model.find).textFieldStyle(.plain).foregroundStyle(Ink.ink)
                 if !model.find.isEmpty { Button("Clear") { model.find = "" }.buttonStyle(LinkStyle()) }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -257,18 +253,23 @@ struct AgentsPage: View {
         let one = shown
         return Plate(left: false, cut: 4, lit: Lit(hue: Brand.cobalt)) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    if let one { Key(sign: .maker(one.maker), size: 22) }
-                    Text(one?.title ?? (model.picked == nil ? "No thread yet" : "That agent is not listed any more")).font(Face.name).foregroundStyle(Ink.ink).lineLimit(1).truncationMode(.tail)
-                    Spacer(minLength: 8)
-                    if let one {
-                        Text(Self.state(one)).font(Face.strong).foregroundStyle(Self.color(one)).fixedSize()
-                        CopyButton(title: "Copy title", text: one.title).help("T3 Code has no link to one thread. Search for this title there\(one.machine.map { ", on \(Say.machine($0))" } ?? "").")
+                let header = room.width < 660 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+                header {
+                    HStack {
+                        if let one { Key(sign: .maker(one.maker), size: 22) }
+                        Text(one?.title ?? "No matching thread").font(Face.name).foregroundStyle(Ink.ink).lineLimit(2)
+                        Spacer(minLength: 8)
                     }
-                    Button("Open T3 Code") { Pass.agents() }.buttonStyle(LinkStyle())
+                    HStack(spacing: 10) {
+                        if let one {
+                            Text(Self.state(one)).font(Face.strong).foregroundStyle(Self.color(one)).lineLimit(2)
+                            CopyButton(title: "Copy title", text: one.title).help("Search for this title in T3 Code.")
+                        }
+                        Button("Open T3 Code") { Pass.agents() }.buttonStyle(LinkStyle())
+                    }
                 }
                 ScrollView {
-                    if let one { ThreadDetail(thread: one) } else { Note(text: "Pick a thread on the left.").padding(14).frame(maxWidth: .infinity, alignment: .leading) }
+                    if let one { ThreadDetail(thread: one) } else { Note(text: "Try a different search or machine.").padding(14).frame(maxWidth: .infinity, alignment: .leading) }
                 }
                 .id(one?.id)            // Another thread starts at its top.
                 .glass()
@@ -352,5 +353,31 @@ extension Say {
             if let link = run.link, link.scheme != "https" { out[run.range].link = nil } else if run.link != nil { out[run.range].foregroundColor = Ink.calm }
         }
         return out
+    }
+}
+
+
+/// Each thread counts once in every five-minute interval it worked in.
+private struct ThreadActivity: View {
+    let lanes: [Lane]
+
+    var body: some View {
+        let end = Date().timeIntervalSince1970
+        let counts = (0..<12).map { index in
+            let start = end - Double(12 - index) * 300
+            return lanes.filter { lane in
+                lane.spans.contains { $0.from < start + 300 && $0.to > start }
+            }.count
+        }
+        let peak = CGFloat(max(1, counts.max() ?? 0))
+        HStack(alignment: .bottom, spacing: 3) {
+            Text("Last hour").font(Face.small).foregroundStyle(Ink.soft).padding(.trailing, 5)
+            ForEach(counts.indices, id: \.self) { i in
+                Rectangle().fill(counts[i] == 0 ? Ink.soft.opacity(0.3) : Brand.cobalt)
+                    .frame(width: 9, height: max(1, 21 * CGFloat(counts[i]) / peak))
+                    .help("\((12 - i) * 5)–\((11 - i) * 5) min ago · \(counts[i]) active threads")
+            }
+        }
+        .frame(height: 22, alignment: .bottom)
     }
 }

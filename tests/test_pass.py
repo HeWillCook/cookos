@@ -470,6 +470,36 @@ class Moves(Base):
         self.app.MOVES.mkdir(exist_ok=True)
         (self.app.MOVES / f'{id}.json').write_text(json.dumps({'id': id, 'to': 'School/a', 'pid': os.getpid(), 'stage': 'copying', **said}))
 
+    def test_direct_transfers_show_only_the_pantry_path(self):
+        def read(args):
+            return self.app.transfer('321', '01:05', 'rsync', args, '/Volumes/Library', 100)
+        restore = read('rsync -a pantry:Pantry/Backups/Counter/Developer/hoop-lab/ /private/tmp/restore')
+        self.assertEqual((restore['incoming'], restore['name'], restore['started']), (True, 'hoop-lab', 35))
+        self.assertNotIn('/private', json.dumps(restore))
+        send = read('rsync -a /Users/me/Documents/ /Volumes/Library/Term notes/')
+        self.assertEqual((send['incoming'], send['name']), (False, 'Term notes'))
+        self.assertIsNone(read('rsync -an /tmp/ pantry:Pantry/test/'))
+        self.assertIsNone(read('rsync -a /tmp/ other:Pantry/test/'))
+
+    def test_newer_completions_cannot_hide_a_long_transfer(self):
+        self.move('00', to='long')
+        for i in range(1, 9):
+            self.move(str(i), to=str(i), stage='done', ended=time.time())
+        with mock.patch.object(self.app, 'transfers', return_value=[]):
+            self.assertEqual(self.app.moves()['moves'][0]['id'], '00')
+
+    def test_cpu_sampling_skips_sleeping_hosts_and_keeps_partial_results(self):
+        def remote(args, **options):
+            self.assertNotIn('stove', args)
+            if 'oven' in args:
+                raise subprocess.TimeoutExpired(args, 8)
+            return SimpleNamespace(returncode=0, stdout='[{"name":"python","cpu":2.5}]')
+        with mock.patch.object(self.app, 'tailnet', return_value={'stove': False}), mock.patch.object(self.app.subprocess, 'run', side_effect=remote):
+            rows = {m['host']: m for m in self.app.activity()['machines']}
+        self.assertEqual((rows['stove']['state'], rows['oven']['state']), ('off', 'silent'))
+        self.assertEqual(rows['grill']['apps'], [{'name': 'python', 'cpu': 2.5}])
+        self.assertEqual(rows['pantry']['state'], 'on')
+
     def test_what_is_moving_and_what_ended(self):
         now = time.time()
         self.move('1', stage='failed', ended=now - 60)          # Tried again since, so it no longer matters.
@@ -477,7 +507,9 @@ class Moves(Base):
         self.move('3', to='School/b', stage='done', ended=now - 90000)      # More than a day ago.
         self.move('4', to='School/c')
         self.move('5', to='School/d', pid=999999999)            # Its process is gone.
-        self.assertEqual([(m['id'], m['stage']) for m in self.app.moves()['moves']], [('5', 'failed'), ('4', 'copying'), ('2', 'done')])
+        with mock.patch.object(self.app, 'transfers', return_value=[]):
+            found = [(m['id'], m['stage']) for m in self.app.moves()['moves']]
+        self.assertEqual(found, [('4', 'copying'), ('5', 'failed'), ('2', 'done')])
 
 
 RESOURCES = [
@@ -848,6 +880,11 @@ class Here(Base):
             out = self.app.sous()
         self.assertEqual((out['open'], [row['number'] for row in out['done']], out['pulls'][0]['closed']), (40, [20, 21], 0))
         self.assertEqual([(row['number'], row['needs']) for row in out['pulls'] if row['needs']], [(2, 'Checks failed'), (4, 'Changes requested'), (5, 'Has conflicts')])
+        self.assertEqual([row['number'] for row in out['pulls'] if row['can']], [1, 3, 8])
+        for row in out['pulls'] + out['done']:
+            self.assertEqual(row['can'], not row['blocked'])
+        for opts in [dict(checks='PENDING'), dict(review='REVIEW_REQUIRED'), dict(state='UNKNOWN'), dict(merged='2026-12-23T10:00:00Z')]:
+            self.assertFalse(self.app.pull(pull(11, **opts))['can'])
         self.assertEqual([row['number'] for row in out['pulls'] if row['ready']], [3, 8])       # Not one that waits for a check or a review.
         self.assertEqual([row['state'] for row in out['pulls']][6:], ['Approved, checks running, no conflicts', 'Approved, no checks, no conflicts',
                                                                       'Needs a review, checks passed, GitHub blocks the merge', 'No review, checks passed, behind its base branch'])
@@ -864,6 +901,13 @@ class Here(Base):
         self.assertEqual([(row['percent'], row['exact']) for row in later], [(None, False), (81, False), (5, False)])      # The first has started again.
         self.app.CLAUDE.write_text('{}')
         self.assertEqual([row['percent'] for row in self.app.claude(now)], [None])
+
+    def test_pull_refresh_does_not_wait_for_usage_dashboard(self):
+        data = {'open': {'nodes': [], 'issueCount': 0}, 'merged': {'nodes': []}}
+        reply = SimpleNamespace(returncode=0, stdout=json.dumps({'data': data}))
+        with mock.patch.object(self.app, 'ai_limits', side_effect=AssertionError), mock.patch.object(self.app.subprocess, 'run', return_value=reply), redirect_stdout(io.StringIO()) as output:
+            self.app.main(['--json', 'pulls'])
+        self.assertEqual(json.loads(output.getvalue()), {'open': 0, 'pulls': [], 'done': []})
 
     def test_sous_without_its_helpers(self):
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
@@ -1033,7 +1077,7 @@ class Past(Base):
 class Merging(Base):
     URL = 'https://github.com/me/x/pull/7'
 
-    def hub(self, head='abc', gate=True):
+    def hub(self, head='abc', gate=True, merged=True):
         """GitHub, as far as a merge asks it. With a gate, the check passes once the right environment is approved."""
         self.sent, approved = [], []
         def answer(*args, sent=None):
@@ -1041,7 +1085,7 @@ class Merging(Base):
             if sent is not None:
                 self.sent.append((path, sent))
                 approved.append(path)
-                return {}
+                return {'merged': merged} if path.endswith('/merge') else {}
             if path.endswith('/pulls/7'):
                 return {'merged': False, 'state': 'open', 'draft': False, 'head': {'sha': head}}
             if 'check-runs' in path:
@@ -1059,6 +1103,10 @@ class Merging(Base):
         (approve, said), (merged, how) = self.sent
         self.assertEqual((approve, said['environment_ids'], said['state']), ('repos/me/x/actions/runs/9/pending_deployments', [2], 'approved'))
         self.assertEqual((merged, how), ('repos/me/x/pulls/7/merge', {'sha': 'abc', 'merge_method': 'squash'}))
+
+    def test_unconfirmed_merge_is_not_reported_as_merged(self):
+        with self.hub(gate=False, merged=False), self.assertRaisesRegex(self.app.Stop, 'did not confirm'):
+            self.app.merge(self.URL, 'abc')
 
     def test_without_a_gate_it_only_merges(self):
         with self.hub(gate=False):

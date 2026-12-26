@@ -88,10 +88,18 @@ struct Grill: Decodable {
     var memory, disk: [Double]?
 }
 
-/// What cook store is putting away from this Mac, or did lately.
+struct Activity: Decodable {
+    struct App: Decodable { let name: String; let cpu: Double }
+    struct Machine: Decodable { let host, state: String; let apps: [App] }
+    let machines: [Machine]
+}
+
+/// Transfers to and from Pantry.
 struct Moves: Decodable {
     struct Move: Decodable, Identifiable {
         let id, name, to, stage: String
+        var incoming: Bool?
+        var tool: String?
         /// Files and bytes of the stage it is in.
         let done, of: Int
         let bytes, size, started: Double
@@ -279,13 +287,13 @@ struct Sous: Decodable {
         let number: Int
         let draft: Bool
         let closed: Double
-        var needs, state, head: String?
+        var needs, state, head, blocked: String?
         var ready, waits, can: Bool?
         var opened: Double?
         var additions, deletions, files: Int?
         var id: String { url }
         /// Nothing stands between it and a merge but the user.
-        var yours: Bool { can == true && (ready == true || waits == true) }
+        var yours: Bool { can == true && !draft && closed == 0 && head?.isEmpty == false }
     }
     var limits: [Limit]?
     /// Why there are no limits.
@@ -369,7 +377,7 @@ struct Reading {
 
 /// Something the user should know about, and where to go for it.
 struct Matter: Identifiable {
-    enum Go { case job(String), link(URL), agent(String), pull(String), none }
+    enum Go { case job(String), link(URL), agent(String), pull(String), page(Place), none }
     /// Worst first: a question holds up an agent, a failure means work is missing, and room that runs out can wait a little.
     /// Between them is what an agent left for the user to do.
     enum Rank: Int { case question, failure, left, problem, room, ready }
@@ -455,6 +463,9 @@ final class PassModel: ObservableObject {
     @Published var reviews: [String: Review] = [:]
     /// Why a pull request could not be read.
     @Published var unread: [String: String] = [:]
+    // In-memory samples for the CPU rows. Stop drawing lines across gaps in collection.
+    @Published private(set) var cpuHistory: [String: [Reading]] = [:]
+    @Published var activity: Activity?
     @Published var processes: Processes?
     @Published var space: Space?
     @Published var usage: Usage?
@@ -466,6 +477,7 @@ final class PassModel: ObservableObject {
     @Published var tailnet: Tailnet?
     @Published var unsaved: Unsaved?
     @Published var sous: Sous?
+    @Published var pullList: Sous?
     /// This Mac's agents. `all` has every machine's.
     @Published var agents: Agents?
     @Published var away: [String: Elsewhere] = [:]
@@ -567,10 +579,13 @@ final class PassModel: ObservableObject {
     private func pace(_ part: String, visible: Bool) -> Double? {
         // Hidden, it still drives the menu bar and notifications. With no job to follow, a new one can take a few seconds to show.
         if part == "jobs" { return !visible ? 10 : running.isEmpty && waiting.isEmpty ? 5 : 2 }
+        if part == "pulls" { return !visible ? 30 : page == .needs || page == .pulls ? 5 : 15 }
         if part == "history" { return heard[part] == nil ? 5 : nil }
+        if part == "activity" { return visible && page == .needs ? 15 : nil }
+        if part == "processes" { return visible && (page == .needs || page == .counter) ? 5 : nil }
         if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
         // What only one page shows is asked for while that page does.
-        let only: [String: (Place, Double)] = ["processes": (.counter, 4), "space": (.counter, 600), "usage": (.sous, 300)]
+        let only: [String: (Place, Double)] = ["space": (.counter, 600), "usage": (.sous, 300)]
         if let (place, every) = only[part] { return visible && page == place ? every : nil }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
@@ -586,7 +601,7 @@ final class PassModel: ObservableObject {
         case "record", "trends": return 60
         case "tailnet": return 30
         case "unsaved": return 600                          // Looks through every project, so not often.
-        case "sous": return sous == nil || sous?.why != nil ? 20 : 120
+        case "sous": return sous?.why != nil ? 20 : 120
         default: return 15
         }
     }
@@ -598,7 +613,7 @@ final class PassModel: ObservableObject {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
         if visible, page == .pulls { refresh(shownPull) }
-        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["sous", "unsaved", "processes", "space", "usage"] {
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["pulls", "sous", "unsaved", "activity", "processes", "space", "usage"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -606,11 +621,13 @@ final class PassModel: ObservableObject {
     }
 
     private func ask(_ part: String) {
+        if part == "pulls" { refreshingPulls = true }
         busy.insert(part)
         asked[part] = Date()
         Task {
-            let said = await Pass.run("cook-pass", ["--json", part])
+            let said = await Pass.run("cook-pass", ["--json", part == "sous" ? "limits" : part])
             busy.remove(part)
+            if part == "pulls" { refreshingPulls = false }
             do {
                 guard said.code == 0 else { throw CocoaError(.fileReadUnknown) }
                 try take(part, said.out)
@@ -626,7 +643,7 @@ final class PassModel: ObservableObject {
         var read = true
         defer { if read { fresh[part] = Date() } }      // Only an answer it could read is news.
         // Everything on screen is drawn again when something is published, so an answer that says nothing new is dropped.
-        if part != "grill", part != "jobs", heard[part] == data { return }
+        if !["grill", "jobs", "processes", "activity"].contains(part), heard[part] == data { return }
         read = false
         let decoder = JSONDecoder()
         switch part {
@@ -655,6 +672,7 @@ final class PassModel: ObservableObject {
         case "agents": agents = try decoder.decode(Agents.self, from: data)
         case "record": record = try decoder.decode(Record.self, from: data)
         case "trends": trends = try decoder.decode(Trends.self, from: data)
+        case "activity": activity = try decoder.decode(Activity.self, from: data)
         case "processes": processes = try decoder.decode(Processes.self, from: data)
         case "space": space = try decoder.decode(Space.self, from: data)
         case "usage": usage = try decoder.decode(Usage.self, from: data)
@@ -666,11 +684,28 @@ final class PassModel: ObservableObject {
             var next = try decoder.decode(Elsewhere.self, from: data)
             if next.state != "on", let old = away[part] { (next.agents, next.every, next.runs, next.hours) = (old.agents, old.every, old.runs, old.hours) }
             away[part] = next
-        case "sous": sous = try decoder.decode(Sous.self, from: data)
+        case "sous":
+            let next = try decoder.decode(Sous.self, from: data)
+            sous = next
+            if next.pulls != nil { pullList = next }  // Combined --json snapshots.
+        case "pulls":
+            let next = try decoder.decode(Sous.self, from: data)
+            guard next.pulls != nil else { throw CocoaError(.fileReadUnknown) }
+            pullList = next
         default:
             let next = try decoder.decode(Counter.self, from: data)
             counter = next
             note("counter", [next.loadNow, next.ram.map(share)])
+        }
+        if part == "processes" || part == "activity" || part == "kitchen" {
+            let now = Date()
+            var history = cpuHistory.filter { now.timeIntervalSince($0.value.last?.at ?? .distantPast) < 600 }
+            for job in heavy where job.source == part {
+                var series = history[job.id] ?? []
+                series.append(Reading(at: now, values: [job.cores]))
+                history[job.id] = series.filter { now.timeIntervalSince($0.at) < 600 }
+            }
+            cpuHistory = history
         }
         heard[part] = data
         read = true
@@ -680,7 +715,10 @@ final class PassModel: ObservableObject {
     func show(_ what: Open) {
         switch what {
         case .job: open = what; return
-        case .agent(let id): picked = id; page = .agents
+        case .agent(let id):
+            if page != .agents { find = ""; host = nil }
+            picked = id
+            page = .agents
         case .agents: page = .agents
         case .pull(let url): reading = url; page = .pulls
         }
@@ -689,12 +727,22 @@ final class PassModel: ObservableObject {
 
     /// The open and lately merged pull requests, the ones that wait for the user first.
     var pulls: [Sous.Pull] {
-        let open = sous?.pulls ?? []
-        return open.filter(\.yours) + open.filter { !$0.yours } + (sous?.done ?? [])
+        let open = pullList?.pulls ?? []
+        return open.filter(\.yours) + open.filter { !$0.yours } + (pullList?.done ?? [])
     }
 
     /// The pull request the Pulls page shows.
-    var shownPull: String? { reading ?? pulls.first?.url }
+    var shownPull: String? {
+        if let reading, pullList?.pulls == nil || pulls.contains(where: { $0.url == reading }) || merging.contains(reading) || mergedHere.contains(reading) { return reading }
+        return pulls.first?.url
+    }
+
+    @Published private(set) var refreshingPulls = false
+
+    func reloadPulls() {
+        if !busy.contains("pulls") { ask("pulls") }
+        if let url = shownPull { read(url) }
+    }
 
     /// Read it again when it has new commits or new checks, or has not been read for a while.
     private func refresh(_ url: String?) {
@@ -708,7 +756,7 @@ final class PassModel: ObservableObject {
 
     func read(_ url: String) {
         let key = "pr \(url)"
-        busy.insert(key)
+        guard busy.insert(key).inserted else { return }
         readAt[url] = Date()
         Task {
             let said = await Pass.run("cook-pass", ["pr", url])
@@ -811,17 +859,17 @@ final class PassModel: ObservableObject {
         return place > 0 ? "Starts after \(waiting[place - 1].name)" : first.stage == "returning" ? "Starts once the files are back" : "Starts after \(first.name)"
     }
 
-    /// The two hours up to now, or as much of them as there is. Every graph uses it.
+    @Published var historyMinutes = 60
     var clock: Span {
-        let first = past.values.compactMap(\.first?.at).min() ?? Date()
-        return Span(from: max(Date().addingTimeInterval(-7200), min(first, Date().addingTimeInterval(-600))), to: Date())
+        let now = Date()
+        return Span(from: now.addingTimeInterval(-60 * Double(historyMinutes)), to: now)
     }
 
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "oven": 400,
-                                "record": 1500, "trends": 400, "sous": 1000, "unsaved": 1500]
+    private static let lasts = ["jobs": 30.0, "moves": 20, "activity": 35, "processes": 15, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "oven": 400,
+                                "record": 1500, "trends": 400, "pulls": 65, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
     func stale(_ part: String) -> String? {
@@ -853,14 +901,14 @@ final class PassModel: ObservableObject {
         }
     }
 
-    static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
+    static let parts = ["jobs": "Jobs", "moves": "Pantry transfers", "activity": "Remote CPU usage", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits", "pulls": "Pull requests",
                         "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "oven": "Oven's threads",
                         "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
     var unknown: [String] {
         let whole = [("jobs", jobs == nil), ("grill", grill == nil || grill?.state == "silent"), ("counter", counter == nil), ("agents", agents?.working == nil),
-                     ("sous", sous == nil), ("kitchen", kitchen == nil), ("tailnet", tailnet == nil), ("unsaved", unsaved == nil)]
+                     ("sous", sous == nil), ("pulls", pullList == nil), ("kitchen", kitchen == nil), ("tailnet", tailnet == nil), ("unsaved", unsaved == nil)]
         // A Kitchen that is not set up has nothing to say, however long ago that was.
         var out = whole.filter { $0.1 || stale($0.0) != nil && !($0.0 == "kitchen" && kitchen?.state == "unset") }.compactMap { Self.parts[$0.0] }
         if let grill, grill.state == "on", stale("grill") == nil {
@@ -871,7 +919,6 @@ final class PassModel: ObservableObject {
         if let sous, stale("sous") == nil {
             if sous.limits == nil { out.append("AI limits") } else if sous.why != nil { out.append("some AI limits") }
             for who in Set((sous.limits ?? []).filter { $0.percent == nil }.map(\.who)).sorted() { out.append("\(who)'s limit") }
-            if sous.pulls == nil { out.append("pull requests") }
         }
         return out
     }
@@ -1012,14 +1059,14 @@ final class PassModel: ObservableObject {
             all.append(Matter(id: thread.id, title: "\(thread.title) stopped", note: "\(Say.moment(thread.at)). \(thread.why?.isEmpty == false ? thread.why! : "This agent ended with an error")", rank: .failure, go: .agent(thread.id)))
         }
         for one in owed { all.append(Matter(id: one.id, title: one.text, note: "Left by \(one.title)", rank: .left, go: .agent(one.thread))) }
-        for move in moves ?? [] where move.stage == "failed" {
-            all.append(Matter(id: move.id, title: "\(move.name) did not move to Pantry", note: move.note ?? "It stopped before it finished", rank: .failure))
+        for move in moves ?? [] where move.stage == "failed" && !seen.contains(move.id) {
+            all.append(Matter(id: move.id, title: "\(move.name) transfer failed", note: move.note ?? "It stopped before it finished", rank: .failure, go: .page(.kitchen), dismiss: true))
         }
         for machine in ["kitchen", "grill", "counter", "tailnet"] { all += health(machine) }
-        for pull in sous?.pulls ?? [] where !mergedHere.contains(pull.url) {
+        for pull in pullList?.pulls ?? [] where !mergedHere.contains(pull.url) {
             let yours = pull.yours, failed = unmerged[pull.url]
             guard pull.needs?.isEmpty == false || yours || failed != nil else { continue }
-            let note = failed.map { "Not merged: \($0)" } ?? (yours ? "\(pull.waits == true ? "Waits for you" : "Ready to merge"): \((pull.state ?? "").lowercased())" : pull.needs ?? "")
+            let note = failed.map { "Not merged: \($0)" } ?? (yours ? pull.state ?? "Review changes" : pull.needs ?? "")
             var matter = Matter(id: pull.url, title: pull.title, note: "\(note). \(pull.repo) #\(pull.number)", rank: yours && failed == nil ? .ready : .problem, go: .pull(pull.url))
             if pull.can == true { matter.pull = pull }
             all.append(matter)
@@ -1045,6 +1092,10 @@ final class PassModel: ObservableObject {
         guard jobs != nil else { return "Checking the machines" }
         var said: [String] = []
         let all = matters, asks = all.filter { $0.rank == .question }.count, bad = all.filter { $0.rank == .failure }
+        let transfers = (moves ?? []).filter { $0.ended == nil }
+        if stale("moves") == nil, let first = transfers.first {
+            said.append(transfers.count > 1 ? "\(transfers.count) Pantry transfers" : first.incoming == true ? "Restoring \(first.name) from Pantry" : "Sending \(first.name) to Pantry")
+        }
         if asks > 0 { said.append(asks == 1 ? "1 agent needs your answer" : "\(asks) agents need your answer") }
         if bad.count == 1 { said.append(failures.contains { $0.id == bad[0].id } ? "1 job failed" : bad[0].title) } else if bad.count > 1 { said.append("\(bad.count) things failed") }
         if !owed.isEmpty { said.append(owed.count == 1 ? "1 thing left for you" : "\(owed.count) things left for you") }
@@ -1058,7 +1109,7 @@ final class PassModel: ObservableObject {
         let busy = self.all?.working?.filter(\.active).count ?? 0
         if busy > 0, said.count < 4 { said.append("\(busy) agent\(busy == 1 ? "" : "s") working") }
         if said.count < 3, let first = health("counter").first ?? health("grill").first ?? health("tailnet").first { said.append(first.title.prefix(1).lowercased() + first.title.dropFirst()) }
-        let line = said.joined(separator: ", ")
+        let line = said.prefix(3).joined(separator: "  ·  ")
         return line.prefix(1).uppercased() + line.dropFirst()
     }
 
@@ -1106,7 +1157,7 @@ final class PassModel: ObservableObject {
 
     /// Approve a pull request if it waits for that, and merge it, as it was when last looked at.
     func merge(_ pull: Sous.Pull) {
-        guard let head = pull.head, !merging.contains(pull.url), !mergedHere.contains(pull.url) else { return }
+        guard pull.yours, let head = pull.head, !merging.contains(pull.url), !mergedHere.contains(pull.url) else { return }
         merging.insert(pull.url)
         unmerged[pull.url] = nil
         if page == .pulls { reading = pull.url }        // It stays in view once it moves down the list.
@@ -1115,7 +1166,7 @@ final class PassModel: ObservableObject {
             merging.remove(pull.url)
             if said.code == 0 { mergedHere.insert(pull.url) }
             else { unmerged[pull.url] = said.error.split(separator: "\n").last.map(String.init) ?? "It did not work" }
-            asked["sous"] = nil
+            asked["pulls"] = nil
             readAt[pull.url] = nil
         }
     }
@@ -1305,6 +1356,11 @@ enum Say {
     private static func of(_ pair: [Double], _ unit: Double) -> String {
         let used = pair[0] / unit, total = pair[1] / unit
         return "\(used.formatted(.number.precision(.fractionLength(used < 10 ? 1 : 0)))) of \(total.formatted(.number.precision(.fractionLength(0)))) GB"
+    }
+
+    static func cores(_ value: Double) -> String {
+        if value > 0 && value < 0.01 { return "<0.01 cores" }
+        return value == 1 ? "1 core" : "\(value.formatted(.number.precision(.fractionLength(0...2)))) cores"
     }
 
     static func percent(_ part: Double) -> String { "\(Int((part * 100).rounded()))%" }

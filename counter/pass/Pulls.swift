@@ -36,8 +36,8 @@ struct PullsPage: View {
             list(shown).frame(width: wide ? min(420, max(300, room.width * 0.28)) : nil, height: wide ? nil : min(240, room.height * 0.34))
             Plate(left: !wide, cut: 4, lit: model.light(on: .pulls)) {
                 Group {
-                    if let shown { PullView(url: shown).id(shown) } else {
-                        Note(text: model.sous == nil ? "Checking the pull requests" : model.sous?.pulls == nil ? "The pull requests are not known. Is gh signed in?" : "No open pull requests, and none merged lately.")
+                    if let shown { PullView(url: shown, compact: room.width < 620 || room.height < 520).id(shown) } else {
+                        Note(text: model.troubles["pulls"] != nil ? "Couldn’t refresh pull requests. Check GitHub sign-in and try again." : model.pullList == nil ? "Checking the pull requests" : model.pullList?.pulls == nil ? "The pull requests are not known. Is gh signed in?" : "No open pull requests, and none merged lately.")
                             .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).glass()
                     }
                 }
@@ -46,22 +46,25 @@ struct PullsPage: View {
         }
         .padding(.horizontal, 8).padding(.bottom, 6)
         // Whichever shows at first stays, however the list is sorted later.
-        .onChange(of: shown, initial: true) { if model.reading == nil { model.reading = $1 } }
+        .onChange(of: shown, initial: true) { if model.reading != $1 { model.reading = $1 } }
     }
 
     private func list(_ shown: String?) -> some View {
-        let open = model.sous?.pulls ?? [], yours = open.filter(\.yours), rest = open.filter { !$0.yours }, done = model.sous?.done ?? []
+        let open = model.pullList?.pulls ?? [], yours = open.filter(\.yours), rest = open.filter { !$0.yours }, done = model.pullList?.done ?? []
         return Plate(right: false, cut: 1, lit: model.light(on: .pulls)) {
             VStack(alignment: .leading, spacing: 6) {
-                Title(text: "Pull requests", note: model.stale("sous").map { "Checked \($0) ago" } ?? (model.sous?.pulls == nil ? "" : "\(model.sous?.open ?? open.count) open"),
-                      color: model.stale("sous") == nil ? Ink.soft : Ink.look, sign: Place.pulls.sign) { EmptyView() }
+                Title(text: "Pull requests", note: model.stale("pulls").map { "Checked \($0) ago" } ?? (model.pullList?.pulls == nil ? "" : "\(model.pullList?.open ?? open.count) open"),
+                      color: model.stale("pulls") == nil ? Ink.soft : Ink.look, sign: Place.pulls.sign) {
+                    Button { model.reloadPulls() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(LinkStyle()).disabled(model.refreshingPulls).help("Refresh pull requests").accessibilityLabel("Refresh pull requests").keyboardShortcut("r")
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if !yours.isEmpty { Heading(text: "Waiting on you") }
+                        if !yours.isEmpty { Heading(text: "Review and merge") }
                         ForEach(yours) { row($0, shown) }
                         if !rest.isEmpty { Heading(text: "Open") }
                         ForEach(rest) { row($0, shown) }
-                        if open.isEmpty, model.sous?.pulls != nil { Note(text: "No open pull requests.").padding(10) }
+                        if open.isEmpty, model.pullList?.pulls != nil { Note(text: "No open pull requests.").padding(10) }
                         if !done.isEmpty { Heading(text: "Merged lately") }
                         ForEach(done) { row($0, shown, merged: true) }
                     }
@@ -75,7 +78,7 @@ struct PullsPage: View {
 
     private func row(_ pull: Sous.Pull, _ shown: String?, merged: Bool = false) -> some View {
         let here = pull.url == shown, gone = merged || model.mergedHere.contains(pull.url)
-        let state = gone ? pull.closed > 0 ? "Merged \(Say.when(pull.closed))" : "Merged" : model.unmerged[pull.url] != nil ? "Not merged" : pull.needs?.isEmpty == false ? pull.needs! : pull.state ?? "Open"
+        let state = gone ? pull.closed > 0 ? "Merged \(Say.when(pull.closed))" : "Merged" : model.unmerged[pull.url] != nil ? "Not merged" : pull.draft ? "Draft" : pull.blocked?.isEmpty == false ? pull.blocked! : pull.state ?? "Open"
         let color = gone ? Ink.soft : model.unmerged[pull.url] != nil || pull.needs?.isEmpty == false ? Ink.fail : pull.yours ? Ink.calm : Ink.soft
         return Button { model.show(.pull(pull.url)) } label: {
             HStack(alignment: .top, spacing: 8) {
@@ -91,7 +94,7 @@ struct PullsPage: View {
                 }
                 .font(Face.small).lineLimit(1)
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(here ? Ink.calm.opacity(0.20) : .clear)
             .overlay(alignment: .leading) { if here { Rectangle().fill(Ink.calm).frame(width: 3) } }
@@ -110,11 +113,12 @@ struct DiffLine: Identifiable {
     let text: String
 
     static func read(_ patch: String) -> [DiffLine] {
+        guard !patch.isEmpty else { return [] }
         var out: [DiffLine] = [], old = 0, new = 0
         for (i, raw) in patch.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = raw.replacingOccurrences(of: "\t", with: "    ").replacingOccurrences(of: "\r", with: "")
             if line.hasPrefix("@@") {
-                let numbers = line.split(separator: " ").dropFirst().prefix(2).map { Int($0.dropFirst().split(separator: ",")[0]) ?? 0 }
+                let numbers = line.split(separator: " ").dropFirst().prefix(2).map { Int($0.dropFirst().prefix { $0 != "," }) ?? 0 }
                 if numbers.count == 2 { (old, new) = (numbers[0], numbers[1]) }
                 out.append(DiffLine(id: i, kind: .hunk, text: line))
             } else if line.hasPrefix("+") {
@@ -142,6 +146,7 @@ extension Review.File {
 struct PullView: View {
     @EnvironmentObject var model: PassModel
     let url: String
+    let compact: Bool
     /// The files that were opened or closed by hand, against how they started.
     @State private var turned: Set<String> = []
 
@@ -180,10 +185,20 @@ struct PullView: View {
         let merged = model.mergedHere.contains(url) || review?.state == "merged" || listed.map { $0.closed > 0 } == true
         // New commits since it was read: the diff on screen is not what a merge would take.
         let moved = review.map { review in listed?.head.map { !$0.isEmpty && $0 != review.head } ?? false } ?? false
-        return VStack(alignment: .leading, spacing: 4) {
+        let closed = review?.state == "closed"
+        let reason: String? = {
+            if merged || closed { return nil }
+            if listed?.draft == true || review?.draft == true { return "Draft. Mark it ready for review on GitHub." }
+            if let error = model.unread[url] { return review == nil ? "Couldn’t load the changes." : "Refresh failed. \(error)" }
+            if moved { return "New commits arrived. Refreshing the diff…" }
+            guard let listed else { return "Refresh the list to check merge eligibility." }
+            guard listed.yours else { return listed.blocked ?? listed.state ?? "Checking merge requirements…" }
+            return review == nil ? "Loading changes before merge…" : nil
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(review?.title ?? listed?.title ?? url).font(Face.big).foregroundStyle(Ink.ink).lineLimit(2).textSelection(.enabled)
+                    Text(review?.title ?? listed?.title ?? url).font(compact ? Face.name : Face.big).foregroundStyle(Ink.ink).lineLimit(2).textSelection(.enabled)
                     if let listed {
                         Text("\(listed.repo) #\(listed.number)" + (review.map { ", \($0.branch) into \($0.base), by \($0.by), opened \(Say.when($0.opened))" } ?? ""))
                             .font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -193,23 +208,32 @@ struct PullView: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     if merged {
                         Text("Merged").font(Face.name).foregroundStyle(Ink.good)
-                    } else if let listed, listed.can == true, let review, !moved {
-                        // It merges the commit whose diff is shown below, and nothing newer.
-                        MergeButton(pull: { var shown = listed; shown.head = review.head; return shown }(), big: true)
+                    } else if closed {
+                        Text("Closed").font(Face.name).foregroundStyle(Ink.soft)
+                    } else if let listed, reason == nil {
+                        MergeButton(pull: listed, big: true)
+                    } else {
+                        Button("Merge") {}.buttonStyle(KeyStyle()).disabled(true)
                     }
                     Button("Open on GitHub") { visit(url) }.buttonStyle(LinkStyle())
                 }
                 .padding(.trailing, 6)         // Clear of the screw in the corner.
             }
+            if let reason { Text(reason).font(Face.strong).foregroundStyle(Ink.look).fixedSize(horizontal: false, vertical: true) }
             if let review {
                 HStack(spacing: 10) {
                     Counts(additions: review.additions, deletions: review.deletions, font: Face.strong)
                     Text("\(review.changed) file\(review.changed == 1 ? "" : "s"), \(review.commit_count) commit\(review.commit_count == 1 ? "" : "s")").foregroundStyle(Ink.ink)
-                    if !merged, let listed {
-                        Text(moved ? "It has new commits. Reading them" : listed.state ?? "").foregroundStyle(moved || listed.needs?.isEmpty == false ? Ink.look : Ink.soft)
+                    if !merged, !closed, reason == nil, let listed {
+                        Text(listed.state ?? "").foregroundStyle(Ink.soft)
                     }
                 }
                 .font(Face.small).lineLimit(1)
+                let total = review.additions + review.deletions
+                if total > 0 {
+                    Bar(part: Double(review.additions) / Double(total), color: Ink.good, height: 4)
+                        .background(Ink.fail).clipShape(Capsule())
+                }
                 if !review.checks.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) { ForEach(review.checks) { check($0) } }
@@ -231,7 +255,7 @@ struct PullView: View {
             }
             .font(Face.small).padding(.horizontal, 7).padding(.vertical, 3).fixedSize()
         }
-        .buttonStyle(RowStyle()).slot()
+        .buttonStyle(RowStyle()).slot().disabled(!one.url.hasPrefix("https://"))
     }
 
     /// What its author says, what others said, and its commits.

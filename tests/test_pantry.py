@@ -70,6 +70,15 @@ class Pantry(unittest.TestCase):
         (self.bin / 'ssh').write_text(f'#!/bin/sh\necho asked >> "{self.tmp}/asked"\n{before}\nfor last; do :; done\nexec sh -c "$last"\n')
         (self.bin / 'ssh').chmod(0o755)
 
+    def test_restore_progress_includes_direction_and_bytes(self):
+        self.write('a.txt', 'hello')
+        self.cook('store', self.course)
+        self.cook('get', 'School/2026-fall/CS-3210')
+        moves = [json.loads(f.read_text()) for f in (self.home / '.local/state/cookos/pantry/moves').glob('*.json')]
+        self.assertEqual(len(moves), 2)
+        [restored] = [m for m in moves if m['incoming']]
+        self.assertEqual((restored['stage'], restored['done'], restored['of'], restored['bytes']), ('done', 1, 1, 5))
+
     def test_pantry_checks_its_own_copies(self):
         self.over_ssh()
         self.cook('pantry', '--ssh', f'pantry:{self.shelf}')

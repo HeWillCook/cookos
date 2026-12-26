@@ -42,8 +42,8 @@ struct Todo: View {
                 Image(systemName: done ? "checkmark.square" : "square").font(.system(size: 14, weight: .medium)).foregroundStyle(done ? Ink.good : one.answered ? Ink.soft : Ink.look)
             }
             .buttonStyle(RowStyle()).help(done ? "Put it back" : "Mark as done, or as nothing you have to do").accessibilityLabel(done ? "Done" : "Mark as done")
-            let words = VStack(alignment: .leading, spacing: 1) {
-                Text(one.text).foregroundStyle(done || one.answered ? Ink.soft : Ink.ink).strikethrough(done).multilineTextAlignment(.leading)
+            let words = VStack(alignment: .leading, spacing: 4) {
+                Text(one.text).lineSpacing(2).foregroundStyle(done || one.answered ? Ink.soft : Ink.ink).strikethrough(done).multilineTextAlignment(.leading)
                 if from {
                     HStack(spacing: 5) {
                         Glyph(sign: .maker(one.maker), size: 13)
@@ -55,7 +55,7 @@ struct Todo: View {
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             if from { Button { model.show(.agent(one.thread)) } label: { words }.buttonStyle(RowStyle()) } else { words.textSelection(.enabled) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 5)
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 }
 
