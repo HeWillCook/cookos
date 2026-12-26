@@ -22,7 +22,7 @@ BACKUP_DAILY = Path.home() / 'Library/LaunchAgents/local.cookos.backup.plist'
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
 LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done. One per machine.
-MACHINES = ('stove', 't3os')            # Where else agents run. The Grill's cook account cannot read the user's files, so its threads are left out.
+MACHINES = ('stove', 'oven')            # Where else agents run. The Grill's cook account cannot read the user's files, so its threads are left out.
 TAILNET = Path.home() / '.local/state/cookos/tailnet.json'     # The devices seen at the first look, and Tailscale's newest version.
 SOMETIMES = Path.home() / '.config/cookos/sometimes'     # Machines that may be off. cook wake keeps this list.
 ENDED = ('done', 'failed', 'stopped', 'lost')
@@ -33,7 +33,7 @@ ROOM = 'approval'                       # The GitHub environment that holds it. 
 USAGE = """Usage: cook pass                     Open The Pass
        cook pass build               Rebuild it if it changed, without opening it
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
-                                     agents, record, stove, t3os, sous, history
+                                     agents, record, stove, oven, sous, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
        cook pass merge <url> <commit> Approve a pull request if it waits for that, and merge it

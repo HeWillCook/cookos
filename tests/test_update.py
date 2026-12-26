@@ -90,16 +90,16 @@ class Update(unittest.TestCase):
         self.assertEqual(self.head(self.update.ROOT), 'One')
 
     def test_other_machines(self):
-        stove, t3os, busy = (self.clone(f'homes/{to}/cookos') for to in ('stove/Developer', 't3os/Code', 'busy/Code'))
+        stove, oven, busy = (self.clone(f'homes/{to}/cookos') for to in ('stove/Developer', 'oven/Code', 'busy/Code'))
         self.git('switch', '-qc', 'idea', at=busy)
         (self.tmp / 'homes/pantry').mkdir()
         self.push('Two')
-        self.update.MACHINES = ('stove', 't3os', 'busy', 'pantry', 'off')
+        self.update.MACHINES = ('stove', 'oven', 'busy', 'pantry', 'off')
         out = self.cook()
-        for line in ('stove    updated, 1 new commit\n', 't3os     updated, 1 new commit\n', 'busy     left alone, it is on the branch idea',
+        for line in ('stove    updated, 1 new commit\n', 'oven     updated, 1 new commit\n', 'busy     left alone, it is on the branch idea',
                      'pantry   no CookOS checkout there', 'off      skipped, no answer (ssh: connect to host off port 22: Operation timed out)'):
             self.assertIn(line, out)
-        self.assertEqual([self.head(at) for at in (stove, t3os, busy)], ['Two', 'Two', 'One'])
+        self.assertEqual([self.head(at) for at in (stove, oven, busy)], ['Two', 'Two', 'One'])
         self.assertIn('stove    already up to date', self.cook())
 
     def test_a_machine_that_cannot_pull_counts_as_wrong(self):

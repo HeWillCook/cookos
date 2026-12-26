@@ -27,7 +27,7 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 
 ## Updating
 
-`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, t3os and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
+`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
 
 - It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
 - A machine that is off is skipped.
@@ -41,8 +41,8 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
 | The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
-| t3os | Main agent VM (20 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Off, kept as a fallback for t3os |
+| Oven | Main agent VM, running t3os, for projects (16 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
+| Stove | Headless Ubuntu 24.04 LTS VM for school, Docker and other hands-on work (4 GB, 200 GB) | Active |
 | Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
 | Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
@@ -110,7 +110,7 @@ The window is a rack that scrolls. From 900 points wide it starts in two columns
 - **The running job.** Only while something runs or waits. The newest frame of a render, the moment a video has got to, or the loss of a model in training. Beside it: how far it is, about when it should be done, how fast it goes, where it saves, which agent sent it and what it printed last. The time comes from the job's own progress. Without any, the job is expected to take as long as the same command and script did last time, and it says so. A job that stops getting further, runs past its estimate or has not been heard of says that instead of a time. The jobs that wait for the Grill are next to it, with when each should start.
 - **Needs you.** The whole list, sorted by kind. First agents that ask something, with the question. Then failures with the reason, and what agents left for you to do. "Worth a look" has machines with a problem, what is wrong on the tailnet, pull requests that need work, AI limits with 20% or less left, and anything that could not be checked. Pull requests that are ready to merge, or wait for your approval, come last. A failure goes away when you dismiss it or when the very same job works later: the same command, with the same scripts. When a job of the same name worked later with changed scripts, it moves to "Worth a look". The same command under another name does not count as a retry.
 - **Left for you.** Part of that list, in the agent's own words, found by phrases like "needs you" or "you need to", so a request in other words is missed and a remark can be mistaken for one. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept under All agents. Undo takes back the last tick or dismissal.
-- **Agents.** Each one working in T3 Code on this Mac, Stove and t3os, in two lines: how long, then its question, what it waits on, its place in its plan or what it said last, with its machine, model and how full its context is. Point at it for what you asked and what it did last. After three minutes without any step it says how long it has been quiet, in yellow after 15. An agent whose turn ended while it still waits on a background task, a helper or a pull request's checks says Waiting, and what for, as in T3 Code. Then what the last ones finished with, one line each, with a dot on those you have not opened. Click one for its whole last message and the jobs it sent. **All agents** has every thread, also stopped, interrupted, queued and archived ones, with a search and a filter by machine. T3 Code cannot be told to open one thread, so there is a button to copy its title.
+- **Agents.** Each one working in T3 Code on this Mac, Stove and Oven, in two lines: how long, then its question, what it waits on, its place in its plan or what it said last, with its machine, model and how full its context is. Point at it for what you asked and what it did last. After three minutes without any step it says how long it has been quiet, in yellow after 15. An agent whose turn ended while it still waits on a background task, a helper or a pull request's checks says Waiting, and what for, as in T3 Code. Then what the last ones finished with, one line each, with a dot on those you have not opened. Click one for its whole last message and the jobs it sent. **All agents** has every thread, also stopped, interrupted, queued and archived ones, with a search and a filter by machine. T3 Code cannot be told to open one thread, so there is a button to copy its title.
 - **Agent work.** When each thread ran in the last 24 hours, and the hours worked and tokens used on each of the last 14 days, by whose model it was. Two agents at once count twice.
 
 | Plate | Shows |
@@ -133,11 +133,11 @@ While a job runs, its progress is in the menu bar (Command-drag it to the right 
 
 While all is well the tailnet is a line of names, and **Details** opens the table. The tailnet needs no setting up: it all comes from the `tailscale` command on this Mac, which only looks. It adds to "Needs you" when a server drops off for more than three minutes, a sign-in ends within 30 days, something is opened to the internet with Funnel, a device appears that was not there at the first look, or Tailscale here is off or reports a problem. A server is a Linux machine with no tag that `cook wake` does not list as sometimes on, so a sleeping Grill, a phone or a trial VM stays quiet. Dismiss a new device once you know it. The first look is kept in `~/.local/state/cookos/tailnet.json`.
 
-Stove's and t3os's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on them, and each is asked by itself. A machine that does not answer is named above the agents. The Grill's threads are left out, because its `cook` account cannot read your files.
+Stove's and Oven's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on them, and each is asked by itself. A machine that does not answer is named above the agents. The Grill's threads are left out, because its `cook` account cannot read your files.
 
 To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
 
-[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-stove.json` and `left-t3os.json` for the other machines), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-stove.json` and `left-oven.json` for the other machines), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
 
 ## The Grill
 
@@ -202,7 +202,7 @@ For a folder elsewhere, run `cook project .` at its root or pass its path. A new
 
 ### When Stove is available
 
-Keep coursework and native Mac work on The Counter. For remote work, open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
+Keep native Mac work on The Counter. For schoolwork and containers the Mac should not hold, use Stove: open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
 
 ## Terminal navigation
 

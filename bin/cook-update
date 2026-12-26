@@ -10,11 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MACHINES = ('stove', 't3os', 'pantry')         # Names in ~/.ssh/config.d. Any of them may be off.
+MACHINES = ('stove', 'oven', 'pantry')         # Names in ~/.ssh/config.d. Any of them may be off.
 USAGE = """Usage: cook update [--here]
 
 Pull CookOS on this machine, link new settings, and rebuild The Pass and the
-Workspace Bar if they changed. Then pull it on Stove, t3os and Pantry.
+Workspace Bar if they changed. Then pull it on Stove, oven and Pantry.
 
   --here   Only this machine
 

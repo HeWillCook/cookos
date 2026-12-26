@@ -20,7 +20,7 @@ struct Tailnet: Decodable {
             return ["iOS": "Phone or tablet", "android": "Phone or tablet", "macOS": "Mac", "windows": "Windows PC", "linux": "Linux"][os] ?? os
         }
         /// The machines of CookOS in the order of the other plates, then anything else by name.
-        var place: (Int, String) { (this ? 0 : (["grill", "kitchen", "stove", "pantry", "t3os"].firstIndex(of: name) ?? 6) + 1, name) }
+        var place: (Int, String) { (this ? 0 : (["grill", "kitchen", "stove", "pantry", "oven"].firstIndex(of: name) ?? 6) + 1, name) }
     }
 
     struct Served: Decodable, Identifiable {
