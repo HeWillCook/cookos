@@ -482,7 +482,7 @@ class Moves(Base):
 
 RESOURCES = [
     {'type': 'node', 'node': 'kitchen', 'status': 'online', 'cpu': .1, 'maxcpu': 16, 'mem': 5, 'maxmem': 32, 'uptime': 99},
-    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
+    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'node': 'kitchen', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
     {'type': 'qemu', 'vmid': 100, 'name': 'stove', 'status': 'running', 'cpu': .3, 'maxcpu': 8, 'mem': 9, 'maxmem': 16, 'maxdisk': 200, 'uptime': 50},
     {'type': 'qemu', 'vmid': 900, 'name': 'ubuntu-base', 'status': 'stopped', 'template': 1},
     {'type': 'storage', 'storage': 'local-lvm', 'node': 'kitchen', 'disk': 10, 'maxdisk': 100},
@@ -493,6 +493,7 @@ class Kitchen(Base):
     def setUp(self):
         super().setUp()
         seen = self.seen = []
+        settings = self.settings = {}
         now = time.time()
         tasks = [{'upid': 'a', 'type': 'vzdump', 'id': '100', 'starttime': now - 60},
                  {'upid': 'b', 'type': 'vzdump', 'id': '101', 'starttime': now - 900, 'endtime': now - 800, 'status': 'no space left'},
@@ -504,7 +505,8 @@ class Kitchen(Base):
                 seen.append((self.path, self.headers['Authorization']))
                 good = self.headers['Authorization'] == f'PVEAPIToken=pass@pve!counter={TOKEN}'
                 path = self.path.split('/api2/json/')[1]
-                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}]}.get(
+                data = {'cluster/resources': RESOURCES, 'cluster/tasks': tasks, 'cluster/backup': [{'vmid': '100', 'schedule': 'sun 03:00', 'enabled': 1}],
+                        'nodes/kitchen/qemu/101/config': settings}.get(
                     path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
                 body = json.dumps({'data': data}).encode()
                 self.send_response(200 if good else 401)
@@ -546,6 +548,14 @@ class Kitchen(Base):
         self.assertEqual(out['stores'], [{'name': 'local-lvm', 'disk': [10, 100]}])
         # Oven's only good backup is older than the cluster's short list, and the node's history still has it.
         self.assertEqual([(g['backup'] is not None, g['allowed']) for g in out['guests']], [(False, 8 * 86400), (True, None)])
+
+    def test_a_vm_that_does_not_start_by_itself_is_off_on_purpose(self):
+        self.known()
+        for onboot, meant in (({}, True), ({'onboot': 0}, True), ({'onboot': 1}, False), ({'onboot': 'odd'}, False)):
+            self.settings.clear()
+            self.settings.update(onboot)
+            stove, oven = self.app.the_kitchen()['guests']
+            self.assertEqual((stove.get('parked'), oven['parked']), (None, meant))
 
     def test_token_is_never_sent_to_a_stranger(self):
         self.known(mark='0' * 64)

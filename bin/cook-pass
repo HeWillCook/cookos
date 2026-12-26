@@ -840,6 +840,14 @@ def secret():
     return said.stdout.strip()
 
 
+def parked(about, token, node, vmid):
+    """Whether a VM is meant to be off: it does not start with the Kitchen. When Proxmox will not say, it counts as trouble."""
+    try:
+        return not int(ask(about, token, f'nodes/{node}/qemu/{vmid}/config').get('onboot', 0))
+    except (Stop, OSError, http.client.HTTPException, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
 def the_kitchen():
     try:
         about_us = json.loads(KITCHEN.read_text())
@@ -866,6 +874,8 @@ def the_kitchen():
         guest['allowed'] = allowed(jobs, str(guest['id']))
         if guest['state'] == 'running' and guest['id'] in homes:
             guest['volumes'] = volumes(about_us, token, homes[guest['id']], guest['id'])
+        if guest['state'] == 'stopped' and guest['id'] in homes:
+            guest['parked'] = parked(about_us, token, homes[guest['id']], guest['id'])
         if guest['name'] == 'pantry' and guest['state'] == 'running':
             guest['offsite'] = offsite(guest['name'])
     return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}

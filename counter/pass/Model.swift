@@ -110,6 +110,8 @@ struct Kitchen: Decodable {
         let memory: [Double]
         var backup, allowed: Double?
         var offsite: Offsite?
+        /// Off on purpose: it does not start with the Kitchen.
+        var parked: Bool?
         /// The filesystems inside it, largest first. Only a running VM with its guest agent has any.
         var volumes: [Volume]?
         /// Older than its job's schedule allows, or two days when no job names it. When Proxmox lists none at all, nobody knows.
@@ -816,7 +818,7 @@ final class PassModel: ObservableObject {
             for node in kitchen.nodes ?? [] where !node.on {
                 out.append(Matter(id: "node \(node.name)", title: "The Kitchen's host is offline", note: "Proxmox lists \(node.name) as offline", rank: .failure, go: go, short: "Host offline"))
             }
-            for guest in kitchen.guests ?? [] where guest.state != "running" {
+            for guest in kitchen.guests ?? [] where guest.state != "running" && guest.parked != true {
                 out.append(Matter(id: "guest \(guest.id)", title: "\(Say.machine(guest.name)) is \(guest.state)", note: "A machine on the Kitchen", rank: .failure, go: go, short: "\(Say.machine(guest.name)) is \(guest.state)"))
             }
             for task in kitchen.tasks ?? [] where task.state == "failed" {

@@ -118,7 +118,7 @@ The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate
 | **Stove** | The same job. Off, and kept in case t3os lets us down | None while off (8 GB) | 4 | 200 GB | Rebuild it, then clone again |
 | **Pantry** | Files, archives and private services | 4 GB | 2 | 300 GB | Restore from Freezer or off-site |
 
-**Only one of t3os and Stove is on at a time.** They do the same job and do not fit side by side at these sizes. To go back to Stove, first lower t3os to 12 GB or shut it down. Stove's weekly backup job stays on, because Proxmox can back up a VM that is off.
+**Only one of t3os and Stove is on at a time.** They do the same job and do not fit side by side at these sizes. To go back to Stove, first lower t3os to 12 GB or shut it down. Stove's weekly backup job stays on, because Proxmox can back up a VM that is off. The Pass treats a VM with **Start at boot** off as off on purpose.
 
 - **Memory** is reserved for a VM while it runs. The built-in graphics hold back 4 GB until the [BIOS setting](remote/stove-setup.md#later--give-the-kitchen-its-graphics-memory-back) is lowered, so about 28 GB can be used until then. That setting is what takes t3os from 20 to 24 GB. Leave 2 to 3 GB for Proxmox.
 - **Cores** are shared. The chip has 8 cores and 16 threads, and an idle VM leaves its share to the others. Pantry gets twice the usual priority (`qm set <vmid> --cpuunits 200`), so agents cannot slow down files and backups.
