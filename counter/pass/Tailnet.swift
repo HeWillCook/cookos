@@ -95,16 +95,22 @@ extension PassModel {
 struct TailnetPlate: View {
     @EnvironmentObject var model: PassModel
     let width: CGFloat
+    @State private var more = false
 
     var body: some View {
         let net = model.tailnet, old = model.stale("tailnet")
+        // Something to say about it opens it up.
+        let whole = more || !model.health("tailnet").isEmpty
         Plate(cut: 2, lit: model.light(on: .tailnet)) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Title(text: "Tailnet", note: old.map { "Last answer \($0) ago" } ?? (net?.state == "on" ? net!.tally : ""), sign: Place.tailnet.sign) {
+                    if net?.state == "on", model.health("tailnet").isEmpty { Button(more ? "Less" : "Details") { more.toggle() }.buttonStyle(LinkStyle()) }
                     Button("Admin console") { NSWorkspace.shared.open(Pass.admin) }.buttonStyle(LinkStyle())
                 }
-                if let net, net.state == "on" {
-                    let layout = width >= 760 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                if let net, net.state == "on", !whole {
+                    brief(net)
+                } else if let net, net.state == "on" {
+                    let layout = width >= 560 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                     layout {
                         mac(net)
                         exposed(net)
@@ -117,8 +123,29 @@ struct TailnetPlate: View {
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
             }
-            .padding(.horizontal, 22).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
+    }
+
+    private func brief(_ net: Tailnet) -> some View {
+        let open = net.serving.filter(\.public)
+        return VStack(alignment: .leading, spacing: 3) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 3) {
+                ForEach(net.devices.sorted { $0.place < $1.place }) { device in
+                    HStack(spacing: 5) {
+                        Circle().fill(device.online ? Ink.good : device.always ? Ink.fail : Ink.soft).frame(width: 6, height: 6)
+                        Text(device.title).font(Face.small).foregroundStyle(device.online ? Ink.ink : Ink.soft).lineLimit(1)
+                    }
+                    .help("\(device.role), \(device.online ? "on" : "off")")
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            (Text(open.isEmpty ? "Nothing is open to the internet" : "\(open.map(\.name).joined(separator: ", ")) is open to the internet").foregroundStyle(open.isEmpty ? Ink.soft : Ink.look)
+             + Text(net.newer.map { ". Tailscale \($0) is out" } ?? "").foregroundStyle(Ink.look)).font(Face.small).lineLimit(2)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass()
     }
 
     private func card<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
@@ -126,7 +153,7 @@ struct TailnetPlate: View {
             Text(name).font(Face.small).foregroundStyle(Ink.soft)
             content()
         }
-        .padding(12)
+        .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .slot()
     }
@@ -179,7 +206,7 @@ struct TailnetPlate: View {
             path().frame(maxWidth: .infinity, alignment: .leading)
             end().frame(width: 92, alignment: .trailing)
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
+        .padding(.horizontal, 10).padding(.vertical, 3)
     }
 
     private func row(_ device: Tailnet.Device) -> some View {
@@ -197,7 +224,7 @@ struct TailnetPlate: View {
         let soon = device.expires.map { $0 - now < 30 * 86_400 } ?? false
         return line {
             HStack(spacing: 8) {
-                Rectangle().fill(device.online ? Ink.good : off).frame(width: 3, height: 26)
+                Rectangle().fill(device.online ? Ink.good : off).frame(width: 3, height: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
                         Text(device.title).font(Face.strong).foregroundStyle(Ink.ink)

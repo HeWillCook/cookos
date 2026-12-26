@@ -79,7 +79,8 @@ struct Traces: View {
                 ForEach(Array(traces.enumerated()), id: \.element.id) { i, trace in
                     let y = head + heights[..<i].reduce(0, +) + between * CGFloat(i)
                     let now = live ? readings.last?.values[trace.index] : nil
-                    VStack(alignment: .leading, spacing: 0) {
+                    let label = heights[i] < 27 ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    label {
                         HStack(spacing: 5) {
                             RoundedRectangle(cornerRadius: 1).fill(trace.color).frame(width: 8, height: 8)
                             Text(trace.name).font(Face.small).foregroundStyle(Ink.soft)

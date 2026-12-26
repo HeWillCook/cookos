@@ -28,8 +28,8 @@ extension Color {
 
 /// Archivo, one file with every weight and width in it. Numbers always line up.
 enum Face {
-    static let text  = make(13, 450), strong = make(13, 600), small = make(12, 450), smallStrong = make(12, 600)
-    static let title = make(19, 600, 112), name = make(20, 600, 114), card = make(17, 600, 112), big = make(30, 600, 114)
+    static let text  = make(12, 450), strong = make(12, 600), small = make(11, 450), smallStrong = make(11, 600)
+    static let title = make(15, 600, 112), name = make(15, 600, 114), card = make(14, 600, 112), big = make(24, 600, 114)
     static let code  = Font.system(size: 11, design: .monospaced)
 
     private static let file: CTFontDescriptor? = {
@@ -173,7 +173,7 @@ struct Chip: View {
         Art(name: name)
             .opacity(color == nil ? 0.65 : 1)
             .padding(2)
-            .frame(width: 96, height: 96)
+            .frame(width: 56, height: 56)
             .background(.black)
             .overlay { Rectangle().strokeBorder(color ?? Ink.rim, lineWidth: 2) }
             .shadow(color: (color ?? .clear).opacity(0.5 + 0.4 * glow), radius: 5 + 9 * glow)
@@ -195,17 +195,17 @@ struct Machine<More: View>: View {
     @ViewBuilder let more: More
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 16) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
                 Chip(name: chip, color: health.first?.color ?? color, glow: glow)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(Face.name).foregroundStyle(Ink.ink)
                     ForEach(about, id: \.self) { Text($0).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).minimumScaleFactor(0.9) }
                     VStack(alignment: .leading, spacing: 1) {
                         if !state.isEmpty { Text(state).foregroundStyle(color ?? Ink.soft).lineLimit(2) }
                         if let worst = health.first { Text(worst.short).foregroundStyle(worst.color).lineLimit(2).help("\(worst.title). \(worst.note)") }
                     }
-                    .font(Face.strong).fixedSize(horizontal: false, vertical: true).padding(.top, 7)
+                    .font(Face.strong).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
                 }
                 Spacer(minLength: 0)
             }
@@ -244,7 +244,7 @@ struct Meter: View {
 
     var body: some View {
         let color = part >= warn ? Ink.look : sign?.color ?? Ink.calm
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             HStack(spacing: 7) {
                 if let sign { Glyph(sign: sign, size: 13).frame(width: 16) }
                 Text(name).foregroundStyle(Ink.soft)

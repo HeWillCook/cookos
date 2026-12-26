@@ -52,12 +52,12 @@ struct Halves<Left: View, Right: View>: View {
     @ViewBuilder let right: Right
 
     var body: some View {
-        let layout = width >= 760 ? AnyLayout(HStackLayout(alignment: .top, spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        let layout = width >= 760 ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         layout {
-            VStack(alignment: .leading, spacing: 10) { left }.frame(width: width >= 760 ? 224 : nil)
-            VStack(alignment: .leading, spacing: 10) { right }.frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 7) { left }.frame(width: width >= 760 ? 200 : nil)
+            VStack(alignment: .leading, spacing: 6) { right }.frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 26).padding(.vertical, 14)
+        .padding(.horizontal, 18).padding(.vertical, 8)
     }
 }
 
@@ -78,10 +78,10 @@ struct GrillPlate: View {
         Plate(cut: 1, lit: model.light(on: .grill)) {
             Halves(width: width) {
                 machine
-                if on { VStack(spacing: 14) { vram; memory; disk; cpu }.padding(.top, 6) }
+                if on { VStack(spacing: 6) { vram; memory; disk; cpu } }
             } right: {
                 finished
-                graphs.frame(height: width >= 1000 ? 310 : 240)
+                graphs.frame(height: width >= 1000 ? 150 : 170)
             }
         }
     }
@@ -113,7 +113,7 @@ struct GrillPlate: View {
 
     /// What it finished, newest first, each with its picture. Two rows, and then all of them.
     @ViewBuilder private var finished: some View {
-        let over = model.over, room = width >= 760 ? width - 300 : width - 52, columns = max(2, Int(room / 178)), some = Array(over.prefix(more ? over.count : columns * 2)), bad = model.unfixed.count
+        let over = model.over, room = width >= 760 ? width - 250 : width - 36, columns = max(2, Int(room / 150)), some = Array(over.prefix(more ? over.count : columns)), bad = model.unfixed.count
         if over.isEmpty {
             HStack {
                 Text(model.jobs == nil ? "Reading the jobs" : "No jobs yet. Send one from any project folder.").foregroundStyle(Ink.soft)
@@ -122,7 +122,7 @@ struct GrillPlate: View {
             }
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46).slot()
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 12) {
                     Text("Finished jobs").font(Face.card).foregroundStyle(Ink.ink)
                     Text("The last \(over.count), \(Say.span(over.reduce(0) { $0 + max(0, ($1.ended ?? 0) - ($1.ran ?? $1.ended ?? 0)) })) of work in all").foregroundStyle(Ink.soft)
@@ -134,12 +134,12 @@ struct GrillPlate: View {
                     }
                     if bad > 0 { Text("\(bad) failed").font(Face.strong).foregroundStyle(Ink.fail) }
                     Spacer(minLength: 0)
-                    if over.count > columns * 2 { Button(more ? "Show fewer" : "Show all \(over.count)") { more.toggle() }.buttonStyle(LinkStyle()) }
+                    if over.count > columns { Button(more ? "Show fewer" : "Show all \(over.count)") { more.toggle() }.buttonStyle(LinkStyle()) }
                 }
                 .lineLimit(1)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                     ForEach(some) { job in
-                        Button { model.open = .job(job.id) } label: { JobRow(job: job, tall: true).padding(7).frame(height: 184) }
+                        Button { model.open = .job(job.id) } label: { JobRow(job: job, tall: true).padding(5).frame(height: 116) }
                             .buttonStyle(RowStyle()).slot().help("\(job.name). \(Say.ending(job)), \(Say.files(job))")
                     }
                 }
@@ -162,7 +162,7 @@ struct GrillPlate: View {
                     let ran = (model.running + model.over).first { ($0.ran ?? .infinity) <= at.timeIntervalSince1970 && at.timeIntervalSince1970 <= ($0.ended ?? .infinity) }
                     return ran?.name ?? "No job of ours"
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, 10).padding(.vertical, 5)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -206,6 +206,7 @@ struct KitchenPlate: View {
     @EnvironmentObject var model: PassModel
     let width: CGFloat
     @State private var asking = false
+    @State private var arrived = false
 
     var body: some View {
         if model.kitchen?.state == "on" { full } else { slim }
@@ -230,7 +231,7 @@ struct KitchenPlate: View {
             .padding(.horizontal, 26)
             .frame(maxHeight: .infinity)
         }
-        .frame(height: width >= 1000 ? 48 : 36)
+        .frame(height: 36)
     }
 
     private var how: some View {
@@ -252,8 +253,8 @@ struct KitchenPlate: View {
         let color = old != nil || up < guests.count ? Ink.look : guests.isEmpty ? Ink.soft : Ink.good
         return Plate(cut: 2, lit: model.light(on: .kitchen)) {
             let layout = width >= 860 ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            VStack(spacing: 10) {
-            ForEach(model.moves ?? []) { MoveRow(move: $0) }
+            VStack(spacing: 6) {
+            moves
             layout {
                 Machine(name: "Kitchen", chip: "kitchen", about: ["Beelink, Proxmox", node.map { "On for \(Say.span($0.up))" } ?? ""],
                         state: old == nil && !model.health("kitchen").isEmpty ? "" : state, color: color, health: old == nil ? model.health("kitchen") : [], glow: model.glow(.kitchen)) {
@@ -264,10 +265,10 @@ struct KitchenPlate: View {
                     }
                     if let link = kitchen?.link, let url = URL(string: link) { Button("Open Proxmox") { NSWorkspace.shared.open(url) }.buttonStyle(LinkStyle()) }
                 }
-                .frame(width: width >= 860 ? 224 : nil)
+                .frame(width: width >= 860 ? 200 : nil)
                 let rows = width >= 620 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                 rows { ForEach(guests) { blade($0) } }.frame(maxWidth: .infinity)
-                VStack(spacing: 14) {
+                VStack(spacing: 6) {
                     if let node {
                         Meter(name: "CPU", value: Say.percent(node.cpu), part: node.cpu, sign: Measure.cpu)
                         Meter(name: "Memory", value: Say.memory(node.memory), part: share(node.memory), warn: 0.95, sign: Measure.memory)
@@ -276,13 +277,32 @@ struct KitchenPlate: View {
                         Meter(name: "\(store.name), \(Say.percent(share(store.disk))) used", value: Say.free(store.disk), part: share(store.disk), warn: PassModel.full, sign: Measure.disk)
                     }
                 }
-                .frame(width: width >= 860 ? min(304, width * 0.22) : nil).padding(.top, 4)
+                .frame(width: width >= 860 ? min(280, width * 0.2) : nil)
             }
             history
             }
-            .padding(.horizontal, 26).padding(.vertical, 12)
+            .padding(.horizontal, 18).padding(.vertical, 8)
         }
-        .frame(minHeight: 160)
+        .frame(minHeight: 120)
+    }
+
+    /// What is on its way to Pantry, or did not get there, is shown whole. What arrived is one line until it is asked for.
+    @ViewBuilder private var moves: some View {
+        let all = model.moves ?? [], done = all.filter { $0.stage == "done" }
+        ForEach(all.filter { $0.stage != "done" || arrived }) { MoveRow(move: $0) }
+        if let last = done.max(by: { ($0.ended ?? 0) < ($1.ended ?? 0) }) {
+            Button { arrived.toggle() } label: {
+                HStack(spacing: 8) {
+                    Glyph(sign: Sign(symbol: "externaldrive.fill", color: Brand.violet), size: 12)
+                    Text(done.count == 1 ? "\(last.name) is in Pantry" : "\(done.count) moves to Pantry are done").font(Face.strong).foregroundStyle(Ink.ink)
+                    Text("Last \(Say.when(last.ended ?? last.started))").font(Face.small).foregroundStyle(Ink.good)
+                    Spacer(minLength: 8)
+                    Text(arrived ? "Hide" : "Show").font(Face.smallStrong).foregroundStyle(Ink.calm)
+                }
+                .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 4)
+            }
+            .buttonStyle(RowStyle()).slot()
+        }
     }
 
     /// The last day of the host and of each machine on it, from what Proxmox keeps.
@@ -311,7 +331,7 @@ struct KitchenPlate: View {
         let most = readings.flatMap { [$0.values[2], $0.values[3]].compactMap { $0 } }.max() ?? 0, top = max(most * 1.15, 1000)
         let peak = { (index: Int) in readings.compactMap { $0.values[index] }.max() ?? 0 }
         let known = brigade.first { $0.name == machine.name.lowercased() }, now = Date()
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Glyph(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 13)
                 Text(known == nil ? "The host" : Say.machine(machine.name)).font(Face.strong).foregroundStyle(Ink.ink)
@@ -321,19 +341,19 @@ struct KitchenPlate: View {
                 Trace(name: "Memory", index: 1, top: 1, color: Hue.teal, say: Say.percent),
                 Trace(name: "Net in", index: 2, top: top, mark: peak(2), marked: "Peak \(Say.rate(peak(2)))", color: Hue.violet, say: Say.rate),
                 Trace(name: "Net out", index: 3, top: top, color: Hue.copper, say: Say.rate),
-            ], span: Span(from: now.addingTimeInterval(-86_400), to: now), gap: 700, edge: 360, live: live, names: 74)
-            .frame(height: 190)
+            ], span: Span(from: now.addingTimeInterval(-86_400), to: now), gap: 700, edge: 360, live: live, names: 122)
+            .frame(height: 108)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 9).padding(.vertical, 5)
         .glass()
     }
 
     private func blade(_ guest: Kitchen.Guest) -> some View {
         let known = brigade.first { $0.name == guest.name.lowercased() }, on = guest.state == "running"
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Key(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 24)
+        return VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Key(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 18)
                     Text(Say.machine(guest.name)).font(Face.card).foregroundStyle(Ink.ink)
                     Spacer(minLength: 4)
                     Text(on ? "VM running" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : Ink.fail)
@@ -358,7 +378,7 @@ struct KitchenPlate: View {
             }
         }
         .lineLimit(1)
-        .padding(12)
+        .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glass()
         .accessibilityElement(children: .combine)
@@ -372,7 +392,7 @@ private struct MoveRow: View {
     var body: some View {
         let failed = move.stage == "failed", going = move.ended == nil, part = move.size > 0 ? min(1, move.bytes / move.size) : 0
         let color = failed ? Ink.fail : going ? Ink.work : Ink.good
-        VStack(spacing: 7) {
+        VStack(spacing: 4) {
             HStack(spacing: 10) {
                 Glyph(sign: Sign(symbol: "externaldrive.fill", color: Brand.violet), size: 14)
                 Text(going ? "Moving \(move.name) to Pantry" : failed ? "\(move.name) did not move" : "\(move.name) is in Pantry").font(Face.strong).foregroundStyle(Ink.ink)
@@ -383,7 +403,7 @@ private struct MoveRow: View {
             .lineLimit(1)
             if going { Bar(part: part, color: color) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 10).padding(.vertical, 5)
         .slot()
         .accessibilityElement(children: .combine)
     }
@@ -403,6 +423,8 @@ private struct MoveRow: View {
 struct CounterPlate: View {
     @EnvironmentObject var model: PassModel
     let width: CGFloat
+    @State private var more = false
+    private static let few = 5
 
     var body: some View {
         Plate(cut: 3, lit: model.light(on: .counter)) {
@@ -410,7 +432,7 @@ struct CounterPlate: View {
                 newest
                 let layout = width >= 1000 ? AnyLayout(HStackLayout(alignment: .top, spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
                 layout {
-                    graphs.frame(minHeight: 170, maxHeight: .infinity)
+                    graphs.frame(minHeight: 130, maxHeight: .infinity)
                     saved
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -423,7 +445,7 @@ struct CounterPlate: View {
         return Machine(name: "Counter", chip: "counter", about: ["This Mac", counter.map { "On for \(Say.uptime($0.uptime))" } ?? ""],
                        state: old.map { "Last checked \($0) ago" } ?? (counter == nil ? "Checking" : model.strained ? "Heavy load for 5 min" : health.isEmpty ? "No warnings" : ""), color: counter == nil ? nil : old != nil || model.strained ? Ink.look : Ink.good, health: health, glow: model.glow(.counter)) {
             if let counter {
-                VStack(spacing: 5) {
+                VStack(spacing: 3) {
                     if let battery = counter.battery {
                         Fact(name: "Battery", value: "\(Int(battery.percent))%" + (battery.plugged ? ", plugged in" : battery.left.map { ", \(Say.uptime($0)) left" } ?? ""),
                              color: !battery.plugged && battery.percent <= 20 ? Ink.look : Ink.ink, sign: Sign(symbol: battery.plugged ? "bolt.fill" : "battery.75percent", color: Hue.lime))
@@ -433,7 +455,7 @@ struct CounterPlate: View {
                     if let backup = counter.backup {
                         Fact(name: "Backup", value: backup.age, color: backup.overdue ? Ink.look : Ink.ink, sign: Sign(symbol: "externaldrive.badge.checkmark", color: Hue.lime)).help(backup.error ?? "The daily copy of this Mac to Pantry")
                     }
-                    Meter(name: "Disk, \(Int(counter.disk.used_percent))% used", value: "\(Say.roomy(counter.disk.free)) free", part: counter.disk.used_percent / 100, warn: counter.disk.short ? 0 : 2, sign: Measure.disk).padding(.vertical, 5)
+                    Meter(name: "Disk, \(Int(counter.disk.used_percent))% used", value: "\(Say.roomy(counter.disk.free)) free", part: counter.disk.used_percent / 100, warn: counter.disk.short ? 0 : 2, sign: Measure.disk).padding(.vertical, 2)
                 }
             }
         }
@@ -454,7 +476,7 @@ struct CounterPlate: View {
             Trace(name: "Load", index: 0, top: top, mark: cores, marked: "\(Int(cores)) cores", color: Hue.blue) { $0.formatted(.number.precision(.fractionLength(1))) },
             Trace(name: "Memory", index: 1, top: 1, color: Hue.teal, say: Say.percent),
         ], span: model.clock, gap: 150, live: model.stale("counter") == nil, names: 72)
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 5)
         .glass()
         .help("Load is how many processes wanted a core in the last minute. The dotted line is all \(Int(cores)) cores: above it, work waits.\nMemory is what apps, macOS and compression use" + (model.counter?.ram.map { ", now \(Say.memory($0))" } ?? ""))
     }
@@ -470,19 +492,23 @@ struct CounterPlate: View {
     @ViewBuilder private var saved: some View {
         if let unsaved = model.unsaved {
             let items = unsaved.items, when = unsaved.at.map { ", checked \(Say.rough(max(60, Date().timeIntervalSince1970 - $0))) ago" } ?? ""
-            VStack(alignment: .leading, spacing: 4) {
-                Text(items.isEmpty ? "No local-only work found" : "Local-only work").font(Face.strong).foregroundStyle(Ink.ink)
-                Text((items.isEmpty ? "" : "\(items.count) of \(unsaved.checked.map(String.init) ?? "the") projects have work that is on no Git remote and not in the Pantry") + (items.isEmpty ? String(when.dropFirst(2)).capitalized : when)).font(Face.small).foregroundStyle(Ink.soft).padding(.bottom, 5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help("Projects and loose files in Developer and School, the riskiest first. Other backups, like Time Machine, are not looked at")
-                ForEach(items) { item in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(items.isEmpty ? "No local-only work found" : "Local-only work").font(Face.strong).foregroundStyle(Ink.ink)
+                    Text(items.isEmpty ? String(when.dropFirst(2)).capitalized : "\(items.count) of \(unsaved.checked.map(String.init) ?? "the") projects").font(Face.small).foregroundStyle(Ink.soft)
+                    Spacer(minLength: 0)
+                    if items.count > Self.few { Button(more ? "Show fewer" : "Show all \(items.count)") { more.toggle() }.buttonStyle(LinkStyle()) }
+                }
+                .lineLimit(1)
+                .help("Work that is on no Git remote and not in the Pantry, in Developer and School, the riskiest first\(when). Other backups, like Time Machine, are not looked at")
+                ForEach(items.prefix(more ? items.count : Self.few)) { item in
                     Button { NSWorkspace.shared.open(URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath)) } label: {
                         Fact(name: item.name, value: item.state.replacingOccurrences(of: "only here", with: "no known copy"), keeps: .value, sign: Self.risk(item.state)).padding(.vertical, 1)
                     }
                     .buttonStyle(RowStyle()).help("Open \(item.path)")
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 10).padding(.vertical, 7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glass()
         }
@@ -496,29 +522,25 @@ struct SousPlate: View {
     let width: CGFloat
 
     var body: some View {
+        let now = model.allowance
         Plate(cut: 4, lit: model.light(on: .sous)) {
-            Halves(width: width) {
-                let now = model.allowance
-                HStack(spacing: 10) { Key(sign: Place.sous.sign, size: 26); Text("Sous").font(Face.name).foregroundStyle(Ink.ink) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("What the agents may still use, and their pull requests").font(Face.small).foregroundStyle(Ink.soft)
-                    Text(now.say).font(Face.strong).foregroundStyle(now.color).padding(.top, 5)
+            VStack(alignment: .leading, spacing: 6) {
+                Title(text: "Sous", note: now.say, color: now.color, sign: Place.sous.sign) {
+                    Button("Usage dashboard") { NSWorkspace.shared.open(Pass.usage) }.buttonStyle(LinkStyle())
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                Button("Open the usage dashboard") { NSWorkspace.shared.open(Pass.usage) }.buttonStyle(LinkStyle())
-            } right: {
                 limits.glass().fixedSize(horizontal: false, vertical: true)
-                pulls.glass().fixedSize(horizontal: false, vertical: true)
+                pulls.glass()
             }
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
     }
 
     /// Every open pull request with how far it is, and the last one that was merged.
     private var pulls: some View {
         let sous = model.sous, open = sous?.pulls ?? []
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 0) {
             Text(sous?.pulls == nil ? sous == nil ? "Checking the pull requests" : "The pull requests are not known" : open.isEmpty ? "No open pull requests" : "\(sous?.open ?? open.count) open pull request\((sous?.open ?? open.count) == 1 ? "" : "s")")
-                .font(Face.strong).foregroundStyle(Ink.ink).padding(.horizontal, 12).padding(.bottom, 4)
+                .font(Face.strong).foregroundStyle(Ink.ink).padding(.horizontal, 10).padding(.bottom, 2)
             ForEach(open) { pull in
                 let failed = model.unmerged[pull.url]
                 HStack(spacing: 0) {
@@ -528,75 +550,78 @@ struct SousPlate: View {
                 }
             }
             if let merged = sous?.merged {
-                Text("Merged last").font(Face.smallStrong).foregroundStyle(Ink.soft).padding(.horizontal, 12).padding(.top, 8)
+                Text("Merged last").font(Face.smallStrong).foregroundStyle(Ink.soft).padding(.horizontal, 10).padding(.top, 5)
                 row(merged, .merged, Say.when(merged.closed).prefix(1).uppercased() + Say.when(merged.closed).dropFirst(), Ink.soft)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func row(_ pull: Sous.Pull, _ sign: Sign, _ state: String, _ color: Color) -> some View {
         Button { visit(pull.url) } label: {
-            HStack(alignment: .top, spacing: 10) {
-              Key(sign: sign, size: 26).padding(.top, 2)
-              VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) { Text(pull.title).font(Face.strong).foregroundStyle(Ink.ink).lineLimit(2); Leads(out: true) }
+            HStack(alignment: .top, spacing: 8) {
+              Key(sign: sign, size: 20).padding(.top, 2)
+              VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) { Text(pull.title).font(Face.strong).foregroundStyle(Ink.ink).lineLimit(1); Leads(out: true) }
                 (Text("\(pull.repo) #\(pull.number). ").foregroundStyle(Ink.soft) + Text(state).foregroundStyle(color)).font(Face.small)
               }
             }
             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 2)
         }
         .buttonStyle(RowStyle())
     }
 
     @ViewBuilder private var limits: some View {
         if let limits = model.sous?.limits {
-            let all = inOrder(limits), wide = width >= 900
+            // A limit nothing was taken from is one line at the end, not a row.
+            let every = inOrder(limits), untouched = every.filter { $0.left == 100 && $0.pace == nil }
+            let all = every.filter { one in !untouched.contains { $0.id == one.id } }
+            let paced = width >= 540, drawn = width >= 640
             Button { NSWorkspace.shared.open(Pass.usage) } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    Grid(alignment: .leading, horizontalSpacing: 9, verticalSpacing: 3) {
                         GridRow {
                             Text("AI limits").gridCellColumns(2)
                             Text("Left").gridColumnAlignment(.trailing)
                             Text("Resets").gridColumnAlignment(.trailing)
-                            if wide {
+                            if paced {
                                 Text("Pace").gridColumnAlignment(.trailing)
-                                Text("Runs out at this pace")
-                                Text("This window")
+                                Text("Runs out")
+                                if drawn { Text("This window") }
                             }
                         }
                         .foregroundStyle(Ink.soft)
                         ForEach(all) { limit in
                             GridRow {
-                                HStack(spacing: 7) { Glyph(sign: .plan(limit.who), size: 14); Text(limit.name).foregroundStyle(Ink.ink) }.fixedSize()
+                                HStack(spacing: 5) { Glyph(sign: .plan(limit.who), size: 12); Text(limit.name).foregroundStyle(Ink.ink) }.fixedSize()
                                 Bar(part: Double(limit.left ?? 0) / 100, color: limit.low ? Ink.look : Sign.plan(limit.who).color).frame(minWidth: 24)
                                 Text(limit.amount).font(limit.left == nil ? Face.small : Face.strong).foregroundStyle(limit.low ? Ink.look : limit.left == nil ? Ink.soft : Ink.ink)
                                 Text(limit.resets.flatMap(Say.reset) ?? (limit.percent == 0 ? "—" : "Unknown")).foregroundStyle(Ink.soft).fixedSize()
-                                if wide {
+                                if paced {
                                     Text(Self.pace(limit)).foregroundStyle(limit.pace == nil ? Ink.soft : Ink.ink).fixedSize()
-                                    Text(limit.out.map(Say.clock) ?? (limit.left == 0 ? "Used up" : limit.pace == nil ? "—" : "Not before it resets"))
+                                    Text(limit.out.map(Say.clock) ?? (limit.left == 0 ? "Used up" : limit.pace == nil ? "—" : "After reset"))
                                         .foregroundStyle(limit.out != nil || limit.left == 0 ? Ink.look : Ink.soft).fixedSize()
-                                    Spark(limit: limit).frame(width: 110, height: 16)
+                                    if drawn { Spark(limit: limit).frame(width: 74, height: 12) }
                                 }
                             }
                             // No room for the columns, so only the one that matters: this will not last.
-                            if !wide, let out = limit.out {
-                                Text("Runs out about \(Say.clock(out)), at \(Self.pace(limit))").foregroundStyle(Ink.look).padding(.leading, 21)
+                            if !paced, let out = limit.out {
+                                Text("Runs out about \(Say.clock(out)), at \(Self.pace(limit))").foregroundStyle(Ink.look).padding(.leading, 17)
                             }
                         }
                     }
-                    if wide { Text("Pace is the average since each window began.").foregroundStyle(Ink.soft).padding(.top, 3) }
-                    if let old = Self.aged(all) { Text(old).foregroundStyle(Ink.soft).lineLimit(2).padding(.top, 3) }
+                    if !untouched.isEmpty { Text("Not used yet: \(untouched.map(\.name).joined(separator: "; "))").foregroundStyle(Ink.soft).lineLimit(2).padding(.top, 2) }
+                    if let old = Self.aged(all) { Text(old).foregroundStyle(Ink.soft).lineLimit(2) }
                     if let why = model.sous?.why { Text(why).foregroundStyle(Ink.look).lineLimit(2) }
                 }
                 .font(Face.small).lineLimit(1)
-                .padding(12)
+                .padding(.horizontal, 10).padding(.vertical, 7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .buttonStyle(RowStyle())
-            .help("Opens the usage dashboard. A ~ means that the number is over 10 minutes old or an estimate" + Set(limits.map(\.who)).sorted().compactMap { who in limits.first { $0.who == who }?.at.map { ".\n\(who)'s numbers are from \(Say.moment($0))" } }.joined()
+            .help("Opens the usage dashboard. Pace is the average since each window began. A ~ means that the number is over 10 minutes old or an estimate" + Set(limits.map(\.who)).sorted().compactMap { who in limits.first { $0.who == who }?.at.map { ".\n\(who)'s numbers are from \(Say.moment($0))" } }.joined()
                   + limits.compactMap { limit in limit.resets.map { "\n\(limit.name) resets \(Say.away($0))" } }.joined())
             .accessibilityHint("Opens the usage dashboard")
         } else {

@@ -12,12 +12,12 @@ struct WorkPlate: View {
         Plate(cut: 5, lit: Lit(hue: Brand.cobalt)) {
             let hours = model.hours, lanes = model.lanes, days = Day.last(14, hours)
             let used = Makers.all.filter { maker in hours.contains { $0.maker == maker } || lanes.contains { $0.spans.contains { $0.maker == maker } } }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 // Narrow, the colors go on their own line under the name.
                 let head = width >= 700 ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 head {
                     HStack(spacing: 10) {
-                        Key(sign: Sign(symbol: "chart.bar.xaxis", color: Brand.cobalt), size: 26)
+                        Key(sign: Sign(symbol: "chart.bar.xaxis", color: Brand.cobalt), size: 20)
                         Text("Agent work").font(Face.name).foregroundStyle(Ink.ink).fixedSize()
                         if let old = model.stale("record") { Text("This Mac's part is \(old) old").font(Face.small).foregroundStyle(Ink.look) }
                     }
@@ -39,16 +39,16 @@ struct WorkPlate: View {
                     timeline(lanes).glass()
                     let total = hours.filter { $0.at >= days.first!.start }
                     let tokens = total.reduce(0) { $0 + $1.tokens }, cached = total.reduce(0) { $0 + $1.cached }
-                    let layout = width >= 900 ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
+                    let layout = width >= 620 ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
                     layout {
-                        Bars(title: "Hours worked", total: Self.hours(total.reduce(0) { $0 + $1.seconds }), note: "in 14 days. Two agents at once count twice.",
-                             days: days, values: days.map(\.seconds), say: Self.hours).glass()
-                        Bars(title: "Tokens", total: Say.tokens(tokens), note: tokens > 0 ? "in 14 days, \(Say.percent(cached / tokens)) of them read again from the cache" : "in 14 days",
+                        Bars(title: "Hours", total: Self.hours(total.reduce(0) { $0 + $1.seconds }), note: "14 days",
+                             days: days, values: days.map(\.seconds), say: Self.hours).glass().help("Hours worked. Two agents at once count twice.")
+                        Bars(title: "Tokens", total: Say.tokens(tokens), note: tokens > 0 ? "14 days, \(Say.percent(cached / tokens)) cached" : "14 days",
                              days: days, values: days.map(\.tokens), say: Say.tokens).glass()
                     }
                 }
             }
-            .padding(.horizontal, 22).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
     }
 
@@ -59,8 +59,8 @@ struct WorkPlate: View {
     /// Every thread that ran in the last day, the one that ran last on top.
     private func timeline(_ lanes: [Lane]) -> some View {
         let now = Date(), span = Span(from: now.addingTimeInterval(-86_400), to: now)
-        let names = min(300, max(150, width * 0.27)), shown = Array(lanes.prefix(more ? lanes.count : Self.few))
-        return VStack(alignment: .leading, spacing: 3) {
+        let names = min(260, max(140, width * 0.27)), shown = Array(lanes.prefix(more ? lanes.count : Self.few))
+        return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
                 Text(lanes.isEmpty ? "Nothing ran in the last 24 hours" : "Last 24 hours, \(lanes.count) thread\(lanes.count == 1 ? "" : "s")").font(Face.strong).foregroundStyle(Ink.ink).lineLimit(1)
                     .frame(width: names, alignment: .leading)
@@ -76,10 +76,10 @@ struct WorkPlate: View {
                 .frame(height: 16)
             }
             ForEach(shown) { lane in row(lane, span, names) }
-            if lanes.count > Self.few { Button(more ? "Show fewer" : "Show all \(lanes.count)") { more.toggle() }.buttonStyle(LinkStyle()).padding(.top, 4) }
+            if lanes.count > Self.few { Button(more ? "Show fewer" : "Show all \(lanes.count)") { more.toggle() }.buttonStyle(LinkStyle()).padding(.top, 2) }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func row(_ lane: Lane, _ span: Span, _ names: CGFloat) -> some View {
@@ -90,28 +90,28 @@ struct WorkPlate: View {
                     Spacer(minLength: 2)
                     if lane.machine != nil { Host(machine: lane.machine) }
                 }
-                .frame(width: names, height: 16)
+                .frame(width: names, height: 14)
             }
             .buttonStyle(RowStyle()).help(lane.helper ? "\(lane.title), a helper" : lane.title)
             GeometryReader { box in
                 let wide = box.size.width
                 ZStack(alignment: .topLeading) {
-                    Rectangle().fill(Ink.track.opacity(0.35)).frame(height: 1).offset(y: 7.5)
+                    Rectangle().fill(Ink.track.opacity(0.35)).frame(height: 1).offset(y: 6.5)
                     ForEach(span.marks(max(2, wide / 90)), id: \.self) { mark in
-                        Rectangle().fill(Ink.line).frame(width: 1, height: 19).offset(x: wide * span.place(mark), y: -2)
+                        Rectangle().fill(Ink.line).frame(width: 1, height: 15).offset(x: wide * span.place(mark), y: -1)
                     }
                     ForEach(Array(lane.spans.enumerated()), id: \.offset) { _, turn in
                         let from = max(0, span.place(Date(timeIntervalSince1970: turn.from))), to = min(1, span.place(Date(timeIntervalSince1970: turn.to)))
                         let long = max(2, wide * (to - from) - 0.5)
-                        Rectangle().fill(Makers.color(turn.maker)).frame(width: long, height: 11)
+                        Rectangle().fill(Makers.color(turn.maker)).frame(width: long, height: 9)
                             .overlay(alignment: .bottom) { if turn.failed { Rectangle().fill(Ink.fail).frame(height: 3) } }
                             .overlay(alignment: .trailing) { if turn.live { Rectangle().fill(Ink.ink).frame(width: 2) } }
                             .help("\(lane.title)\n\(Say.time(turn.from)) to \(turn.live ? "now" : Say.time(turn.to)), \(Say.span(turn.to - turn.from)), \(Makers.name(turn.maker))\(turn.failed ? ", failed" : "")")
-                            .offset(x: min(wide * from, wide - long), y: 2)
+                            .offset(x: min(wide * from, wide - long), y: 2.5)
                     }
                 }
             }
-            .frame(height: 15)
+            .frame(height: 14)
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(lane.spans.count) turns, \(Self.hours(lane.spans.reduce(0) { $0 + $1.to - $1.from }))")
@@ -146,25 +146,20 @@ struct Bars: View {
 
     var body: some View {
         let sums = values.map { $0.values.reduce(0, +) }, top = max(sums.max() ?? 0, 0.0001)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(Face.strong).foregroundStyle(Ink.ink).fixedSize()
-                Text(total).font(Face.card).foregroundStyle(Ink.ink).fixedSize()
-                Text(note).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 3) {
+            // Pointed at, the line says that day instead of the two weeks.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let over {
-                    Text("\(Date(timeIntervalSince1970: days[over].start).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(say(sums[over]))").font(Face.smallStrong).foregroundStyle(Ink.ink)
-                    ForEach(Makers.all.filter { values[over][$0] != nil }, id: \.self) { maker in
-                        Text("\(Makers.name(maker)) \(say(values[over][maker]!))").font(Face.small).foregroundStyle(Ink.soft)
-                    }
+                    Text("\(Date(timeIntervalSince1970: days[over].start).formatted(.dateTime.month(.abbreviated).day())), \(say(sums[over]))").font(Face.smallStrong).foregroundStyle(Ink.ink).fixedSize()
+                    Text(Makers.all.filter { values[over][$0] != nil }.map { "\(Makers.name($0)) \(say(values[over][$0]!))" }.joined(separator: ", ")).font(Face.small).foregroundStyle(Ink.soft)
                 } else {
-                    Text("Highest day, \(say(sums.max() ?? 0))").font(Face.small).foregroundStyle(Ink.soft)
+                    Text(title).font(Face.strong).foregroundStyle(Ink.ink).fixedSize()
+                    Text(total).font(Face.card).foregroundStyle(Ink.ink).fixedSize()
+                    Text("\(note), most in a day \(say(sums.max() ?? 0))").font(Face.small).foregroundStyle(Ink.soft).minimumScaleFactor(0.85)
                 }
                 Spacer(minLength: 0)
             }
-            .lineLimit(1)
+            .lineLimit(1).frame(height: 17)
             GeometryReader { box in
                 let slot = box.size.width / CGFloat(max(1, days.count))
                 Canvas { draw, size in
@@ -194,9 +189,9 @@ struct Bars: View {
                     if case .active(let point) = phase { over = min(days.count - 1, max(0, Int(point.x / slot))) } else { over = nil }
                 }
             }
-            .frame(height: 120)
+            .frame(height: 68)
         }
-        .padding(12)
+        .padding(.horizontal, 10).padding(.vertical, 7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(total) \(note)")
     }
