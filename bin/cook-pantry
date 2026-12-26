@@ -13,6 +13,7 @@ from pathlib import Path
 HOME = Path(os.path.realpath(Path.home()))
 CONFIG = HOME / '.config/cookos/pantry'
 BY_SSH = HOME / '.config/cookos/pantry-ssh'          # host:folder, the same Pantry asked over SSH
+URL_FILE = HOME / '.config/cookos/pantry-url'        # optional smb:// URL to auto-mount Pantry on Mac
 STATE = HOME / '.local/state/cookos/pantry'
 ROOT = Path(os.path.realpath(__file__)).parent.parent
 MARK = '.pantry'
@@ -38,12 +39,29 @@ def nfc(text):
     return unicodedata.normalize('NFC', str(text))
 
 
+def auto_mount(root):
+    """If a Pantry share URL is saved on macOS, try mounting it quietly before giving up."""
+    if sys.platform != 'darwin' or not URL_FILE.exists():
+        return False
+    url = URL_FILE.read_text().strip()
+    if not url:
+        return False
+    print('Connecting to Pantry…', file=sys.stderr, flush=True)
+    subprocess.run(['open', '-g', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        if (root / MARK).is_file():
+            return True
+        time.sleep(0.4)
+    return False
+
+
 def pantry():
     if not CONFIG.exists():
         raise Stop('Pantry is not set up here. Once it is mounted, run: cook pantry <folder>')
     root = Path(CONFIG.read_text().strip())
     # An unmounted share can leave an empty folder behind. Never write into that.
-    if not (root / MARK).is_file():
+    if not (root / MARK).is_file() and not auto_mount(root):
         raise Stop(f'Pantry is not reachable at {root}. Connect it and try again.')
     return root
 
@@ -327,8 +345,45 @@ def in_git(name):
     return '/'.join(parts[:parts.index('.git') + 1]) if '.git' in parts[:-1] else ''
 
 
+def pick_to_store():
+    """Interactive picker for `cook store` with no path: choose from items out on the Counter."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or not shutil.which('fzf'):
+        raise Stop('Pass a file or folder to put away, e.g. cook store ~/School/2026-fall/CS-3210')
+    places = [p for pattern in ('Developer/*', 'School/*/*', BOX + '/*', BORROWED + '/*') for p in HOME.glob(pattern)
+              if not p.is_symlink() and not p.name.startswith('.')
+              and Path(os.path.realpath(p)) != ROOT and ROOT not in Path(os.path.realpath(p)).parents]
+    if not places:
+        raise Stop('Nothing on the Counter to put away.')
+    with ThreadPoolExecutor(6) as pool:
+        rows = sorted(zip(places, pool.map(look, places)), key=lambda item: -item[1]['bytes'])
+    now = time.time()
+    lines = []
+    for path, r in rows:
+        days = int((now - r['used']) / 86400)
+        ago = 'today' if days < 1 else f'{days}d ago'
+        mark = '✓' if r['safe'] else '•'
+        lines.append(f'{size(r["bytes"]):>8}  {mark} {r["path"]}  ({ago}, {r["state"]})\t{path}')
+    env = dict(os.environ, FZF_DEFAULT_OPTS_FILE=str(ROOT / 'terminal/forge/fzfrc'))
+    env.pop('FZF_DEFAULT_OPTS', None)
+    picked = subprocess.run(
+        ['fzf', '--no-multi', '--delimiter=\t', '--with-nth=1', '--prompt=Store in Pantry › ',
+         '--header=Enter copies to Pantry, verifies every file, and moves the Mac copy to Trash.'],
+        input='\n'.join(lines), stdout=subprocess.PIPE, text=True, env=env,
+    )
+    if picked.returncode in (1, 130):
+        return None
+    if picked.returncode:
+        raise Stop('fzf could not open the list.')
+    return picked.stdout.rstrip('\n').split('\t', 1)[1]
+
+
 def store(args):
     root = pantry()
+    if not args.path:
+        picked = pick_to_store()
+        if not picked:
+            return
+        args.path = picked
     given = Path(args.path).expanduser()
     if not given.is_symlink() and not given.exists():
         raise Stop(f'Not found: {args.path}')
@@ -656,6 +711,13 @@ def counter(args):
 
 
 def setup(args):
+    if args.url:
+        if '://' not in args.url:
+            raise Stop('Give a share URL, like smb://pantry/Library.')
+        URL_FILE.parent.mkdir(parents=True, exist_ok=True)
+        URL_FILE.write_text(args.url + '\n')
+        print(f'Pantry will auto-connect via {args.url} when needed.')
+        return
     if args.ssh:
         if ':' not in args.ssh:
             raise Stop('Give it as host:folder, like pantry:Pantry/Library.')
@@ -667,10 +729,20 @@ def setup(args):
             raise Stop(f'{args.ssh} did not answer as the folder at {root}. Nothing changed.')
         print(f'Pantry checks its own copies, asked at {args.ssh}')
         return
+    if args.path == 'open' and not Path('open').is_dir():
+        root = pantry()
+        if sys.platform == 'darwin':
+            subprocess.run(['open', str(root)], check=True)
+        else:
+            print(root)
+        return
     if not args.path:
         root = pantry()
         use = shutil.disk_usage(root)
         print(f'Pantry  {root}\n{size(use.used)} used, {size(use.free)} free')
+        print('  cook store   put something away (moves Mac copy to Trash after verifying)')
+        print('  cook find    search Pantry and bring something back')
+        print('  cook pantry open   browse Pantry in Finder')
         return
     root = Path(os.path.realpath(Path(args.path).expanduser()))
     if not root.is_dir():
@@ -704,7 +776,7 @@ def main():
     p.add_argument('path', help='path inside Pantry')
     p.set_defaults(run=get)
     p = commands.add_parser('store', help='put a file or folder away in Pantry')
-    p.add_argument('path')
+    p.add_argument('path', nargs='?')
     p.add_argument('--as', dest='shelf', metavar='PATH', help='where it goes inside Pantry')
     p.add_argument('--keep', action='store_true', help='leave the copy here too')
     p.add_argument('--dry-run', action='store_true')
@@ -712,10 +784,11 @@ def main():
     p = commands.add_parser('counter', help='show what is out on this machine')
     p.add_argument('--json', action='store_true')
     p.set_defaults(run=counter)
-    p = commands.add_parser('pantry', help='show Pantry, or set where it is')
+    p = commands.add_parser('pantry', help='show Pantry, open it in Finder, or set where it is')
     p.add_argument('path', nargs='?')
     p.add_argument('--adopt', action='store_true')
     p.add_argument('--ssh', metavar='HOST:FOLDER', help='the same folder over SSH, so Pantry can check its own copies')
+    p.add_argument('--url', metavar='URL', help='share URL (e.g. smb://pantry/Library) to auto-connect when unmounted')
     p.set_defaults(run=setup)
     args = parser.parse_args()
     lock = None

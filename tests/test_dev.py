@@ -40,6 +40,25 @@ class Dev(unittest.TestCase):
         for folder in ('Developer/pixle', 'School/2027-spring/cs3210', 'School/2027-spring/cs3210/code/xv6'):
             self.assertIn(f'{self.home / folder}\n', listed)
 
+    def test_the_picker_includes_archived_pantry_projects(self):
+        import json
+        state = self.home / '.local/state/cookos/pantry'
+        state.mkdir(parents=True)
+        (state / 'index.json').write_text(json.dumps({
+            'time': 0,
+            'rows': [
+                ['d', 0, 'Developer/pixle'],                      # already local -> skip
+                ['d', 0, 'Developer/archived-app'],               # archived -> show
+                ['d', 0, 'School/2026-fall/CS-2200'],             # archived -> show
+                ['d', 0, 'School/2026-fall/CS-2200/work'],        # subfolder -> skip
+            ],
+        }))
+        listed = self.run_it('cook-project').stderr
+        self.assertIn('[pantry] Developer/archived-app\n', listed)
+        self.assertIn('[pantry] School/2026-fall/CS-2200\n', listed)
+        self.assertNotIn('[pantry] Developer/pixle\n', listed)
+        self.assertNotIn('[pantry] School/2026-fall/CS-2200/work\n', listed)
+
 
 if __name__ == '__main__':
     unittest.main()

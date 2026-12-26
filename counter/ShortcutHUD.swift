@@ -58,7 +58,8 @@ let keyLayers: [KeyLayer] = [
              keys: numbered(1...9) { n in
                  Shortcut("win \(n)", "Go to tmux window \(n)")
              }.merging([
-                 "p": Shortcut("project", "Switch to another project"),
+                 "p": Shortcut("project", "Switch projects (local, Stove, or archived in Pantry)"),
+                 "s": Shortcut("Stove", "Sync this project to Stove and open a clean window there"),
                  "g": Shortcut("Lazygit", "Review this repository in Lazygit"),
                  "t": Shortcut("new", "Open a new tmux window here"),
                  "d": Shortcut("split", "Split side by side. Add Shift to split top and bottom"),

@@ -304,6 +304,13 @@ class Pantry(unittest.TestCase):
         self.write('a.md', 'changed')
         self.assertEqual(state()['~/School/2026-fall/CS-3210'], (False, 'changed since Pantry'))
 
+    def test_pantry_url_and_no_arg_store_non_tty(self):
+        out = self.cook('pantry', '--url', 'smb://pantry/Library')
+        self.assertIn('auto-connect', out)
+        self.assertEqual((self.home / '.config/cookos/pantry-url').read_text().strip(), 'smb://pantry/Library')
+        self.assertIn('cook store', self.cook('pantry'))
+        self.assertIn('Pass a file or folder', self.cook('store', ok=False))
+
 
 if __name__ == '__main__':
     unittest.main()

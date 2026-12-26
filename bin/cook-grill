@@ -14,6 +14,7 @@ BATCH_SSH = ['ssh', '-T', '-oBatchMode=yes', '-oConnectTimeout=5',
              '-oServerAliveInterval=5', '-oServerAliveCountMax=2', SSH[-1]]
 SKIP = ['.git', 'node_modules', '.venv', '__pycache__', '.DS_Store', '.cook-start']
 JOBS = Path.home() / '.local/state/cookos/jobs'      # One record and one log per job, for The Pass.
+SOMETIMES = Path.home() / '.config/cookos/sometimes'  # Machines cook wake knows how to wake.
 KEEP, NEAR = 40, 7200                   # At least this many of them, and all from the last seconds the graphs show.
 STILLS = {'.png', '.jpg', '.jpeg', '.exr', '.tif', '.tiff', '.webp', '.hdr'}
 VIDEOS = {'.mp4', '.mov', '.mkv', '.webm', '.m4v'}
@@ -39,6 +40,7 @@ USAGE = """Usage: cook grill                     Show the GPU and whether it is 
                                       Send this folder, run the command, bring the results back
        cook grill run --wait ...      Wait for the Grill to be free, first come, first served
        cook grill run --force ...     Ignore GPU activity while still requiring a free reservation
+       cook grill run --no-wake ...   Do not automatically wake the Grill if it is asleep
        cook grill shell               Open a shell there
        cook grill clean               Delete this folder's copy there
 
@@ -563,13 +565,31 @@ def ahead(ticket):
     return ''
 
 
-def run(command, force=False, wait=False, name=None):
+def can_wake():
+    """Whether `cook wake` knows how to wake the Grill."""
+    try:
+        rows = (line.split('#')[0].split() for line in SOMETIMES.read_text().splitlines())
+        return any(len(row) == 2 and row[0].lower() == 'grill' for row in rows)
+    except OSError:
+        return False
+
+
+def wake_grill():
+    """Send Wake-on-LAN to the Grill and wait for it to answer."""
+    helper = Path(os.path.realpath(__file__)).parent / 'cook-wake'
+    if not helper.is_file():
+        return False
+    print('Grill is asleep. Waking it…', file=sys.stderr, flush=True)
+    return subprocess.run([str(helper), 'grill'], stdin=subprocess.DEVNULL).returncode == 0
+
+
+def run(command, force=False, wait=False, name=None, auto_wake=True):
     folder = Path.cwd()
     name = named(name, folder)
     there = job(folder)
     token = secrets.token_hex(12)
     script = job_script(there, command, token)
-    last, ticket = '', None                 # A job gets a ticket when it holds the Grill or starts to wait for it.
+    last, ticket, woke = '', None, False    # A job gets a ticket when it holds the Grill or starts to wait for it.
     try:
         while True:
             try:
@@ -578,7 +598,21 @@ def run(command, force=False, wait=False, name=None):
                     raise Busy(f'{first} is next.' if wait else f'{first} waits for the Grill already. Add --wait to go after it.')
                 check(force)
                 return run_job(folder, there, command, script, token, force, name, ticket)
-            except (Busy, Unknown) as error:
+            except Unknown as error:
+                if auto_wake and not woke and can_wake():
+                    woke = True
+                    if wake_grill():
+                        continue
+                if not wait:
+                    raise
+                if not ticket or 'ended' in ticket.about:
+                    ticket = Ticket(folder, there, command, name, 'waiting')
+                message = str(error).splitlines()[0]
+                if message != last:
+                    print(f'{message} Waiting…', file=sys.stderr, flush=True)
+                    last = message
+                time.sleep(5)
+            except Busy as error:
                 if not wait:
                     raise
                 if not ticket or 'ended' in ticket.about:
@@ -619,14 +653,15 @@ def main(args):
         elif args[0] == 'run' and len(args) > 1:
             command = args[1:]
             flags, name = set(), None
-            while command and command[0] in ('--force', '--wait', '--name'):
+            while command and command[0] in ('--force', '--wait', '--name', '--no-wake'):
                 flag = command.pop(0)
                 flags.add(flag)
                 if flag == '--name':
                     name = command.pop(0) if command else ''
             if not command:
                 raise Stop('Run what?')
-            return run(command, force='--force' in flags, wait='--wait' in flags, name=name)
+            return run(command, force='--force' in flags, wait='--wait' in flags,
+                       name=name, auto_wake='--no-wake' not in flags)
         elif args == ['shell']:
             return subprocess.run(SSH).returncode
         elif args == ['clean']:
