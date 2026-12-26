@@ -21,7 +21,9 @@ VIDEOS = {'.mp4', '.mov', '.mkv', '.webm', '.m4v'}
 LINEAR = {'.exr', '.hdr'}               # These hold linear light, which looks far too dark as it is.
 BUSY = 4096                             # MiB of video memory. A game uses more than the desktop.
 CHECK_TIMEOUT = 15
-LOCK = r'"$env:USERPROFILE\.cook-grill.lock"'
+# Every account that runs jobs there holds the same file. Until grill/ssh.ps1 makes the folder, cook holds its own.
+LOCK = (r'$(if (Test-Path "$env:ProgramData\CookOS\jobs") {"$env:ProgramData\CookOS\jobs\lock"} '
+        r'else {"$env:USERPROFILE\.cook-grill.lock"})')
 GPU_QUERY = 'nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits'
 APPS_QUERY = 'nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader'
 JOB_EVENT = r'Global\CookGrill-'

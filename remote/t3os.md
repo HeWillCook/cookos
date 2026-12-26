@@ -21,7 +21,36 @@ The VM sits on the home network and on the tailnet, and each needs its own wall.
 | Wall | Stops Oven reaching | Set in |
 | --- | --- | --- |
 | Proxmox firewall on the VM | The home network: Proxmox, Pantry, Stove, the router | Kitchen |
-| Tailscale tag `tag:t3os` | Every machine on the tailnet | Admin console |
+| Tailscale tag `tag:t3os` | Every machine on the tailnet, except SSH to the Grill | Admin console |
+
+## GPU jobs on the Grill
+
+The one way through the walls. `cook grill run` works on Oven, into its own Grill account.
+
+**What a tricked agent can do with it:** run any program on the Grill as a user without admin rights. So it can use the GPU, fill the disk and send data to the internet, and a Windows flaw that gives it admin would give it the whole Grill.
+
+**What holds it in:**
+
+| Where | What |
+| --- | --- |
+| Tailscale policy | `tag:t3os` reaches the Grill on TCP 22 and nothing else |
+| Grill account `oven` | No admin rights. It cannot see the files of `cook`, so it cannot change what comes back to the Counter |
+| Windows Firewall | `oven` cannot connect to the home network, the tailnet or IPv6. Ordinary programs are stopped. Windows' own file sharing and ping run as the system and are not, so shares at home need their passwords |
+| Folders | `oven` cannot open the folders made straight on a drive, such as `C:\tools`. Run `ssh.ps1` again after adding one |
+| SSH key | Only from Oven's Tailscale address, with no terminal and no port forwarding |
+
+**Setting it up:**
+
+1. On Oven: `ssh-keygen -t ed25519 -N '' -C oven -f ~/.ssh/cook_grill_ed25519`, and add `Host grill` to `~/.ssh/config` with the Grill's name, `User oven` and that key. Copy the Grill's line from the Mac's `~/.ssh/known_hosts`.
+2. On the Grill, as admin: `grill\ssh.ps1 -OvenKey '<the .pub line>' -OvenAddress <Oven's tailscale ip -4>`.
+3. In the Tailscale policy, give the Grill a name under `hosts`, add the grant, and change `tests` so that port is accepted and the rest still denied:
+
+   ```json
+   "hosts":  { "grill": "<the Grill's Tailscale IPv4>" },
+   "grants": [ { "src": ["tag:t3os"], "dst": ["grill"], "ip": ["tcp:22"] } ]
+   ```
+
+Oven cannot wake the Grill, so its jobs run only while the Grill is on. The Proxmox firewall keeps Oven off the home network, so files travel through a Tailscale relay: fine for scripts and scenes, slow for large footage. The Pass shows that the Grill is taken, without the progress of Oven's job. To cut Oven off, remove the grant.
 
 ## Steps
 
