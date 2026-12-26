@@ -16,7 +16,7 @@ extension PassModel {
             guard let worst = matters.first else { return unknown.isEmpty ? ("Nothing", Ink.good) : ("Still checking", Ink.look) }
             return (tally, worst.color)
         case .agents:
-            guard let all = agents?.working, stale("agents") == nil else { return (agents == nil ? "Checking" : "No answer", agents == nil ? Ink.soft : Ink.look) }
+            guard let all = self.all?.working, !all.isEmpty || stale("agents") == nil else { return (agents == nil ? "Checking" : "No answer", agents == nil ? Ink.soft : Ink.look) }
             let asks = all.filter(\.asks).count, busy = all.filter(\.active).count
             return asks > 0 ? ("\(asks) waiting for you", Ink.look) : busy > 0 ? ("\(busy) working", Ink.work) : all.isEmpty ? ("None working", Ink.soft) : ("\(all.count) waiting", Ink.soft)
         case .grill:
@@ -285,21 +285,25 @@ struct AgentsPlate: View {
     @EnvironmentObject var model: PassModel
 
     var body: some View {
-        let working = model.agents?.working ?? [], recent = (model.agents?.recent ?? []).prefix(working.count > 2 ? 5 : 8), old = model.stale("agents")
+        let all = model.all, working = all?.working ?? [], recent = (all?.recent ?? []).prefix(working.count > 2 ? 5 : 8), old = model.stale("agents")
+        // Past three, one card for each would push everything else off the screen. Only the ones with a question stay whole.
+        let crowded = working.count > 3
         Plate(cut: 3, lit: model.light(on: .agents)) {
             VStack(alignment: .leading, spacing: 8) {
-                Title(text: "Agents", note: working.isEmpty || old != nil ? "" : model.light(.agents).say, sign: Place.agents.sign) {
-                    if model.agents?.working != nil { Button("All agents") { model.open = .agents }.buttonStyle(LinkStyle()) }
+                Title(text: "Agents", note: working.isEmpty ? "" : model.light(.agents).say, sign: Place.agents.sign) {
+                    if all != nil { Button("All agents") { model.open = .agents }.buttonStyle(LinkStyle()) }
                     Button("Open T3 Code") { Pass.agents() }.buttonStyle(LinkStyle())
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    if let old { say("T3 Code last answered \(old) ago", Ink.look) }
-                    else if working.isEmpty { say(model.agents == nil ? "Checking" : model.agents?.working == nil ? "T3 Code did not answer" : "No agent is working", Ink.soft) }
+                    if let old { say("This Mac's T3 Code last answered \(old) ago", Ink.look) }
+                    else if model.agents != nil, model.agents?.working == nil { say("This Mac's T3 Code did not answer", Ink.look) }
+                    else if working.isEmpty { say(model.agents == nil ? "Checking" : "No agent is working", Ink.soft) }
+                    ForEach(model.missing, id: \.name) { say($0.why, Ink.look, tight: true) }
                     ForEach(working) { thread in
-                        Button { model.open = .agent(thread.id) } label: { busy(thread) }.buttonStyle(RowStyle())
+                        Button { model.open = .agent(thread.id) } label: { if crowded && !thread.asks { short(thread) } else { busy(thread) } }.buttonStyle(RowStyle())
                         if thread.id != working.last?.id { Rectangle().fill(Ink.line).frame(height: 1).padding(.horizontal, 12) }
                     }
-                    if !recent.isEmpty, old == nil {
+                    if !recent.isEmpty {
                         if !working.isEmpty { Rectangle().fill(Ink.line).frame(height: 1).padding(.top, 4) }
                         Part(text: "Finished lately")
                         ForEach(recent) { thread in Button { model.open = .agent(thread.id) } label: { over(thread) }.buttonStyle(RowStyle()) }
@@ -312,17 +316,25 @@ struct AgentsPlate: View {
         }
     }
 
-    private func say(_ text: String, _ color: Color) -> some View { Text(text).foregroundStyle(color).padding(12) }
+    private func say(_ text: String, _ color: Color, tight: Bool = false) -> some View {
+        Text(text).font(tight ? Face.small : Face.text).foregroundStyle(color).padding(.horizontal, 12).padding(.vertical, tight ? 4 : 12)
+    }
+
+    private func state(_ thread: Agents.Thread) -> some View {
+        let quiet = Say.quiet(thread) ?? 0
+        return Text(thread.asks ? "Waits for your answer" : Say.agent(thread)).font(Face.smallStrong)
+            .foregroundStyle(thread.asks || quiet > 900 ? Ink.look : quiet > 180 || !thread.active ? Ink.soft : Ink.work).layoutPriority(1)
+    }
 
     private func busy(_ thread: Agents.Thread) -> some View {
-        let now = Date().timeIntervalSince1970, quiet = (Say.quiet(thread) ?? 0) > 900
+        let now = Date().timeIntervalSince1970
         return HStack(alignment: .top, spacing: 11) {
           Key(sign: .maker(thread.maker), size: 34, lit: thread.active && (Say.quiet(thread) ?? 0) <= 180).padding(.top, 1)
           VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text(thread.title).font(Face.strong).foregroundStyle(Ink.ink)
                 Spacer(minLength: 6)
-                Text(thread.asks ? "Waits for your answer" : Say.agent(thread)).font(Face.smallStrong).foregroundStyle(thread.asks || quiet ? Ink.look : Say.quiet(thread) ?? 0 > 180 || !thread.active ? Ink.soft : Ink.work).layoutPriority(1)
+                state(thread)
                 Leads()
             }
             .lineLimit(1)
@@ -339,11 +351,45 @@ struct AgentsPlate: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Its model, and the group it has in the sidebar.
+    /// The same in three lines: who and how, where, and the newest thing it said or did.
+    private func short(_ thread: Agents.Thread) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+          Key(sign: .maker(thread.maker), size: 28, lit: thread.active && (Say.quiet(thread) ?? 0) <= 180).frame(width: 34).padding(.top, 2)
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(thread.title).font(Face.strong).foregroundStyle(Ink.ink)
+                Spacer(minLength: 6)
+                state(thread)
+                Leads()
+            }
+            .lineLimit(1)
+            who(thread)
+            let waits = thread.state == "waiting" ? thread.on.flatMap { $0.isEmpty ? nil : "Waits on: \($0)" } : nil
+            if let words = [waits, thread.act, thread.said, thread.asked_for].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                Text(words).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).truncationMode(.tail)
+            }
+          }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Its machine, its model, the group it has in the sidebar, and how full its context is.
+    /// Narrow, the word "context" goes first, then the end of the group's name. The model stays whole.
     private func who(_ thread: Agents.Thread) -> some View {
+        ViewThatFits(in: .horizontal) {
+            who(thread, word: true)
+            who(thread, word: false)
+        }
+    }
+
+    private func who(_ thread: Agents.Thread, word: Bool) -> some View {
         HStack(spacing: 10) {
-            Text(thread.model).font(Face.smallStrong).foregroundStyle(Ink.ink)
+            Host(machine: thread.machine)
+            Text(thread.model).font(Face.smallStrong).foregroundStyle(Ink.ink).layoutPriority(1)
             Belongs(group: thread.group)
+            Spacer(minLength: 0)
+            if let context = thread.context { Fill(context: context, word: word) }
         }
         .lineLimit(1)
     }
@@ -357,7 +403,7 @@ struct AgentsPlate: View {
     }
 
     private func over(_ thread: Agents.Thread) -> some View {
-        let new = model.agents?.unread.contains { $0.id == thread.id } == true
+        let new = model.all?.unread.contains { $0.id == thread.id } == true
         return HStack(alignment: .top, spacing: 11) {
           Key(sign: .maker(thread.maker), size: 28).frame(width: 34).padding(.top, 2)
           VStack(alignment: .leading, spacing: 1) {
@@ -366,7 +412,8 @@ struct AgentsPlate: View {
                 if let group = thread.group { Glyph(sign: .group(group), size: 13) }
                 if new { Text("Not opened yet").font(Face.smallStrong).foregroundStyle(Ink.calm) }
                 Spacer(minLength: 6)
-                Text("\(thread.failed ? "Stopped " : "")\(Say.moment(thread.at))").font(Face.small).foregroundStyle(thread.failed ? Ink.fail : Ink.soft).layoutPriority(1)
+                Host(machine: thread.machine)
+                Text("\(Say.finish(thread) == "Finished" ? "" : Say.finish(thread) + " ")\(Say.moment(thread.at))").font(Face.small).foregroundStyle(thread.failed ? Ink.fail : Ink.soft).layoutPriority(1)
                 Leads()
             }
             .lineLimit(1)
@@ -374,6 +421,34 @@ struct AgentsPlate: View {
           }
         }
         .padding(.horizontal, 12).padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Which machine a thread is on.
+struct Host: View {
+    let machine: String?
+    var body: some View {
+        Text(Say.host(machine)).font(Face.make(10, 650)).foregroundStyle(machine == nil ? Ink.soft : Brand.frost)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder((machine == nil ? Ink.soft : Brand.frost).opacity(0.45), lineWidth: 1) }
+            .fixedSize()
+    }
+}
+
+/// How full an agent's context is. Yellow once it is close to being cut down.
+struct Fill: View {
+    let context: [Double]
+    var word = true
+
+    var body: some View {
+        let part = share(context), full = part >= 0.8
+        HStack(spacing: 6) {
+            Bar(part: part, color: full ? Ink.look : Ink.calm, height: 4).frame(width: 44)
+            Text(Say.percent(part) + (word ? " context" : "")).font(Face.small).foregroundStyle(full ? Ink.look : Ink.soft)
+        }
+        .fixedSize()
+        .help("\(Say.tokens(context.first ?? 0)) of \(Say.tokens(context.last ?? 0)) tokens")
         .accessibilityElement(children: .combine)
     }
 }

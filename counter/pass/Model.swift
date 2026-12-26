@@ -110,9 +110,12 @@ struct Kitchen: Decodable {
         let memory: [Double]
         var backup, allowed: Double?
         var offsite: Offsite?
+        /// The filesystems inside it, largest first. Only a running VM with its guest agent has any.
+        var volumes: [Volume]?
         /// Older than its job's schedule allows, or two days when no job names it. When Proxmox lists none at all, nobody knows.
         var overdue: Bool { backup.map { Date().timeIntervalSince1970 - $0 > allowed ?? 172_800 } ?? false }
     }
+    struct Volume: Decodable { let at: String; let disk: [Double] }
     struct Offsite: Decodable {
         let checked: Bool
         var at: Double?
@@ -130,6 +133,12 @@ struct Kitchen: Decodable {
     var stores: [Store]?
     var tasks: [Task]?
     var latest: Latest?
+}
+
+/// The Kitchen's last day: rows of [when, cpu, memory, bytes in a second, bytes out a second].
+struct Trends: Decodable {
+    struct Machine: Decodable, Identifiable { let name: String; let rows: [[Double?]]; var id: String { name } }
+    let machines: [Machine]
 }
 
 struct Counter: Decodable {
@@ -174,7 +183,12 @@ struct Sous: Decodable {
         let id, who, window: String
         let given, ends: Double?
         let exact: Bool
-        enum CodingKeys: String, CodingKey { case id, who, window, exact, at, given = "percent", ends = "resets" }
+        /// Percent used an hour on average since the window began, and when that uses it up, if that is before it starts again.
+        var pace, out: Double?
+        /// When the window began, and [when, percent used] since then.
+        var begins: Double?
+        var line: [[Double]]?
+        enum CodingKeys: String, CodingKey { case id, who, window, exact, at, pace, out, begins, line, given = "percent", ends = "resets" }
         /// It has started again since this answer, so the old number says nothing.
         private var past: Bool { ends.map { $0 <= Date().timeIntervalSince1970 } ?? false }
         /// How much is used. nil when its provider did not say.
@@ -195,7 +209,8 @@ struct Sous: Decodable {
         /// "~18% left this week" in as few words as there are: "weekly ~18% left".
         var brief: String {
             let when = resets.flatMap(Say.reset).map { ", resets \($0)" } ?? ""
-            return "\(span) \(left == 0 ? exact ? "used up" : "probably used up" : "\(amount) left")\(when)"
+            let early = out.map { ", runs out about \(Say.clock($0)) at this pace" } ?? ""
+            return "\(span) \(left == 0 ? exact ? "used up" : "probably used up" : "\(amount) left")\(when)\(early)"
         }
     }
     struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; let closed: Double; var needs, state, head: String?; var ready, waits, can: Bool?; var id: String { url } }
@@ -226,26 +241,50 @@ struct Agents: Decodable {
         var left: [String]?
         /// What ended its work, if that was an error.
         var why: String?
+        /// "stopped", "interrupted" or "not started", when it did not simply finish.
+        var end: String?
+        /// How many tokens of its context are used, and how many fit.
+        var context: [Double]?
+        /// The machine it is on. nil is this Mac.
+        var machine: String?
+        var archived: Bool?
         /// It works now, not only later when something else is ready.
-        var active: Bool { !asks && state != "waiting" }
+        var active: Bool { !asks && (state == "running" || state == "starting") }
         var moved: Double?
         var place: String { project == "No project" || project.isEmpty ? "" : project }
     }
     var working: [Thread]?
-    let unread: [Thread]
+    var unread: [Thread]
     /// The newest finished ones, opened or not.
     var recent: [Thread]?
     /// Finished ones from before those that still have something for the user to do.
     var older: [Thread]?
     /// One thing an agent left for the user to do. `answered`: the user wrote in that thread since, so it may be settled.
-    struct Left: Decodable, Identifiable { let id, thread, text, title: String; let at: Double; let answered: Bool; var maker: String?; var group: ThreadGroup? }
+    struct Left: Decodable, Identifiable { let id, thread, text, title: String; let at: Double; let answered: Bool; var maker: String?; var group: ThreadGroup?; var machine: String? }
     var owed: [Left]?
-    var last: Thread? { recent?.first { !$0.failed } }
     var every: [Thread] {
         var out = (working ?? []) + unread
         for thread in (recent ?? []) + (older ?? []) where !out.contains(where: { $0.id == thread.id }) { out.append(thread) }
         return out
     }
+}
+
+/// One turn of an agent: when it ran, and whose model ran it.
+struct Turn: Decodable { let from, to: Double; let maker: String; let live, failed: Bool }
+/// A thread's turns of the last day.
+struct Lane: Decodable, Identifiable { var id: String; let title: String; let helper: Bool; var machine: String?; let spans: [Turn] }
+/// One UTC hour of one maker's work: seconds, tokens in all, and how many of those came from the cache.
+struct Hour: Decodable { let at: Double; let maker: String; let seconds, tokens, cached: Double }
+/// Every thread of this Mac, and what ran when.
+struct Record: Decodable { var every: [Agents.Thread]; var runs: [Lane]; var hours: [Hour] }
+/// Another machine's agents: "on", "off" or "silent", and all it said the last time it answered.
+struct Elsewhere: Decodable {
+    let state: String
+    var note: String?
+    var agents: Agents?
+    var every: [Agents.Thread]?
+    var runs: [Lane]?
+    var hours: [Hour]?
 }
 
 /// What a machine said at one moment. The Grill: GPU, heat, power. The Counter: load, memory in use.
@@ -344,7 +383,15 @@ final class PassModel: ObservableObject {
     @Published var tailnet: Tailnet?
     @Published var unsaved: Unsaved?
     @Published var sous: Sous?
+    /// This Mac's agents. `all` has every machine's.
     @Published var agents: Agents?
+    @Published var away: [String: Elsewhere] = [:]
+    @Published var record: Record?
+    @Published var trends: Trends?
+    /// What the list of all agents is searched for, and the one machine it shows, if not all. "" is this Mac.
+    @Published var find = ""
+    @Published var host: String?
+    static let machines = ["stove", "t3os"]
     @Published var past: [String: [Reading]] = [:]
     /// Failed jobs the user has dismissed.
     @Published var seen = UserDefaults.standard.stringArray(forKey: "seen") ?? []
@@ -378,6 +425,47 @@ final class PassModel: ObservableObject {
     /// Something is using the Grill that `cook grill run` did not send.
     var stranger: String? { running.isEmpty ? grill?.apps?.first : nil }
 
+    /// Every machine's agents as one. One that cannot be asked keeps what it finished and left, but nothing of it counts as working.
+    var all: Agents? {
+        let there = Self.machines.compactMap { name in away[name].map { (name, $0) } }
+        guard agents != nil || there.contains(where: { $0.1.agents != nil }) else { return nil }
+        var out = agents ?? Agents(working: nil, unread: [], recent: [], older: [], owed: [])
+        if stale("agents") != nil { out.working = out.working.map { _ in [] } }
+        for (name, one) in there {
+            guard let its = one.agents else { continue }
+            if one.state == "on", stale(name) == nil, let working = its.working { out.working = (out.working ?? []) + working }
+            out.unread += its.unread
+            out.recent = (out.recent ?? []) + (its.recent ?? [])
+            out.older = (out.older ?? []) + (its.older ?? [])
+            out.owed = (out.owed ?? []) + (its.owed ?? [])
+        }
+        out.working?.sort { a, b in
+            let order = { (t: Agents.Thread) in (t.asks ? 0 : 1, t.state == "waiting" || t.state == "queued" ? 1 : 0, t.helper ? 1 : 0, t.at) }
+            return order(a) < order(b)
+        }
+        out.unread.sort { $0.at > $1.at }
+        let recent = (out.recent ?? []).sorted { $0.at > $1.at }
+        out.recent = Array(recent.prefix(8))
+        out.older = recent.dropFirst(8) + (out.older ?? [])
+        out.owed?.sort { $0.at > $1.at }
+        return out
+    }
+
+    /// Every thread of every machine, newest first.
+    var index: [Agents.Thread] { ((record?.every ?? []) + Self.machines.flatMap { away[$0]?.every ?? [] }).sorted { $0.at > $1.at } }
+    var lanes: [Lane] { ((record?.runs ?? []) + Self.machines.flatMap { away[$0]?.runs ?? [] }).sorted { ($0.spans.map(\.to).max() ?? 0) > ($1.spans.map(\.to).max() ?? 0) } }
+    var hours: [Hour] { (record?.hours ?? []) + Self.machines.flatMap { away[$0]?.hours ?? [] } }
+
+    /// The other machines whose threads cannot be read right now, and why.
+    var missing: [(name: String, why: String)] {
+        Self.machines.compactMap { name in
+            let title = Say.machine(name)
+            if let old = stale(name) { return (name, "\(title) last answered \(old) ago") }
+            guard let one = away[name], one.state != "on" else { return nil }
+            return (name, one.state == "off" ? "\(title) is offline" : "\(title) did not answer\(one.note.map { ": \($0)" } ?? "")")
+        }
+    }
+
     func start() {
         guard timer == nil else { return }
         light = Light()
@@ -398,7 +486,7 @@ final class PassModel: ObservableObject {
         if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
-            return ["counter": 120, "tailnet": 300, "agents": 60, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
+            return ["counter": 120, "tailnet": 300, "agents": 60, "stove": 120, "t3os": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
         }
         switch part {
         case "grill":
@@ -406,6 +494,8 @@ final class PassModel: ObservableObject {
             return gaming ? 60 : 5                          // Leave a game alone.
         case "kitchen": return kitchen?.state == "on" ? 10 : 30
         case "agents": return 4
+        case "stove", "t3os": return 15                     // Each look is an SSH connection.
+        case "record", "trends": return 60
         case "tailnet": return 30
         case "unsaved": return 600                          // Looks through every project, so not often.
         case "sous": return sous == nil || sous?.why != nil ? 20 : 120
@@ -419,7 +509,7 @@ final class PassModel: ObservableObject {
     private func tick() {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
-        for part in ["jobs", "moves", "history", "grill", "kitchen", "counter", "tailnet", "agents", "sous", "unsaved"] {
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["sous", "unsaved"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -474,6 +564,12 @@ final class PassModel: ObservableObject {
         case "unsaved": unsaved = try decoder.decode(Unsaved.self, from: data)
         case "tailnet": tailnet = try decoder.decode(Tailnet.self, from: data)
         case "agents": agents = try decoder.decode(Agents.self, from: data)
+        case "record": record = try decoder.decode(Record.self, from: data)
+        case "trends": trends = try decoder.decode(Trends.self, from: data)
+        case "stove", "t3os":
+            var next = try decoder.decode(Elsewhere.self, from: data)
+            if next.state != "on", let old = away[part] { (next.agents, next.every, next.runs, next.hours) = (old.agents, old.every, old.runs, old.hours) }
+            away[part] = next
         case "sous": sous = try decoder.decode(Sous.self, from: data)
         default:
             let next = try decoder.decode(Counter.self, from: data)
@@ -582,7 +678,8 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "sous": 1000, "unsaved": 1500]
+    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "t3os": 400,
+                                "record": 1500, "trends": 400, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
     func stale(_ part: String) -> String? {
@@ -615,6 +712,7 @@ final class PassModel: ObservableObject {
     }
 
     static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
+                        "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "t3os": "t3os's threads",
                         "unsaved": "Unsaved work", "history": "The graphs' past"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
@@ -626,6 +724,8 @@ final class PassModel: ObservableObject {
         if let grill, grill.state == "on", stale("grill") == nil {
             if grill.gpu == nil { out.append("the Grill's GPU") } else if grill.free == nil { out.append("whether the Grill is free") }
         }
+        // One that is offline says so where the agents are. One that is on and says nothing is not known.
+        for name in Self.machines where away[name].map({ $0.state == "silent" }) ?? true || stale(name) != nil { out.append("\(Say.machine(name))'s threads") }
         if let sous, stale("sous") == nil {
             if sous.limits == nil { out.append("AI limits") } else if sous.why != nil { out.append("some AI limits") }
             for who in Set((sous.limits ?? []).filter { $0.percent == nil }.map(\.who)).sorted() { out.append("\(who)'s limit") }
@@ -673,7 +773,7 @@ final class PassModel: ObservableObject {
 
     /// What agents left for the user, until that is marked as done. Once the user wrote in that thread it may be settled, so then it only shows with the agents.
     var owed: [Agents.Left] { left.filter { !$0.answered } }
-    var left: [Agents.Left] { (agents?.owed ?? []).filter { !seen.contains($0.id) } }
+    var left: [Agents.Left] { (all?.owed ?? []).filter { !seen.contains($0.id) } }
 
     /// More processes wanted a core than this Mac has, the whole time.
     var strained: Bool { stale("counter") == nil && (counter.map { held("counter", 0, $0.cores, minutes: 5) } ?? false) }
@@ -738,6 +838,13 @@ final class PassModel: ObservableObject {
                 out.append(Matter(id: "offsite \(guest.id)", title: "\(Say.machine(guest.name))'s off-site copy is overdue",
                                   note: "Last one: \(guest.offsite!.age). On \(Say.machine(guest.name)), run journalctl --user -u cook-offsite to see why", rank: .problem, go: go, short: "Off-site overdue"))
             }
+            for guest in kitchen.guests ?? [] {
+                for volume in guest.volumes ?? [] where share(volume.disk) >= Self.full {
+                    let name = Say.machine(guest.name)
+                    out.append(Matter(id: "volume \(guest.id) \(volume.at)", title: "\(name)'s disk is \(Say.percent(share(volume.disk))) full",
+                                      note: "\(Say.free(volume.disk)) on \(volume.at), inside the VM", rank: .room, go: go, short: "\(name)'s disk is nearly full"))
+                }
+            }
             for store in kitchen.stores ?? [] where share(store.disk) >= Self.full {
                 out.append(Matter(id: "store \(store.name)", title: "\(store.name) is \(Say.percent(share(store.disk))) full", note: "Storage on the Kitchen", rank: .room, go: go, short: "\(store.name) is nearly full"))
             }
@@ -749,13 +856,14 @@ final class PassModel: ObservableObject {
     /// Everything that needs the user, worst first.
     var matters: [Matter] {
         var all: [Matter] = []
-        for thread in agents?.working ?? [] where thread.asks {
+        let every = self.all
+        for thread in every?.working ?? [] where thread.asks {
             all.append(Matter(id: thread.id, title: thread.title, note: thread.question?.isEmpty == false ? "Asks: \(thread.question!)" : "Waits for your answer", rank: .question, go: .agent(thread.id)))
         }
         for job in unfixed {
             all.append(Matter(id: job.id, title: job.unsure ? "\(job.name): no word of its end" : "\(job.name) failed", note: "\(Say.moment(job.ended ?? job.started)). \(Say.ending(job))" + (after(job).map { ". \($0)" } ?? ""), rank: .failure, go: .job(job.id), dismiss: true))
         }
-        for thread in agents?.unread ?? [] where thread.failed {
+        for thread in every?.unread ?? [] where thread.failed {
             all.append(Matter(id: thread.id, title: "\(thread.title) stopped", note: "\(Say.moment(thread.at)). \(thread.why?.isEmpty == false ? thread.why! : "This agent ended with an error")", rank: .failure, go: .agent(thread.id)))
         }
         for one in owed { all.append(Matter(id: one.id, title: one.text, note: "Left by \(one.title)", rank: .left, go: .agent(one.thread))) }
@@ -802,7 +910,7 @@ final class PassModel: ObservableObject {
             let now = opening.say
             said.append(grill.free == true ? "the Grill is available" : grill.state == "off" ? "the Grill is offline" : "the Grill: \(now.prefix(1).lowercased() + now.dropFirst())")
         }
-        let busy = agents?.working?.filter(\.active).count ?? 0
+        let busy = self.all?.working?.filter(\.active).count ?? 0
         if busy > 0, said.count < 4 { said.append("\(busy) agent\(busy == 1 ? "" : "s") working") }
         if said.count < 3, let first = health("counter").first ?? health("grill").first ?? health("tailnet").first { said.append(first.title.prefix(1).lowercased() + first.title.dropFirst()) }
         let line = said.joined(separator: ", ")
@@ -935,9 +1043,29 @@ enum Say {
         let now = Date().timeIntervalSince1970
         if thread.state == "starting" { return "Starting" }
         if thread.state == "waiting" { return "Waiting" }
+        if thread.state == "queued" { return "Queued" }
         if let quiet = quiet(thread), quiet > 180 { return "Quiet for \(rough(quiet))" }
         return "Working \(rough(max(60, now - thread.at)))"
     }
+
+    /// Where a thread is: the Mac goes by its name in The Pass.
+    static func host(_ machine: String?) -> String { machine.map(Say.machine) ?? "Counter" }
+
+    /// How a finished thread ended, in a word.
+    static func finish(_ thread: Agents.Thread) -> String {
+        thread.failed ? "Failed" : ["stopped": "Stopped", "interrupted": "Interrupted", "not started": "Not started"][thread.end ?? ""] ?? "Finished"
+    }
+
+    /// "1.2B", "540M", "12K".
+    static func tokens(_ count: Double) -> String {
+        for (size, unit) in [(1e9, "B"), (1e6, "M"), (1e3, "K")] where count >= size {
+            return (count / size).formatted(.number.precision(.fractionLength(count / size < 10 ? 1 : 0))) + unit
+        }
+        return "\(Int(count))"
+    }
+
+    /// Bytes a second.
+    static func rate(_ bytes: Double) -> String { Int64(bytes).formatted(.byteCount(style: .decimal)) + "/s" }
 
     static func doing(_ job: Job) -> String {
         switch job.stage {

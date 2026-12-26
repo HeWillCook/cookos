@@ -278,10 +278,54 @@ struct KitchenPlate: View {
                 }
                 .frame(width: width >= 860 ? min(304, width * 0.22) : nil).padding(.top, 4)
             }
+            history
             }
             .padding(.horizontal, 26).padding(.vertical, 12)
         }
         .frame(minHeight: 160)
+    }
+
+    /// The last day of the host and of each machine on it, from what Proxmox keeps.
+    @ViewBuilder private var history: some View {
+        let machines = (model.trends?.machines ?? []).filter { !$0.rows.isEmpty }, old = model.stale("trends")
+        if !machines.isEmpty {
+            let columns = width >= 1100 ? min(4, machines.count) : width >= 700 ? 2 : 1
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("Last 24 hours").font(Face.strong).foregroundStyle(Ink.ink)
+                    if let old { Text("Read \(old) ago").font(Face.small).foregroundStyle(Ink.look) }
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                    ForEach(machines) { past($0, live: old == nil) }
+                }
+            }
+        }
+    }
+
+    private func past(_ machine: Trends.Machine, live: Bool) -> some View {
+        let readings = machine.rows.compactMap { row -> Reading? in
+            guard let at = row.first ?? nil, row.count == 5 else { return nil }
+            return Reading(at: Date(timeIntervalSince1970: at), values: Array(row.dropFirst()))
+        }
+        // In and out share a scale, so they can be told apart by height.
+        let most = readings.flatMap { [$0.values[2], $0.values[3]].compactMap { $0 } }.max() ?? 0, top = max(most * 1.15, 1000)
+        let peak = { (index: Int) in readings.compactMap { $0.values[index] }.max() ?? 0 }
+        let known = brigade.first { $0.name == machine.name.lowercased() }, now = Date()
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Glyph(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 13)
+                Text(known == nil ? "The host" : Say.machine(machine.name)).font(Face.strong).foregroundStyle(Ink.ink)
+            }
+            Traces(readings: readings, traces: [
+                Trace(name: "CPU", index: 0, top: 1, color: Hue.blue, say: Say.percent),
+                Trace(name: "Memory", index: 1, top: 1, color: Hue.teal, say: Say.percent),
+                Trace(name: "Net in", index: 2, top: top, mark: peak(2), marked: "Peak \(Say.rate(peak(2)))", color: Hue.violet, say: Say.rate),
+                Trace(name: "Net out", index: 3, top: top, color: Hue.copper, say: Say.rate),
+            ], span: Span(from: now.addingTimeInterval(-86_400), to: now), gap: 700, edge: 360, live: live, names: 74)
+            .frame(height: 190)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .glass()
     }
 
     private func blade(_ guest: Kitchen.Guest) -> some View {
@@ -299,6 +343,11 @@ struct KitchenPlate: View {
             if on {
                 Meter(name: "CPU", value: Say.percent(guest.cpu), part: guest.cpu, sign: Measure.cpu)
                 Meter(name: "Memory", value: Say.memory(guest.memory), part: share(guest.memory), warn: 0.95, sign: Measure.memory)
+                // The fullest one is the one to watch. Its own disk, or the one that holds the data.
+                if let volume = guest.volumes?.max(by: { share($0.disk) < share($1.disk) }) {
+                    Meter(name: "Disk\(volume.at == "/" ? "" : " \(volume.at)")", value: Say.free(volume.disk), part: share(volume.disk), warn: PassModel.full, sign: Measure.disk)
+                        .help("\(Say.disk(volume.disk)) used inside the VM, as its guest agent says")
+                }
             }
             let age = guest.backup.map { Date().timeIntervalSince1970 - $0 }
             Fact(name: "Own backup", value: age.map { "\(Say.rough($0)) ago" } ?? "None seen", color: guest.overdue ? Ink.look : Ink.ink)
@@ -458,8 +507,8 @@ struct SousPlate: View {
                 .fixedSize(horizontal: false, vertical: true)
                 Button("Open the usage dashboard") { NSWorkspace.shared.open(Pass.usage) }.buttonStyle(LinkStyle())
             } right: {
-                let layout = width >= 1000 ? AnyLayout(HStackLayout(alignment: .top, spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
-                layout { limits.glass(); pulls.glass() }.fixedSize(horizontal: false, vertical: true)
+                limits.glass().fixedSize(horizontal: false, vertical: true)
+                pulls.glass().fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -504,7 +553,7 @@ struct SousPlate: View {
 
     @ViewBuilder private var limits: some View {
         if let limits = model.sous?.limits {
-            let all = inOrder(limits)
+            let all = inOrder(limits), wide = width >= 900
             Button { NSWorkspace.shared.open(Pass.usage) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
@@ -512,6 +561,11 @@ struct SousPlate: View {
                             Text("AI limits").gridCellColumns(2)
                             Text("Left").gridColumnAlignment(.trailing)
                             Text("Resets").gridColumnAlignment(.trailing)
+                            if wide {
+                                Text("Pace").gridColumnAlignment(.trailing)
+                                Text("Runs out at this pace")
+                                Text("This window")
+                            }
                         }
                         .foregroundStyle(Ink.soft)
                         ForEach(all) { limit in
@@ -520,9 +574,20 @@ struct SousPlate: View {
                                 Bar(part: Double(limit.left ?? 0) / 100, color: limit.low ? Ink.look : Sign.plan(limit.who).color).frame(minWidth: 24)
                                 Text(limit.amount).font(limit.left == nil ? Face.small : Face.strong).foregroundStyle(limit.low ? Ink.look : limit.left == nil ? Ink.soft : Ink.ink)
                                 Text(limit.resets.flatMap(Say.reset) ?? (limit.percent == 0 ? "—" : "Unknown")).foregroundStyle(Ink.soft).fixedSize()
+                                if wide {
+                                    Text(Self.pace(limit)).foregroundStyle(limit.pace == nil ? Ink.soft : Ink.ink).fixedSize()
+                                    Text(limit.out.map(Say.clock) ?? (limit.left == 0 ? "Used up" : limit.pace == nil ? "—" : "Not before it resets"))
+                                        .foregroundStyle(limit.out != nil || limit.left == 0 ? Ink.look : Ink.soft).fixedSize()
+                                    Spark(limit: limit).frame(width: 110, height: 16)
+                                }
+                            }
+                            // No room for the columns, so only the one that matters: this will not last.
+                            if !wide, let out = limit.out {
+                                Text("Runs out about \(Say.clock(out)), at \(Self.pace(limit))").foregroundStyle(Ink.look).padding(.leading, 21)
                             }
                         }
                     }
+                    if wide { Text("Pace is the average since each window began.").foregroundStyle(Ink.soft).padding(.top, 3) }
                     if let old = Self.aged(all) { Text(old).foregroundStyle(Ink.soft).lineLimit(2).padding(.top, 3) }
                     if let why = model.sous?.why { Text(why).foregroundStyle(Ink.look).lineLimit(2) }
                 }
@@ -538,6 +603,13 @@ struct SousPlate: View {
             Note(text: model.sous == nil ? "Checking" : model.sous?.why ?? "The limits are not known")
                 .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// How much of it goes in an hour, or in a day when that is under one.
+    private static func pace(_ limit: Sous.Limit) -> String {
+        guard let pace = limit.pace else { return "—" }
+        let daily = pace < 1, amount = daily ? pace * 24 : pace
+        return "\(amount.formatted(.number.precision(.fractionLength(amount < 10 ? 1 : 0))))%/\(daily ? "day" : "h")"
     }
 
     private func visit(_ link: String) { if let url = URL(string: link), url.scheme == "https" { NSWorkspace.shared.open(url) } }
@@ -567,5 +639,32 @@ struct SousPlate: View {
         let guessed = Set(unsure.map(\.who)).subtracting(old.keys).sorted()
         let said = old.sorted { $0.key < $1.key }.map { "\($0.key)'s from \(Say.rough($0.value)) ago" } + guessed.map { "\($0)'s an estimate" }
         return said.isEmpty ? nil : "~ " + said.joined(separator: ", ")
+    }
+}
+
+/// A limit over its window: how much was used, from the left when it began to the right when it starts again. Dotted: on at this pace.
+struct Spark: View {
+    let limit: Sous.Limit
+
+    var body: some View {
+        let line = limit.line ?? [], now = Date().timeIntervalSince1970
+        let from = limit.begins ?? now - 86_400, to = max(limit.resets ?? now, now)
+        Canvas { draw, size in
+            let color = limit.low || limit.out != nil ? Ink.look : Sign.plan(limit.who).color
+            func point(_ at: Double, _ used: Double) -> CGPoint {
+                CGPoint(x: size.width * min(1, max(0, (at - from) / max(1, to - from))), y: 1.5 + (size.height - 3) * (1 - min(100, used) / 100))
+            }
+            draw.fill(Path(CGRect(x: 0, y: size.height - 1, width: size.width, height: 1)), with: .color(Ink.line))
+            draw.fill(Path(CGRect(x: 0, y: 1, width: size.width, height: 1)), with: .color(Ink.line.opacity(0.7)))
+            let points = line.filter { $0.count == 2 }.map { point($0[0], $0[1]) }
+            guard let last = points.last, limit.percent != nil else { return }
+            draw.stroke(Path { $0.addLines(points) }, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            if let pace = limit.pace, let used = limit.percent {
+                let end = limit.out ?? to
+                draw.stroke(Path { $0.move(to: last); $0.addLine(to: point(end, used + pace * (end - now) / 3600)) }, with: .color(color.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            }
+            draw.fill(Path(ellipseIn: CGRect(x: min(last.x, size.width - 2) - 2, y: last.y - 2, width: 4, height: 4)), with: .color(color))
+        }
+        .accessibilityHidden(true)
     }
 }

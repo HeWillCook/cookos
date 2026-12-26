@@ -5,7 +5,7 @@
 file and asks it for one part at a time as JSON, so a slow machine never holds up the others.
 Everything here only looks, except `stop`, `leave` and `merge`. The graphs need a past, so each look at a machine is also written down.
 """
-import contextlib, fcntl, getpass, hashlib, http.client, importlib.machinery, importlib.util, ipaddress, json, os, re
+import contextlib, fcntl, functools, getpass, hashlib, http.client, importlib.machinery, importlib.util, ipaddress, json, os, re
 import shutil, signal, sqlite3, ssl, subprocess, sys, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -21,8 +21,8 @@ BACKUP = Path.home() / '.local/state/cookos/backup.json'      # Written by cook 
 BACKUP_DAILY = Path.home() / 'Library/LaunchAgents/local.cookos.backup.plist'
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
-LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done.
-T3 = Path.home() / '.t3/userdata/statev2.sqlite'         # T3 Code's own record of its threads. Only ever read.
+LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done. One per machine.
+MACHINES = ('stove', 't3os')            # Where else agents run. The Grill's cook account cannot read the user's files, so its threads are left out.
 TAILNET = Path.home() / '.local/state/cookos/tailnet.json'     # The devices seen at the first look, and Tailscale's newest version.
 SOMETIMES = Path.home() / '.config/cookos/sometimes'     # Machines that may be off. cook wake keeps this list.
 ENDED = ('done', 'failed', 'stopped', 'lost')
@@ -31,7 +31,8 @@ PROJECTS = ('Developer/*', 'School/*/*')
 GATE = 'approved'                       # The check a protected branch waits for. See .github/workflows/approve.yml.
 ROOM = 'approval'                       # The GitHub environment that holds it. Nothing else is ever approved here.
 USAGE = """Usage: cook pass                     Open The Pass
-       cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, counter, tailnet, unsaved, agents, sous, history
+       cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
+                                     agents, record, stove, t3os, sous, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
        cook pass merge <url> <commit> Approve a pull request if it waits for that, and merge it
@@ -51,6 +52,9 @@ def sibling(name):
 
 
 grill = sibling('cook-grill')
+threads = sibling('cook-threads')
+T3 = threads.T3
+maker, group, moment = threads.maker, threads.group, threads.moment
 
 
 # Jobs
@@ -837,30 +841,81 @@ def secret():
 
 def the_kitchen():
     try:
-        about = json.loads(KITCHEN.read_text())
+        about_us = json.loads(KITCHEN.read_text())
     except (OSError, ValueError):
         return {'state': 'unset'}
-    link = f'https://{about["host"]}:{about["port"]}'
+    link = f'https://{about_us["host"]}:{about_us["port"]}'
     try:
         token = secret()
-        rows = ask(about, token, 'cluster/resources')
-        tasks = ask(about, token, 'cluster/tasks')
-        jobs = ask(about, token, 'cluster/backup')
+        rows = ask(about_us, token, 'cluster/resources')
+        tasks = ask(about_us, token, 'cluster/tasks')
+        jobs = ask(about_us, token, 'cluster/backup')
         # The cluster's own list holds 25 tasks, which a weekly backup drops off long before the next one.
         made = [task for row in rows if row['type'] == 'node'
-                for task in ask(about, token, f'nodes/{row["node"]}/tasks?typefilter=vzdump&limit=200')]
+                for task in ask(about_us, token, f'nodes/{row["node"]}/tasks?typefilter=vzdump&limit=200')]
     except (Stop, ValueError, KeyError) as error:
         return {'state': 'silent', 'note': str(error), 'link': link}
     except (OSError, http.client.HTTPException):
-        away = (tailnet() or {}).get(about['host'].split('.')[0].lower()) is False
+        away = (tailnet() or {}).get(about_us['host'].split('.')[0].lower()) is False
         return {'state': 'off' if away else 'silent', 'note': 'It did not answer', 'link': link}
     about = resources(rows)
+    homes = {row['vmid']: row['node'] for row in rows if row.get('type') == 'qemu' and row.get('node')}
     for guest in about['guests']:
         guest['backup'] = backup(made + tasks, str(guest['id']))
         guest['allowed'] = allowed(jobs, str(guest['id']))
+        if guest['state'] == 'running' and guest['id'] in homes:
+            guest['volumes'] = volumes(about_us, token, homes[guest['id']], guest['id'])
         if guest['name'] == 'pantry' and guest['state'] == 'running':
             guest['offsite'] = offsite(guest['name'])
     return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}
+
+
+def volumes(about, token, node, vmid):
+    """The filesystems inside a VM, largest first, as its guest agent tells them. Proxmox itself only knows how large the virtual disk is."""
+    found = {}
+    try:
+        for one in ask(about, token, f'nodes/{node}/qemu/{vmid}/agent/get-fsinfo')['result']:
+            used, total = one.get('used-bytes'), one.get('total-bytes')
+            # Small ones hold the boot files, and squashfs and CDs are full by design.
+            if used is not None and total and total >= 5e9 and one.get('type') not in ('squashfs', 'iso9660'):
+                name, at = one.get('name'), one.get('mountpoint', '')
+                if name not in found or len(at) < len(found[name]['at']):
+                    found[name] = {'at': at, 'disk': [used, total]}
+    except (Stop, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return []                           # No guest agent there, or it did not answer.
+    return sorted(found.values(), key=lambda one: -one['disk'][1])
+
+
+def thinned(rows, step=300):
+    """Proxmox's rows of one minute as [when, cpu, memory, in, out] rows of five: parts of 1, and bytes a second."""
+    spans = {}
+    for row in rows:
+        if row.get('time') is None:
+            continue
+        used, total = row.get('memused', row.get('mem')), row.get('memtotal', row.get('maxmem'))
+        values = [row.get('cpu'), used / total if used is not None and total else None, row.get('netin'), row.get('netout')]
+        sums = spans.setdefault(row['time'] // step * step, [[0, 0] for _ in values])
+        for one, value in zip(sums, values):
+            if value is not None:
+                one[0], one[1] = one[0] + value, one[1] + 1
+    return [[at, *(round(total / count, 4) if count else None for total, count in sums)] for at, sums in sorted(spans.items())]
+
+
+def trends():
+    """The Kitchen's last 24 hours, from the history Proxmox keeps itself."""
+    try:
+        about = json.loads(KITCHEN.read_text())
+    except (OSError, ValueError):
+        return {'machines': []}
+    try:
+        token = secret()
+        rows = ask(about, token, 'cluster/resources')
+        each = [(row['node'], f'nodes/{row["node"]}') for row in rows if row['type'] == 'node' and row.get('status') == 'online']
+        each += [(row.get('name') or str(row['vmid']), f'nodes/{row["node"]}/{row["type"]}/{row["vmid"]}') for row in sorted(rows, key=lambda row: row.get('vmid', 0))
+                 if row['type'] in ('qemu', 'lxc') and row.get('status') == 'running' and not row.get('template') and row.get('node')]
+        return {'machines': [{'name': name, 'rows': thinned(ask(about, token, f'{path}/rrddata?timeframe=day&cf=AVERAGE'))} for name, path in each]}
+    except (Stop, ValueError, KeyError, TypeError, OSError, http.client.HTTPException) as error:
+        raise Stop(str(error) if isinstance(error, Stop) else 'The Kitchen did not give its history')
 
 
 def resources(rows):
@@ -1038,6 +1093,55 @@ def limit(card, window, now=None):
             'resets': None if over or not resets else resets, 'exact': window.get('confidence') not in ('estimated', 'stale') and (not at or now - at < 600), 'at': at or None}
 
 
+# The length of a limit's window, by what the window is called.
+WINDOWS = (('5-hour', 5 * 3600), ('5h', 5 * 3600), ('daily', 86400), ('weekly', 7 * 86400), ('monthly', 30 * 86400))
+
+
+def limits_so_far(limits, now=None):
+    """[when, {limit: percent used}], oldest first. A new row every ten minutes, hourly once two days old, and gone after a month."""
+    now, file, rows = now or time.time(), past() / 'limits.jsonl', []
+    with contextlib.suppress(OSError):
+        for line in file.read_text().splitlines():
+            with contextlib.suppress(ValueError, TypeError):
+                at, said = json.loads(line)
+                if now - 31 * 86400 <= at <= now:
+                    rows.append([at, said])
+    said = {one['id']: one['percent'] for one in limits if one.get('percent') is not None}
+    if said and (not rows or now - rows[-1][0] >= 600):
+        rows.append([round(now), said])
+        kept = []
+        for row in rows:
+            if now - row[0] < 2 * 86400 or not kept or row[0] - kept[-1][0] >= 3600:
+                kept.append(row)
+        rows = kept
+        with contextlib.suppress(OSError):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            new = file.with_suffix(f'.{os.getpid()}.new')
+            new.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            new.replace(file)
+    return rows
+
+
+def paced(one, rows, now=None):
+    """Adds how fast a limit is used, when it runs out at that rate if that is before it starts again, and its line so far."""
+    now, percent, resets = now or time.time(), one.get('percent'), one.get('resets')
+    length = next((length for word, length in WINDOWS if word in one.get('window', '').lower()), None)
+    begins = resets - length if length and resets else now - (length or 86400)
+    line = [[at, said[one['id']]] for at, said in rows if at >= begins and said.get(one['id']) is not None]
+    if percent is not None and (not line or line[-1][0] < now - 60):
+        line.append([round(now), percent])
+    step = max(1, len(line) // 60)
+    one.update(line=line[::-1][::step][::-1], begins=begins)             # Counted from the newest, which stays.
+    # The pace is the average since the window began. Just after it began, that says nothing yet.
+    if length and resets and percent is not None and 0 < percent < 100:
+        spent = now - (resets - length)
+        if spent >= max(900, length * .03):
+            one['pace'] = percent / spent * 3600                        # Percent an hour.
+            out = now + (100 - percent) / percent * spent
+            if out < resets:
+                one['out'] = out
+
+
 def sous():
     """The agents: how much of each limit is used (Claude's from Claude Code, the rest from usage-dash), and their pull requests (from gh)."""
     out = {'limits': None, 'pulls': None, 'open': 0, 'merged': None}
@@ -1050,6 +1154,9 @@ def sous():
         out['limits'] = []
         out['why'] = 'The usage dashboard is not running. Start it with usage-dash start.' if refused else 'The usage dashboard did not answer. Trying again soon.'
     out['limits'] = claude() + out['limits']
+    rows = limits_so_far(out['limits'])
+    for one in out['limits']:
+        paced(one, rows)
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         said = subprocess.run(['gh', 'api', 'graphql', '-f', f'query={PULLS}'], capture_output=True, text=True, timeout=10)
         if not said.returncode:
@@ -1149,273 +1256,74 @@ def merge(url, head, wait=180):
             time.sleep(3)
 
 
-def model(name):
-    """claude-opus-5-6 as a person would write it: Opus 5.6"""
-    words = re.sub(r'^claude-|-(free|preview)$', '', (name or '').split('/')[-1])
-    words = re.sub(r'(\d)-(?=\d)', r'\1.', words).split('-')
-    return ' '.join({'gpt': 'GPT', 'glm': 'GLM'}.get(word, word[:1].upper() + word[1:]) for word in words if word)
+# Agents. cook-threads reads them: here as a module, and on the other machines through SSH.
 
-
-MAKERS = {'claude': 'claude', 'gpt': 'openai', 'codex': 'openai', 'gemini': 'gemini', 'antigravity': 'gemini', 'deepseek': 'deepseek'}
-
-
-def maker(name):
-    """Whose model it is, whichever provider runs it: Sonnet is Claude in Antigravity too. Empty for one without a mark of its own."""
-    return MAKERS.get(re.split(r'[-.]', (name or '').lower().split('/')[-1])[0], '')
-
-
-def group(kept):
-    """The sidebar group of a thread, with the icon and the color it has there."""
-    with contextlib.suppress(ValueError, TypeError, AttributeError):
-        about = json.loads(kept)
-        icon = about.get('icon') or {}
-        return {'name': str(about['name']), 'icon': str(icon.get('name') or ''), 'color': str(icon.get('color') or '')} if about.get('name') else None
-    return None
-
-
-def moment(text):
-    return datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp() if text else 0
-
-
-def agents(now=None):
-    """What the agents in T3 Code are doing, which of them wait for an answer, and what they finished that nobody has opened yet."""
-    names = 'thread_id, title, project, by, seen, settled, parent, group, model, status, asked, ended, waits, run_id, tasks, pulls, helpers'
-    ask = """
-        SELECT t.thread_id, t.title, p.title, json_extract(t.payload_json, '$.createdBy'), json_extract(t.payload_json, '$.lastVisitedAt'),
-               json_extract(t.payload_json, '$.settledAt'), json_extract(t.payload_json, '$.lineage.parentThreadId'), json_extract(t.payload_json, '$.group'), json_extract(r.payload_json, '$.modelSelection.model'), r.status, r.requested_at, r.completed_at,
-               EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'), r.run_id,
-               (SELECT json_extract(h.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads h
-                WHERE h.provider_thread_id = json_extract(t.payload_json, '$.activeProviderThreadId')), json_extract(t.payload_json, '$.pullRequests'),
-               EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id = t.thread_id AND i.type = 'subagent' AND i.status IN ('pending', 'running', 'waiting'))
-        FROM orchestration_v2_projection_threads t
-        JOIN orchestration_v2_projection_runs r ON r.run_id = (
-            SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status NOT IN ('queued', 'rolled_back')
-            ORDER BY ordinal DESC LIMIT 1)
-        LEFT JOIN projection_projects p ON p.project_id = t.project_id
-        WHERE (t.updated_at > ? OR t.thread_id IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending'))
-          AND t.archived_at IS NULL AND t.deleted_at IS NULL"""
-    kept = left_before()
-    since = datetime.fromtimestamp((now or time.time()) - 2 * 86400, timezone.utc).isoformat()
+def left_before(file):
     try:
-        with contextlib.closing(sqlite3.connect(f'file:{T3}?mode=ro', uri=True, timeout=2)) as book:
-            rows = [dict(zip(names.split(', '), row)) for row in book.execute(ask, (since, json.dumps([item['thread'] for item in kept.values()])))]
-            for row in rows:
-                row['on'], row['needs'] = waits_on(row) if row['status'] in (*WORKING, 'completed') else ([], False)
-                if row['status'] in WORKING or row['on']:
-                    row.update(doing(book, row))
-            out = {'working': [], 'unread': [], 'recent': [], 'older': [], 'owed': []}
-            sort_out(book, rows, out)
-            out['owed'] = left_now(book, rows, out, kept, now or time.time())
-        return out
-    except (sqlite3.Error, ValueError, TypeError):
-        return {'working': None, 'unread': [], 'recent': []}     # T3 Code is not here, or keeps its threads another way now.
-
-
-def badge(row):
-    return {'maker': maker(row['model']), 'group': group(row['group'])}
-
-
-WORKING = ('preparing', 'starting', 'running', 'waiting')
-RECENT = 8                              # Finished agents to list, opened or not.
-
-
-def waits_on(row):
-    """What a thread still waits for, and whether that is the user. A run can end while its thread goes on: T3 Code wakes it when a
-    background task, a helper or a watched pull request is ready. These are T3 Code's own rules, so a server left running does not count."""
-    names = {'command': 'A command', 'monitor': 'A monitor', 'subagent': 'A helper', 'background_task': 'A background task'}
-    tasks = [task for task in json.loads(row['tasks'] or '[]')
-             if task.get('awaited') or task.get('needsUserAction') or task.get('kind') in ('subagent', 'background_task')]
-    on = [plain(task.get('description'))[:200] or names.get(task.get('kind'), 'A background task') for task in tasks]
-    if row['helpers'] and not any(task.get('kind') == 'subagent' for task in tasks):
-        on.append(names['subagent'])
-    for pull in json.loads(row['pulls'] or '[]'):
-        watch = pull.get('watch')
-        if watch is None or pull.get('source') == 'stack-dismissed':
-            continue
-        if watch.get('checksPending') is False and watch.get('until') != 'merged' and (pull.get('snapshot') or {}).get('state') != 'merged':
-            continue                        # Nothing runs on it now.
-        on.append(f'Pull request #{pull.get("number")}')
-    return on, any(task.get('needsUserAction') for task in tasks)
-
-
-def sort_out(book, rows, out):
-    """Who works or waits, who finished that nobody has opened yet, and the newest finished ones with what they said at the end."""
-    over = []
-    for row in rows:
-        busy = row['status'] in WORKING
-        held = not busy and bool(row['on'])     # Its run ended, and it is not done.
-        said = {'id': row['thread_id'], 'title': row['title'], 'project': row['project'] or '', 'model': model(row['model']), **badge(row), 'helper': row['by'] == 'agent',
-                'at': moment(row['asked'] if busy else row['ended']), 'asks': bool(row['waits']) or row['needs'], 'failed': row['status'] == 'failed'}
-        if busy or held:
-            parent = next((other['title'] for other in rows if other['thread_id'] == row['parent']), None) if row['by'] == 'agent' else None
-            said.update(state='asks' if said['asks'] else 'waiting' if held or row['status'] == 'waiting' else 'starting' if row['status'] != 'running' else 'running',
-                        parent=parent, on=', '.join(row['on']), **{part: row[part] for part in ('question', 'said', 'whole', 'asked_for', 'act', 'act_at', 'said_at', 'step', 'moved')})
-            if row['needs'] and not said['question']:
-                said['question'] = f'It waits for you: {said["on"]}'
-            if held:
-                said['left'] = row['left']      # What it left for the user holds while it waits.
-            out['working'].append(said)
-        elif row['by'] != 'agent' and row['status'] in ('completed', 'failed', 'cancelled'):
-            said['why'] = why(book, row) if row['status'] != 'completed' else ''
-            if row['status'] == 'cancelled' and not said['why']:
-                continue                # The user stopped it.
-            said['failed'] = row['status'] != 'completed'
-            over.append((said, not row['settled'] and said['at'] > moment(row['seen']), row))
-    out['working'].sort(key=lambda row: (not row['asks'], row['state'] == 'waiting', row['helper'], row['at']))
-    over.sort(key=lambda each: -each[0]['at'])
-    for i, (said, new, row) in enumerate(over):
-        about = doing(book, row)
-        said.update({part: about[part] for part in ('said', 'whole', 'asked_for')}, left=about['left'])       # Settling a thread tidies it away. It does not do what is left.
-        if new:
-            out['unread'].append(said)
-        if i < RECENT:
-            out['recent'].append(said)
-        elif not new:
-            out['older'].append(said)       # left_now keeps the ones that still have something to do.
-
-
-def left_before():
-    try:
-        return {id: item for id, item in json.loads(LEFT.read_text()).items() if {'thread', 'text', 'at'} <= set(item)}
+        return {id: item for id, item in json.loads(file.read_text()).items() if {'thread', 'text', 'at'} <= set(item)}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
 
 
-def left_now(book, rows, out, kept, now):
-    """Everything agents left for the user, one by one and newest first. T3 Code only shows the end of a thread, so each is written down here:
-    it stays when the agent goes on or the thread gets old. An archived thread takes its own with it, and so do 30 days."""
-    titles, items = {row['thread_id']: row for row in rows}, dict(kept)
-    over = {said['id']: said for part in ('working', 'unread', 'recent', 'older') for said in out[part] if 'left' in said}
-    for said in over.values():
-        for text in said['left']:
-            mark = hashlib.sha256(f'{said["id"]} {text}'.encode()).hexdigest()[:12]
-            id = f'{mark}-{int(said["at"])}'        # Asked again later, it is open again.
-            items = {old: item for old, item in items.items() if old == id or not old.startswith(mark)}
-            items.setdefault(id, {'thread': said['id'], 'text': text, 'at': said['at']})
-    items = {id: item for id, item in items.items() if item['thread'] in titles and now - item['at'] < 30 * 86400}
+def left_after(file, items):
+    with contextlib.suppress(OSError):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        new = file.with_suffix(f'.{os.getpid()}.new')
+        new.write_text(json.dumps(items))
+        new.replace(file)
+
+
+def agents(now=None):
+    """The threads of this Mac."""
+    kept = left_before(LEFT)
+    try:
+        with threads.connect(T3) as book:
+            out, items = threads.agents(book, kept, now)
+    except (sqlite3.Error, ValueError, TypeError):
+        return {'working': None, 'unread': [], 'recent': []}     # T3 Code is not here, or keeps its threads another way now.
     if items != kept:
-        with contextlib.suppress(OSError):
-            LEFT.parent.mkdir(parents=True, exist_ok=True)
-            new = LEFT.with_suffix(f'.{os.getpid()}.new')
-            new.write_text(json.dumps(items))
-            new.replace(LEFT)
-    wrote = {}                              # When the user last wrote in that thread. Then it may be settled, which only they know.
-    for thread in {item['thread'] for item in items.values()}:
-        last = book.execute(f"""SELECT max(updated_at) {ITEMS} AND type = 'user_message' AND coalesce(json_extract(payload_json, '$.createdBy'), 'user') != 'agent'""", (thread,)).fetchone()
-        wrote[thread] = moment(last[0])
-    out['older'] = [said for said in out['older'] if said['id'] in wrote]
-    return [{'id': id, **item, 'title': titles[item['thread']]['title'], **badge(titles[item['thread']]), 'answered': wrote[item['thread']] > item['at']}
-            for id, item in sorted(items.items(), key=lambda pair: -pair[1]['at'])]
-
-
-ITEMS = 'FROM orchestration_v2_projection_turn_items WHERE thread_id = ?'
-
-
-def why(book, row):
-    """What ended an agent's work, when that was not the agent and not the user."""
-    with contextlib.suppress(sqlite3.Error, ValueError, TypeError):
-        for text, in book.execute(f"""SELECT coalesce(json_extract(payload_json, '$.failure.message'), json_extract(payload_json, '$.message')) {ITEMS}
-                                      AND run_id = ? AND type IN ('error', 'system_notice') ORDER BY ordinal DESC""", (row['thread_id'], row['run_id'])):
-            if text:
-                return plain(text)[:300]
-    return ''
-
-
-def doing(book, row):
-    """What an agent was asked, what it said last in this run, what it does now, what it asks, and when anything last happened.
-    Other versions of T3 Code may keep none of it."""
-    out = {'said': '', 'whole': '', 'question': '', 'asked_for': '', 'act': '', 'act_at': None, 'said_at': None, 'left': [], 'step': '', 'moved': None}
-    here = (row['thread_id'], row['run_id'])
-    with contextlib.suppress(sqlite3.Error, ValueError, TypeError, IndexError, KeyError):
-        if newest := book.execute(f'SELECT updated_at {ITEMS} ORDER BY ordinal DESC LIMIT 1', here[:1]).fetchone():
-            out['moved'] = moment(newest[0])
-        if spoke := book.execute(f"""SELECT json_extract(payload_json, '$.text'), updated_at {ITEMS} AND run_id = ? AND type = 'assistant_message'
-                                     ORDER BY ordinal DESC LIMIT 1""", here).fetchone():
-            out['said'], out['whole'], out['said_at'] = brief(plain(spoke[0])), (spoke[0] or '').strip()[:6000], moment(spoke[1]) or None
-            out['left'] = handed(spoke[0] or '')
-        if row['waits']:
-            # The oldest one that still waits, not simply the newest one: a thread can ask more than once.
-            asked = book.execute(f"""SELECT type, json_extract(payload_json, '$.questions') {ITEMS} AND type IN ('user_input_request', 'approval_request')
-                                     AND json_extract(payload_json, '$.requestId') IN (SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND status = 'pending')
-                                     ORDER BY ordinal LIMIT 1""", here[:1] * 2).fetchone()
-            out['question'] = plain(json.loads(asked[1])[0]['question'])[:300] if asked and asked[1] else 'It wants to run something and needs your approval' if asked else ''
-        if told := book.execute(f"""SELECT json_extract(payload_json, '$.text') {ITEMS} AND type = 'user_message'
-                                    AND coalesce(json_extract(payload_json, '$.createdBy'), 'user') != 'agent' ORDER BY ordinal DESC LIMIT 1""", here[:1]).fetchone():
-            out['asked_for'] = plain(told[0])[:400]
-        if act := book.execute(f"""SELECT type, payload_json, updated_at {ITEMS} AND run_id = ? AND type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'subagent')
-                                   ORDER BY ordinal DESC LIMIT 1""", here).fetchone():
-            out['act'], out['act_at'] = action(act[0], json.loads(act[1])), moment(act[2]) or None
-        if plan := book.execute(f"SELECT json_extract(payload_json, '$.steps') {ITEMS} AND run_id = ? AND type = 'todo_list' ORDER BY ordinal DESC LIMIT 1", here).fetchone():
-            steps = json.loads(plan[0] or '[]')
-            now = next((i for i, step in enumerate(steps) if step['status'] != 'completed'), None)
-            if now is not None:
-                out['step'] = f'Step {now + 1} of {len(steps)}: {steps[now]["text"]}'[:200]
+        left_after(LEFT, items)
     return out
 
 
-def action(kind, about):
-    """One thing an agent did, in words: "Edited cook-pass", "Ran swiftc -O …"."""
-    end = lambda path: (path or '').rstrip('/').split('/')[-1]
-    if kind == 'file_change':
-        return f'Edited {end(about.get("fileName")) or "a file"}'
-    if kind == 'subagent':
-        return f'Asked a helper: {about.get("title") or "no title"}'
-    if kind == 'web_search':
-        return 'Searched the web for ' + ', '.join(about.get('patterns') or ['something'])[:120]
-    if kind == 'command_execution':
-        lines = [part.strip() for part in re.split(r'[\n;]|&&', about.get('input') or '') if part.strip()]
-        line = next((part for part in lines if not re.match(r'(cd|export|set|sleep|echo|\w+=\S*$)\b', part)), lines[0] if lines else '')
-        line = re.sub(r'\s*-?\s*<<.*', '', line)       # Not the script that follows it.
-        return f'{"Runs" if about.get("status") == "running" else "Ran"} {line[:100] or "a command"}'
-    tool, title = about.get('toolName') or 'a tool', about.get('title') or ''
-    if word := re.match(r'(Read|Edit|Write) (/.+)', title):
-        return f'{ {"Read": "Read", "Edit": "Edited", "Write": "Wrote"}[word[1]]} {end(word[2])}'
-    return title[:120] or f'Used {tool.split("__")[-1].replace("_", " ")}'
+def record(now=None):
+    """Every thread of this Mac, and what ran when: what the search and the graphs go by."""
+    out = {'every': [], 'runs': [], 'hours': []}
+    with contextlib.suppress(sqlite3.Error, ValueError, TypeError):
+        with threads.connect(T3) as book:
+            out['every'] = threads.every(book)
+            out.update(threads.work(book, now))
+    return out
 
 
-# How agents say that something is up to the user now, and what turns that around.
-YOURS = re.compile(r"\b(?:needs? (?:something from |anything from )?you\b(?! (?:to know|can|could))|needs? your\b|(?:something|one thing|answer|input|decision) from you\b|(?:waits|waiting) (?:for|on) you(?:r approval|r answer|r decision|r go-ahead)?\b|for you to\b|you(?:'ll| will| still)? (?:need|have) to\b|only you can\b)", re.I)
-NOT_YOURS = re.compile(r"(?:\b(?:no|not|nothing|never|without|if|unless|whether|when)\b|n't\b)[^.;:]*$", re.I)
-
-
-def handed(text):
-    """What a finished agent left for the user to do, in its own words. A list counts when the line above it says that it is the user's."""
-    lines, out = re.sub(r'```.*?(```|$)', '', text, flags=re.S).splitlines(), []
-    for i, line in enumerate(lines):
-        for part in re.split(r'(?<=[.!?]) ', plain(line)):
-            found = YOURS.search(part)
-            if not found or NOT_YOURS.search(part[:found.start()]):
-                continue
-            items, title = [], line.lstrip().startswith('#')
-            if part.endswith(':') or title:
-                for below in lines[i + 1:]:
-                    if re.match(r'([-*+]|\d+[.)]) ', below):
-                        items.append(plain(below))
-                    elif below.strip() and not below.startswith(' '):
-                        break
-            before, _, after = part.partition(': ')
-            out += items or [] if title else items or [after if after and YOURS.search(before) else part]
-    return [item[:1].upper() + item[1:300] for item in dict.fromkeys(out) if len(item) > 12][:6]
-
-
-def brief(text, room=125):
-    """As many whole sentences as fit in two lines. One that is too long, or that says too little alone, goes on and is cut between words."""
-    out = ''
-    for part in re.split(r'(?<=[.!?]) ', text):
-        if len(out) + len(part) + 1 > room:
-            break
-        out = f'{out} {part}'.strip()
-    if len(out) >= 40 or out == text:
-        return out
-    return text[:room].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
-
-
-def plain(text):
-    """What an agent wrote as one line, without its Markdown."""
-    text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
-    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
-    text = re.sub(r'(?m)^\s*([-*+]|\d+\.|#+|>)\s+', '', text)
-    return ' '.join(re.sub(r'[*`]+', '', text).split())
+def elsewhere(host):
+    """The threads of another machine, read there by a copy of cook-threads that is piped to its Python. Nothing is installed or written there."""
+    if (tailnet() or {}).get(host) is False:
+        return {'state': 'off'}
+    file = LEFT.with_name(f'left-{host}.json')          # Its own, or one machine's look would drop what another's left.
+    kept = left_before(file)
+    script = f'ASKED = {json.dumps({"kept": kept})!r}\n' + (HERE / 'cook-threads').read_text()
+    try:
+        said = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', host, 'python3 -'],
+                              input=script, capture_output=True, text=True, timeout=30)
+        if said.returncode:
+            return {'state': 'silent', 'note': (said.stderr.strip().splitlines() or ['It did not answer'])[-1][:200]}
+        out = json.loads(said.stdout)
+    except subprocess.TimeoutExpired:
+        return {'state': 'silent', 'note': 'It took too long to answer'}
+    except (OSError, ValueError):
+        return {'state': 'silent', 'note': 'Its answer could not be read'}
+    if 'error' in out:
+        return {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'}
+    items = out.pop('left')
+    if items != kept:
+        left_after(file, items)
+    # Ids get the machine's name in front, so two machines can never be taken for each other.
+    for row in [*(row for part in ('working', 'unread', 'recent', 'older') for row in out['agents'][part]), *out['every'], *out['runs']]:
+        row['id'], row['machine'] = f'{host}:{row["id"]}', host
+    for row in out['agents']['owed']:
+        row['thread'], row['machine'] = f'{host}:{row["thread"]}', host
+    return {'state': 'on', **out}
 
 
 def commit(home=None):
@@ -1460,7 +1368,8 @@ def the_counter():
     return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), 'backup': backed_up(), **out}
 
 
-PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'sous': sous, 'history': history}
+PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'trends': trends, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'record': record,
+         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'history': history}
 
 
 # Setting up
@@ -1509,7 +1418,7 @@ def forget():
     print('Forgotten. To remove the token too, run on the Kitchen: pveum user delete pass@pve')
 
 
-CARRIES = ['cook-pass', 'cook-grill', 'cook-status', 'cook-wake', 'cook-pantry']
+CARRIES = ['cook-pass', 'cook-grill', 'cook-status', 'cook-threads', 'cook-wake', 'cook-pantry']
 
 
 def compiled(command, sdks=Path('/Library/Developer/CommandLineTools/SDKs')):

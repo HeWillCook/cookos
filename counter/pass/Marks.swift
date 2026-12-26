@@ -10,6 +10,15 @@ enum Hue {
     static let ember = Color(hex: 0xE76624), orchid = Color(hex: 0xC0508F), cyan = Color(hex: 0x00A4C4), lime = Color(hex: 0x7F9C14), copper = Color(hex: 0xB07A3A), slate = Color(hex: 0x8A95AB)
 }
 
+/// Model makers in graphs, in the order they stack. These stay apart on black, also for color blindness.
+enum Makers {
+    static let all = ["claude", "openai", "gemini", "deepseek", "other"]
+    static func color(_ maker: String) -> Color {
+        ["claude": Color(hex: 0xD9693F), "openai": Color(hex: 0x008F72), "gemini": Color(hex: 0x4C9BF5), "deepseek": Color(hex: 0xC453A4)][maker] ?? Hue.slate
+    }
+    static func name(_ maker: String) -> String { ["claude": "Claude", "openai": "OpenAI", "gemini": "Gemini", "deepseek": "DeepSeek"][maker] ?? "Other" }
+}
+
 /// The parts of the page have the palette of CookOS itself, from brand/IDENTITY.md. Counter and Kitchen have their own badge colors from there.
 enum Brand {
     static let scarlet = Color(hex: 0xE84438), steel = Color(hex: 0x9BB4CE), cobalt = Color(hex: 0x4F8DFF), frost = Color(hex: 0x68C7E8), violet = Color(hex: 0x9B8AFF)
@@ -39,7 +48,7 @@ struct Sign: Equatable {
         case "claude": Sign(file: "claude", color: Color(hex: 0xD97757), name: "Claude")
         case "openai": Sign(file: "openai", color: Color(hex: 0x10A37F), name: "OpenAI")
         case "gemini": Sign(file: "gemini", color: Color(hex: 0x5B8DEF), name: "Gemini")
-        case "deepseek": Sign(file: "deepseek", color: Color(hex: 0x6480FF), name: "DeepSeek")
+        case "deepseek": Sign(file: "deepseek", color: Color(hex: 0xC453A4), name: "DeepSeek")     // Its own blue is too close to Gemini's.
         case "opencode": Sign(file: "opencode", color: Hue.violet, name: "OpenCode")
         default: Sign(symbol: "sparkle", color: Hue.slate)
         }
@@ -66,7 +75,7 @@ struct Sign: Equatable {
     /// What a matter is about.
     @MainActor static func matter(_ matter: Matter, _ model: PassModel) -> Sign {
         switch matter.go {
-        case .agent(let id): return maker(model.agents?.every.first { $0.id == id }?.maker)
+        case .agent(let id): return maker(model.all?.every.first { $0.id == id }?.maker)
         case .job(let id): return model.jobs?.first { $0.id == id }.map(kind) ?? Job.Sort.script.sign
         default: break
         }
