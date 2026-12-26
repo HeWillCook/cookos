@@ -265,7 +265,7 @@ In this order:
 
 ## Later — Configure the agent environment
 
-Global instructions, skills, memory and MCP servers will likely change with the new system. Stove starts with a copy of The Counter's skills and instructions from 2026-12-25, minus Mac-only lines. Nothing keeps the two in sync.
+Global instructions, skills, memory and MCP servers will likely change with the new system. Stove starts with a copy of The Counter's skills and instructions from 2026-12-25, minus Mac-only lines. Only the CookOS section of the instructions is kept up to date, from [sous/context](../sous/context).
 - Decide what each machine's instructions should say (GPU jobs, Cloudflare, subagents, council).
 - Pick one home for skills that every machine installs from, and commit the ones that exist only on The Counter.
 - Set up MCP servers and connectors on Stove.
