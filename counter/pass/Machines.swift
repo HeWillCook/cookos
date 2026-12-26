@@ -186,7 +186,11 @@ struct GrillPage: View {
         let result = job.bad ? Say.ending(job) : job.stage == "stopped" ? "Stopped" : job.fate.map { "\(Say.files(job)), \($0)" } ?? Say.files(job)
         return HStack(spacing: 10) {
             Glyph(sign: .kind(job), size: 14).frame(width: 18)
-            Text(job.name).font(Face.strong).foregroundStyle(Ink.ink).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(job.name).font(Face.strong).foregroundStyle(Ink.ink).lineLimit(2).multilineTextAlignment(.leading)
+                if width < 900, job.machine != nil { Host(machine: job.machine) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(result).foregroundStyle(job.bad ? Ink.fail : job.fate != nil ? Ink.look : Ink.soft).frame(maxWidth: .infinity, alignment: .leading)
             if width >= 900 { Sender(job: job, lead: "").foregroundStyle(Ink.soft).frame(maxWidth: .infinity, alignment: .leading) }
             Text(Say.moment(job.ended ?? job.started)).foregroundStyle(Ink.soft).frame(width: 64, alignment: .trailing)
@@ -707,18 +711,19 @@ struct CounterPage: View {
         let when = unsaved?.at.map { "checked \(Say.rough(max(60, Date().timeIntervalSince1970 - $0))) ago" } ?? ""
         let note = unsaved == nil ? "" : items.isEmpty ? when : "\(items.count) of \(unsaved?.checked.map(String.init) ?? "the") projects, \(when)"
         return panel("Work that is only here", note, Sign(symbol: "icloud.slash", color: Hue.pink), cut: 2) {
-            if unsaved == nil { Note(text: "Looking through Developer and School") } else if items.isEmpty { Note(text: "None found: every project is on a Git remote or in the Pantry.") }
+            if unsaved == nil { Note(text: "Looking through Developer and School, and Oven's Code") } else if items.isEmpty { Note(text: "None found: every project is on a Git remote or in the Pantry.") }
+            ForEach(unsaved?.unchecked ?? [], id: \.self) { Note(text: $0) }
             ForEach(items) { item in
                 Button { NSWorkspace.shared.open(URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath)) } label: {
-                    Fact(name: item.name, value: item.state.replacingOccurrences(of: "only here", with: "no known copy"), keeps: .value, sign: Self.risk(item.state)).padding(.vertical, 1)
+                    Fact(name: item.name + (item.machine.map { " on \(Say.machine($0))" } ?? ""), value: item.state.replacingOccurrences(of: "only here", with: "no known copy"), keeps: .value, sign: Self.risk(item.state)).padding(.vertical, 1)
                 }
-                .buttonStyle(RowStyle()).help("Open \(item.path)")
+                .buttonStyle(RowStyle()).disabled(item.machine != nil).help(item.machine.map { "\(item.path) on \(Say.machine($0))" } ?? "Open \(item.path)")
             }
         }
     }
 
     private var newest: some View {
-        let commits = model.counter?.commits ?? []
+        let commits = model.commits
         return panel("Newest commits", "", Sign(file: "git", color: Hue.blue), cut: 5) {
             if commits.isEmpty { Note(text: "The newest commits in Developer and School show here.") }
             ForEach(Array(commits.enumerated()), id: \.offset) { _, commit in
@@ -727,11 +732,12 @@ struct CounterPage: View {
                         Text(commit.repo).font(Face.smallStrong).foregroundStyle(Ink.calm).frame(width: 90, alignment: .leading)
                         Text(commit.title).foregroundStyle(Ink.ink)
                         Spacer(minLength: 4)
+                        if commit.machine != nil { Host(machine: commit.machine) }
                         Text(Say.moment(commit.at)).foregroundStyle(Ink.soft)
                     }
                     .font(Face.small).lineLimit(1).padding(.vertical, 2)
                 }
-                .buttonStyle(RowStyle()).help("\(commit.title)\nOpen \(commit.path)")
+                .buttonStyle(RowStyle()).disabled(commit.machine != nil).help("\(commit.title)\n" + (commit.machine.map { "\(commit.path) on \(Say.machine($0))" } ?? "Open \(commit.path)"))
             }
         }
     }
@@ -791,7 +797,10 @@ struct SousPage: View {
             layout {
                 used("By model", "\(Say.tokens(usage.tokens ?? 0)) tokens in 30 days, \(cached)", Sign(symbol: "brain", color: Brand.violet), usage.models ?? [], cut: 1)
                 used("By project", "30 days", Sign(symbol: "folder", color: Brand.cobalt), usage.projects ?? [], cut: 3)
-                hits(usage.hits ?? [])
+                VStack(spacing: 4) {
+                    if let machines = usage.machines, machines.count > 1 { ran(on: machines, of: usage.tokens ?? 0) }
+                    hits(usage.hits ?? [])
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -825,6 +834,27 @@ struct SousPage: View {
                 .font(Face.small).lineLimit(1)
                 .accessibilityElement(children: .combine)
                 if row.provider == nil { Bar(part: row.tokens / peak, color: Ink.calm, height: 4) }
+            }
+        }
+    }
+
+    /// Which machine the agents ran on. One that has stopped answering keeps what it had, and says so.
+    private func ran(on machines: [Usage.Machine], of all: Double) -> some View {
+        panel("By machine", "30 days", Sign(symbol: "server.rack", color: Brand.violet), cut: 5) {
+            ForEach(machines) { machine in
+                HStack(spacing: 6) {
+                    Text(machine.name).foregroundStyle(Ink.ink)
+                    Spacer(minLength: 6)
+                    if all > 0 { Text(Say.percent(machine.tokens / all)).foregroundStyle(Ink.soft) }
+                    Text(Say.tokens(machine.tokens)).font(Face.smallStrong).foregroundStyle(Ink.ink).frame(width: 46, alignment: .trailing)
+                }
+                .font(Face.small).lineLimit(1)
+                .accessibilityElement(children: .combine)
+                Bar(part: all > 0 ? machine.tokens / all : 0, color: Ink.calm, height: 4)
+                if machine.silent {
+                    Text(machine.seen.map { "Not answering. Counted up to \(Say.moment($0))" } ?? "Not read yet")
+                        .font(Face.small).foregroundStyle(Ink.look).lineLimit(2)
+                }
             }
         }
     }

@@ -36,7 +36,7 @@ All are on Tailscale under these names.
 
 ### `cook` commands
 
-- Look: `cook status --json`, `cook pass --json [jobs|grill|kitchen|counter|unsaved|sous]`, `cook counter --json` (what is saved nowhere else), `cook doctor`, `cook setup --check`, `cook backup status`, `cook voice last`
+- Look: `cook status --json`, `cook pass --json [jobs|oven-jobs|grill|kitchen|counter|unsaved|sous]`, `cook counter --json` (what is saved nowhere else), `cook doctor`, `cook setup --check`, `cook backup status`, `cook voice last`
 - Stove: `cook stove <command>` syncs this folder, runs it there and brings results back
 - Pantry: `cook find --json <words>`, `cook get <path>`
 - Sites: `cook site up <folder> <address>` publishes a plain site on Cloudflare; `cook site --json` lists them

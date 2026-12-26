@@ -9,7 +9,7 @@ I'm **Will Cook** — computer science student and systems builder. I build ligh
 
 ### What I'm building
 
-- **CookOS** — My personal computing setup spanning a lightweight MacBook interface (*The Counter*), a Proxmox server (*The Kitchen*), a Linux dev box (*Stove*), and private storage (*Pantry*).
+- **CookOS** — My personal computing setup spanning a lightweight MacBook interface (*The Counter*), a Proxmox server (*The Kitchen*), a walled-off machine for coding agents (*Oven*), a Linux dev box (*Stove*), and private storage (*Pantry*).
 - **[hewillcook.com](https://hewillcook.com)** — Personal website, project notes, and essays (with RSS).
 
 ### Reach me

@@ -700,9 +700,18 @@ class Here(Base):
                  {'path': '~/Developer/b', 'safe': False, 'state': '1 uncommitted file', 'used': 1},
                  {'path': '~/Developer/c', 'safe': False, 'state': 'only here', 'used': 2},
                  {'path': '~/Developer/d', 'safe': False, 'state': '2 uncommitted files, 1 unpushed commit', 'used': 1}]
+        self.app.tailnet = lambda: {}
+        there = {'checked': 2, 'items': [{'path': '~/Code/e', 'safe': False, 'state': '3 uncommitted files', 'used': 1}]}
+        with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps({'items': items}))), \
+                mock.patch.object(self.app, 'over_there', return_value=there):
+            out = self.app.unsaved()
+        self.assertEqual(([(item['name'], item['machine']) for item in out['items']], out['checked'], out['unchecked']),
+                         ([('c', None), ('d', None), ('b', None), ('e', 'oven')], 6, []))
+        # A machine that cannot be asked is named, so its silence is not taken for good news.
+        self.app.tailnet = lambda: {'oven': False}
         with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps({'items': items}))):
             out = self.app.unsaved()
-        self.assertEqual(([item['name'] for item in out['items']], out['checked']), (['c', 'd', 'b'], 4))
+        self.assertEqual((out['checked'], out['unchecked']), (4, ['Oven is offline']))
 
     def test_history(self):
         for at in (1000, 9000, 9005, 9020):
@@ -989,6 +998,90 @@ class Threads(Base):
         with mock.patch.object(self.app.subprocess, 'run', side_effect=AssertionError):
             self.assertEqual(self.app.elsewhere('oven'), {'state': 'off'})
 
+    def ticket(self, home, id, **more):
+        jobs = home / '.local/state/cookos/jobs'
+        jobs.mkdir(parents=True, exist_ok=True)
+        about = {'id': id, 'name': 'film test', 'folder': str(home), 'there': r'%USERPROFILE%\jobs\film-abc123', 'command': ['python', 'x.py'],
+                 'pid': 1, 'started': time.time() - 20, 'ran': time.time() - 15, 'ended': time.time() - 5, 'stage': 'done', 'thread': 'done', **more}
+        (jobs / f'{id}.json').write_text(json.dumps(about))
+        (jobs / f'{id}.log').write_text('one\ntwo\n')
+        return jobs
+
+    def test_another_machines_jobs(self):
+        there, id = self.home / 'oven', '20261223-010203-000001-1'
+        jobs = self.ticket(there, id, picture='a.png')
+        (jobs / f'{id}.jpg').write_bytes(b'\xff\xd8jpg')
+        self.make(there / '.t3/userdata/statev2.sqlite', time.time(), ('done', 'completed', '', {}))
+        with self.over_ssh(there):
+            out = self.app.away_jobs('oven')
+        [job] = out['jobs']
+        self.assertEqual((out['state'], job['id'], job['machine'], job['thread'], job['by'], job['last']),
+                         ('on', f'oven:{id}', 'oven', 'oven:done', 'Done', 'two'))
+        here = self.app.grill.JOBS / 'oven'
+        self.assertEqual((job['preview'], (here / f'{id}.log').read_text()), (str(here / f'{id}.jpg'), 'one\ntwo\n'))
+        self.assertEqual(self.app.jobs(), {'jobs': []})            # This Mac's jobs never take them for theirs.
+        # What this Mac has is not sent again.
+        asked, run = [], self.app.subprocess.run
+        with self.over_ssh(there):
+            ssh = self.app.subprocess.run.side_effect
+            def heard(command, input, **more):
+                said = ssh(command, input, **more)
+                asked.append(json.loads(said.stdout)['files'])
+                return said
+            self.app.subprocess.run.side_effect = heard
+            self.app.away_jobs('oven')
+        self.assertEqual(asked, [{}])
+        # While it is off or does not answer, what it said last stays.
+        self.app.tailnet = lambda: {'oven': False}
+        self.assertEqual([(said['state'], [job['id'] for job in said['jobs']]) for said in [self.app.away_jobs('oven')]], [('off', [f'oven:{id}'])])
+        self.app.tailnet = lambda: {}
+        with mock.patch.object(self.app.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 30)):
+            said = self.app.away_jobs('oven')
+        self.assertEqual((said['state'], said['note'], len(said['jobs'])), ('silent', 'It took too long to answer', 1))
+        # Once that machine forgets a job, its copies go too.
+        for file in jobs.iterdir():
+            file.unlink()
+        with self.over_ssh(there):
+            self.assertEqual(self.app.away_jobs('oven')['jobs'], [])
+        self.assertEqual([file.name for file in here.iterdir()], ['last.json'])
+
+    def test_an_id_from_another_machine_never_leaves_its_folder(self):
+        there = self.home / 'oven'
+        jobs = self.ticket(there, '20261223-010203-000001-1')
+        about = json.loads(next(jobs.glob('*.json')).read_text())
+        said = {'jobs': [{**about, 'id': '../../escape'}], 'files': {'../../escape': {'marks': [1, None], 'log': 'eA=='}}, 'commits': []}
+        with mock.patch.object(self.app, 'over_there', return_value=said):
+            self.app.tailnet = lambda: {}
+            self.assertEqual(self.app.away_jobs('oven')['jobs'], [])
+        self.assertEqual([file.name for file in (self.app.grill.JOBS / 'oven').iterdir()], ['last.json'])
+        for id in ('oven:../x', 'attic:1', 'oven:1;rm'):
+            with self.assertRaisesRegex(self.app.Stop, 'Not a job'):
+                self.app.on_job('stop', id)
+
+    def test_acts_on_a_job_where_it_is(self):
+        there, id = self.home / 'oven', '20261223-010203-000001-1'
+        self.ticket(there, id, files=['./out.txt'])
+        (there / 'out.txt').write_text('made')
+        with self.over_ssh(there):
+            self.assertEqual([row['name'] for row in self.app.on_job('files', f'oven:{id}')['files']], ['out.txt'])
+            self.assertEqual(self.sent[0][-2:], ['oven', 'python3 -'])
+            with self.assertRaisesRegex(self.app.Stop, 'That job is not running'):
+                self.app.on_job('stop', f'oven:{id}')
+
+    def test_another_machines_projects(self):
+        there = self.home / 'oven'
+        project = there / 'Code/site'
+        project.mkdir(parents=True)
+        env = {**os.environ, 'HOME': str(there), 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+        for command in (['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'First page', '--allow-empty']):
+            subprocess.run(['git', '-C', str(project), *command], check=True, env=env)
+        (project / 'draft.txt').write_text('new')
+        self.app.tailnet = lambda: {}
+        with self.over_ssh(there):
+            said = self.app.over_there('oven', 'print(json.dumps({"here": app.only_here(), "commits": app.recent_work()}))', {})
+        self.assertEqual([(row['path'], row['state']) for row in said['here']['items']], [('~/Code/site', 'no remote, 1 uncommitted file, 1 unpushed commit')])
+        self.assertEqual([(one['repo'], one['title']) for one in said['commits']], [('site', 'First page')])
+
     def test_every_thread(self):
         self.app.T3 = self.home / 't3.sqlite'
         self.make(self.app.T3, time.time(), ('stopped', 'cancelled', '', {}), ('cut', 'interrupted', '', {}), ('queued', 'queued', '', {}),
@@ -1236,12 +1329,14 @@ class Reading(Base):
         model = lambda name, tokens: {'model': name, 'provider': 'claude', 'tokens': tokens, 'cost': 1}
         said = {'totals': {'tokens': 10, 'cacheRead': 4, 'cost': 2.5, 'unpriced': 1, 'events': 3}, 'models': [model('small', 1), model('big', 9)],
                 'projects': [{'project': 'x', 'tokens': 10, 'cost': None}],
+                'machines': [{'name': 'Counter', 'tokens': 8, 'cost': 2, 'state': 'ok', 'seenAt': 9000}, {'name': 'Oven', 'tokens': 2, 'cost': 0, 'state': 'silent', 'seenAt': None}],
                 'limits': [{'id': 'a', 'provider': 'codex', 'timestamp': 1000, 'message': 'Weekly limit reached', 'resetsAt': 5000},
                            {'id': 'b', 'provider': 'claude', 'timestamp': 2000, 'message': 'Limit', 'resetsAt': None}]}
         with mock.patch.object(self.app.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(said).encode())):
             out = self.app.usage()
         self.assertEqual((out['state'], out['tokens'], out['cached'], out['models'][0]['name'], out['projects'][0]['cost']), ('on', 10, 4, 'big', 0))
         self.assertEqual([(hit['id'], hit['at'], hit['resets']) for hit in out['hits']], [('b', 2.0, None), ('a', 1.0, 5.0)])
+        self.assertEqual([(one['name'], one['silent'], one['seen']) for one in out['machines']], [('Counter', False, 9.0), ('Oven', True, None)])
         self.app.USAGE_DASH = 'http://127.0.0.1:1'
         self.assertIn('is not running', self.app.usage()['note'])
 

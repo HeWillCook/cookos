@@ -39,6 +39,8 @@ struct Job: Decodable, Identifiable, Equatable {
     var others, touched: Int?
     /// The graph of the loss leaves out the start of the run.
     var partial: Bool?
+    /// The machine that sent it. nil is this Mac. Its paths are paths there, so nothing here opens them.
+    var machine: String?
     /// Its files are here, but the connection broke before the Grill said how the program ended.
     var unsure: Bool { stage == "failed" && during == "returning" && (count ?? 0) > 0 }
     /// What became of them, in two words, or nil when they are all still as this job made them.
@@ -55,7 +57,7 @@ struct Job: Decodable, Identifiable, Equatable {
     var over: Bool { !active && !waiting }
     var bad: Bool { stage == "failed" || stage == "lost" }
     var guess: Bool { basis == "last" }
-    var log: URL { Pass.jobs.appendingPathComponent("\(id).log") }
+    var log: URL { Pass.log(id) }
     var line: String { command.map(Say.quoted).joined(separator: " ") }
 }
 
@@ -67,6 +69,14 @@ struct Files: Decodable {
 }
 
 struct Jobs: Decodable { let jobs: [Job] }
+
+/// Another machine's jobs: "on", "off" or "silent", with what it said last, and its newest commits.
+struct AwayJobs: Decodable, Equatable {
+    let state: String
+    var note: String?
+    let jobs: [Job]
+    let commits: [Counter.Commit]
+}
 
 struct GPU: Decodable {
     let name: String
@@ -173,7 +183,7 @@ struct Counter: Decodable {
     }
     struct Session: Decodable, Identifiable { let name: String; let windows: Int; let attached: Bool; var id: String { name } }
     struct Battery: Decodable { let percent: Double; let plugged: Bool; var left: String? }
-    struct Commit: Decodable { let title, repo, path: String; let at: Double }
+    struct Commit: Decodable, Equatable { let title, repo, path: String; let at: Double; var machine: String? }
     /// The daily copy of this Mac to Pantry. Absent when it is off.
     struct Backup: Decodable {
         var at, since: Double?
@@ -196,10 +206,12 @@ struct Counter: Decodable {
     var loadNow: Double? { load.split(whereSeparator: { $0 == " " || $0 == "," }).first.flatMap { Double($0) } }
 }
 
-/// Work that exists only on this Mac.
+/// Work that exists only on this Mac, or only on another machine.
 struct Unsaved: Decodable {
-    struct Item: Decodable, Identifiable { let name, path, state: String; var id: String { path } }
+    struct Item: Decodable, Identifiable { let name, path, state: String; var machine: String?; var id: String { "\(machine ?? "") \(path)" } }
     let items: [Item]
+    /// The other machines that could not be looked through, and why.
+    var unchecked: [String]?
     var checked: Int?
     var at: Double?
 }
@@ -221,10 +233,12 @@ struct Space: Decodable {
 struct Usage: Decodable {
     struct Used: Decodable, Identifiable { let name: String; var provider: String?; let tokens, cost: Double; var id: String { name + (provider ?? "") } }
     struct Hit: Decodable, Identifiable { let id, provider, message: String; let at: Double; var resets: Double? }
+    struct Machine: Decodable, Identifiable { let name: String; let tokens, cost: Double; let silent: Bool; var seen: Double?; var id: String { name } }
     let state: String
     var note: String?
     var tokens, cached, cost, unpriced, events: Double?
     var models, projects: [Used]?
+    var machines: [Machine]?
     var hits: [Hit]?
 }
 
@@ -399,6 +413,8 @@ struct Matter: Identifiable {
 
 enum Pass {
     static let jobs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/cookos/jobs")
+    /// Another machine's logs are copied into a folder of its own, so "oven:123" is oven/123.
+    static func log(_ id: String) -> URL { jobs.appendingPathComponent("\(id.replacingOccurrences(of: ":", with: "/")).log") }
     static let window = "pass"
     /// An empty toolbar brings the window's buttons down to the height of the headline.
     @MainActor static func settle() {
@@ -473,7 +489,9 @@ final class PassModel: ObservableObject {
     @Published var processes: Processes?
     @Published var space: Space?
     @Published var usage: Usage?
-    @Published var jobs: [Job]?
+    /// This Mac's jobs, and each other machine's. `jobs` has them all.
+    @Published var mine: [Job]?
+    @Published var theirs: [String: AwayJobs] = [:]
     @Published var grill: Grill?
     @Published var kitchen: Kitchen?
     @Published var moves: [Moves.Move]?
@@ -520,7 +538,18 @@ final class PassModel: ObservableObject {
     private var timer: Timer?
     private var light: Light?
 
-    var running: [Job] { (jobs ?? []).filter(\.active) }
+    var jobs: [Job]? {
+        mine.map { ($0 + Self.machines.flatMap { theirs[$0]?.jobs ?? [] }).sorted { $0.started > $1.started } }
+    }
+
+    /// The newest commits of every machine.
+    var commits: [Counter.Commit] {
+        let there = Self.machines.flatMap { name in (theirs[name]?.commits ?? []).map { var one = $0; one.machine = name; return one } }
+        return Array(((counter?.commits ?? []) + there).sorted { $0.at > $1.at }.prefix(10))
+    }
+
+    /// Those still heard of come first, so one that went quiet never stands for what the Grill does now.
+    var running: [Job] { let all = (jobs ?? []).filter(\.active); return all.filter { doubt($0) == nil } + all.filter { doubt($0) != nil } }
     /// First come, first served.
     var waiting: [Job] { (jobs ?? []).filter(\.waiting).reversed() }
     var over: [Job] { (jobs ?? []).filter(\.over).sorted { ($0.ended ?? 0) > ($1.ended ?? 0) } }
@@ -585,6 +614,11 @@ final class PassModel: ObservableObject {
     private func pace(_ part: String, visible: Bool) -> Double? {
         // Hidden, it still drives the menu bar and notifications. With no job to follow, a new one can take a few seconds to show.
         if part == "jobs" { return !visible ? 10 : running.isEmpty && waiting.isEmpty ? 5 : 2 }
+        // Each look is an SSH connection. A Grill that is held by a job nobody has listed is probably held by one of theirs.
+        if part.hasSuffix("-jobs") {
+            let busy = running.contains { $0.machine != nil } || waiting.contains { $0.machine != nil } || grill?.why == "reserved" && running.isEmpty
+            return busy ? 5 : visible ? 10 : 20
+        }
         if part == "pulls" { return !visible ? 30 : page == .needs || page == .pulls ? 5 : 15 }
         if part == "history" { return heard[part] == nil ? 5 : nil }
         if part == "activity" { return visible && page == .needs ? 15 : nil }
@@ -620,7 +654,7 @@ final class PassModel: ObservableObject {
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
         if visible, page == .pulls { refresh(shownPull) }
         readAhead()
-        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["pulls", "sous", "unsaved", "activity", "processes", "space", "usage"] {
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + Self.machines.map({ "\($0)-jobs" }) + ["pulls", "sous", "unsaved", "activity", "processes", "space", "usage"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -650,17 +684,21 @@ final class PassModel: ObservableObject {
         var read = true
         defer { if read { fresh[part] = Date() } }      // Only an answer it could read is news.
         // Everything on screen is drawn again when something is published, so an answer that says nothing new is dropped.
-        if !["grill", "jobs", "processes", "activity"].contains(part), heard[part] == data { return }
+        if !["grill", "jobs", "processes", "activity"].contains(part), !part.hasSuffix("-jobs"), heard[part] == data { return }
         read = false
         let decoder = JSONDecoder()
         switch part {
         case "jobs":
             let next = try decoder.decode(Jobs.self, from: data).jobs
-            announce(from: jobs, to: next)
-            follow(next)
-            if next != jobs { jobs = next }
-            light?.show(running)
-            next.filter(\.active).forEach(fetchPreview)
+            announce(from: mine, to: next)
+            if next != mine { mine = next }
+            jobsChanged(next)
+        case "oven-jobs":
+            let next = try decoder.decode(AwayJobs.self, from: data)
+            // A first answer that knows nothing is no list to compare with, or all of its history would be news.
+            announce(from: theirs["oven"].flatMap { $0.state == "on" || !$0.jobs.isEmpty ? $0.jobs : nil }, to: next.jobs)
+            if next != theirs["oven"] { theirs["oven"] = next }
+            jobsChanged(next.state == "on" ? next.jobs : [])
         case "grill":
             let next = try decoder.decode(Grill.self, from: data)
             grill = next
@@ -811,6 +849,12 @@ final class PassModel: ObservableObject {
         UserDefaults.standard.set(seen, forKey: "seen")
     }
 
+    private func jobsChanged(_ next: [Job]) {
+        follow(jobs ?? [])
+        light?.show(running)
+        next.filter(\.active).forEach(fetchPreview)
+    }
+
     // MARK: Time
 
     /// A finish time holds still between two frames, and a job that stops getting further can be noticed.
@@ -828,7 +872,8 @@ final class PassModel: ObservableObject {
     /// Why what is known about a running job may not be true any more, or nil.
     func doubt(_ job: Job) -> String? {
         guard job.active else { return nil }
-        if let old = stale("jobs") { return "Last update \(old) ago" }
+        if let old = stale(job.machine.map { "\($0)-jobs" } ?? "jobs") { return "Last update \(old) ago" }
+        if let machine = job.machine, theirs[machine].map({ $0.state != "on" }) == true { return "\(Say.machine(machine)) stopped answering" }
         // It has to have been asked after the job began: until then it may well have been off.
         guard let grill, grill.state != "on", let at = fresh["grill"]?.timeIntervalSince1970, at > job.ran ?? .infinity else { return nil }
         return "The Grill stopped answering"
@@ -872,6 +917,8 @@ final class PassModel: ObservableObject {
     /// When a waiting job should start: "Starts about 12:37 PM", or as much of that as is known.
     func turn(_ job: Job) -> String {
         guard let place = waiting.firstIndex(where: { $0.id == job.id }) else { return "" }
+        // Each machine keeps its own line, so which of two goes first is not known.
+        if Set(waiting.map(\.machine)).count > 1 { return "Starts when the Grill is free" }
         guard let first = running.first else { return place == 0 ? "Starts when the Grill is free" : "Starts after \(waiting[place - 1].name)" }
         let before = waiting[..<place].map(\.usual)
         if let free = release(first), !before.contains(where: { $0 == nil }) {
@@ -889,7 +936,7 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 20, "activity": 35, "processes": 15, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "oven": 400,
+    private static let lasts = ["jobs": 30.0, "moves": 20, "activity": 35, "processes": 15, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "oven": 400, "oven-jobs": 90,
                                 "record": 1500, "trends": 400, "pulls": 65, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
@@ -923,7 +970,7 @@ final class PassModel: ObservableObject {
     }
 
     static let parts = ["jobs": "Jobs", "moves": "Pantry transfers", "activity": "Remote CPU usage", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits", "pulls": "Pull requests",
-                        "record": "Agent history", "trends": "The Kitchen's past", "oven": "Oven's threads",
+                        "record": "Agent history", "trends": "The Kitchen's past", "oven": "Oven's threads", "oven-jobs": "Oven's jobs",
                         "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
@@ -937,6 +984,7 @@ final class PassModel: ObservableObject {
         }
         // One that is offline says so where the agents are. One that is on and says nothing is not known.
         for name in Self.machines where away[name].map({ $0.state == "silent" }) ?? true || stale(name) != nil { out.append("\(Say.machine(name))'s threads") }
+        for name in Self.machines where theirs[name].map({ $0.state == "silent" }) ?? true || stale("\(name)-jobs") != nil { out.append("\(Say.machine(name))'s jobs") }
         if let sous, stale("sous") == nil {
             if sous.limits == nil { out.append("AI limits") } else if sous.why != nil { out.append("some AI limits") }
             for who in Set((sous.limits ?? []).filter { $0.percent == nil }.map(\.who)).sorted() { out.append("\(who)'s limit") }
@@ -947,13 +995,13 @@ final class PassModel: ObservableObject {
     /// Failed jobs nobody has dismissed, and that the very same job did not make good later.
     var failures: [Job] {
         over.filter { job in
-            job.bad && !seen.contains(job.id) && !over.contains { $0.stage == "done" && $0.same != nil && $0.same == job.same && $0.folder == job.folder && ($0.ended ?? 0) > (job.ended ?? 0) }
+            job.bad && !seen.contains(job.id) && !over.contains { $0.stage == "done" && $0.same != nil && $0.same == job.same && $0.machine == job.machine && $0.folder == job.folder && ($0.ended ?? 0) > (job.ended ?? 0) }
         }
     }
 
     /// The first run of the same command that worked after this one failed, one with the same name if there is any. Its scripts were changed in between.
     func later(_ job: Job) -> Job? {
-        let some = over.filter { $0.stage == "done" && $0.folder == job.folder && $0.command == job.command && ($0.ended ?? 0) > (job.ended ?? 0) }
+        let some = over.filter { $0.stage == "done" && $0.machine == job.machine && $0.folder == job.folder && $0.command == job.command && ($0.ended ?? 0) > (job.ended ?? 0) }
         return some.last { $0.name == job.name } ?? some.last
     }
 
@@ -1077,7 +1125,7 @@ final class PassModel: ObservableObject {
             all.append(Matter(id: thread.id, title: thread.title, note: thread.question?.isEmpty == false ? "Asks: \(thread.question!)" : "Waits for your answer", rank: .question, go: .agent(thread.id)))
         }
         for job in unfixed {
-            all.append(Matter(id: job.id, title: job.unsure ? "\(job.name): no word of its end" : "\(job.name) failed", note: "\(Say.moment(job.ended ?? job.started)). \(Say.ending(job))" + (after(job).map { ". \($0)" } ?? ""), rank: .failure, go: .job(job.id), dismiss: true))
+            all.append(Matter(id: job.id, title: job.unsure ? "\(job.name): no word of its end" : "\(job.name) failed", note: "\(job.machine.map { "On \(Say.machine($0)), " } ?? "")\(Say.moment(job.ended ?? job.started)). \(Say.ending(job))" + (after(job).map { ". \($0)" } ?? ""), rank: .failure, go: .job(job.id), dismiss: true))
         }
         for thread in every?.unread ?? [] where thread.failed {
             all.append(Matter(id: thread.id, title: "\(thread.title) stopped", note: "\(Say.moment(thread.at)). \(thread.why?.isEmpty == false ? thread.why! : "This agent ended with an error")", rank: .failure, go: .agent(thread.id)))
@@ -1163,7 +1211,7 @@ final class PassModel: ObservableObject {
             note.title = job.stage == "done" ? "\(job.name) is done" : "\(job.name) failed"
             note.body = job.stage == "done" ? "\(Say.files(job)), took \(Say.took(job))" : Say.ending(job)
             note.sound = .default
-            note.categoryIdentifier = job.result == nil ? "" : "result"
+            note.categoryIdentifier = job.result == nil || job.machine != nil ? "" : "result"
             center.add(UNNotificationRequest(identifier: job.id, content: note, trigger: nil))
         }
     }
@@ -1199,7 +1247,7 @@ final class PassModel: ObservableObject {
     func stop(_ job: Job) {
         Task {
             let said = await Pass.run("cook-pass", [job.waiting ? "leave" : "stop", job.id])
-            asked["jobs"] = nil
+            asked[job.machine.map { "\($0)-jobs" } ?? "jobs"] = nil
             guard said.code != 0 else { return }
             refused = said.error
             try? await Task.sleep(for: .seconds(60))

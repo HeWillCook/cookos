@@ -5,7 +5,7 @@
 file and asks it for one part at a time as JSON, so a slow machine never holds up the others.
 Everything here only looks, except `stop`, `leave` and `merge`. The graphs need a past, so each look at a machine is also written down.
 """
-import contextlib, fcntl, functools, getpass, hashlib, http.client, importlib.machinery, importlib.util, ipaddress, json, os, re
+import base64, contextlib, fcntl, functools, getpass, hashlib, http.client, importlib.machinery, importlib.util, ipaddress, json, os, re
 import shutil, signal, sqlite3, ssl, subprocess, sys, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -36,7 +36,7 @@ ROOM = 'approval'                       # The GitHub environment that holds it. 
 USAGE = """Usage: cook pass                     Open The Pass
        cook pass build               Rebuild it if it changed, without opening it
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
-                                     agents, record, oven, sous (limits and pulls), usage, activity, processes, space, history
+                                     agents, record, oven, oven-jobs, sous (limits and pulls), usage, activity, processes, space, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
        cook pass pr <url>            Print a pull request with its diff, checks and comments
@@ -50,6 +50,8 @@ class Stop(Exception):
 
 
 def sibling(name):
+    if sent := sys.modules.get(name):       # Piped here with this file, by over_there.
+        return sent
     loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(HERE / name))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
@@ -529,6 +531,159 @@ def leave(id):
         raise Stop(f'{job["name"]} has started since, so it goes on. Open it to stop it.')
     os.kill(job['pid'], signal.SIGUSR1)
     return {}
+
+
+# Jobs of the other machines. Each keeps its own tickets, so The Pass asks there, with the code it has here.
+
+PIPED = ('cook-grill', 'cook-threads', 'cook-pantry', 'cook-pass')     # What goes along. Each comes after what it loads.
+BOOT = r"""
+import json, sys, types
+for name, source in SOURCES.items():
+    module = sys.modules[name] = types.ModuleType(name)
+    module.__file__ = '/piped/' + name          # Nothing is there: it all came with this script.
+    exec(compile(source, name, 'exec'), module.__dict__)
+app = sys.modules['cook-pass']
+"""
+
+
+def over_there(host, code, asked, timeout=30):
+    """Run code on another machine, with these files loaded in its Python, and read the JSON it prints. Nothing is installed there.
+    What it says is only ever data: an agent there could have written any of it."""
+    sources = {name: (HERE / name).read_text() for name in PIPED}
+    script = f'SOURCES = {sources!r}\nASKED = {asked!r}\n{BOOT}{code}'
+    try:
+        said = subprocess.run(['ssh', '-C', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', host, 'python3 -'],
+                              input=script, capture_output=True, text=True, timeout=timeout)
+        if said.returncode:
+            raise Stop((said.stderr.strip().splitlines() or ['It did not answer'])[-1][:200])
+        out = json.loads(said.stdout)
+    except subprocess.TimeoutExpired:
+        raise Stop('It took too long to answer')
+    except (OSError, ValueError):
+        raise Stop('Its answer could not be read')
+    if not isinstance(out, dict):
+        raise Stop('Its answer could not be read')
+    return out
+
+
+TAIL, AT_ONCE = 48000, 3_000_000        # As much of a log as The Pass shows, and about as much as one look brings over.
+
+
+def marks(id):
+    """How long a job's log is and when its picture changed."""
+    out = []
+    for end, part in (('log', 'st_size'), ('jpg', 'st_mtime')):
+        try:
+            out.append(getattr((grill.JOBS / f'{id}.{end}').stat(), part))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def handed(have):
+    """This machine's jobs for a Pass on another one, with the ends of the logs and the pictures that one does not have yet."""
+    out, files, sent = jobs(), {}, 0
+    for job in out['jobs']:                 # Newest first, so what does not fit this time is the oldest.
+        id = job['id']
+        now = marks(id)
+        if have.get(id) == now or sent > AT_ONCE:
+            continue
+        one = {'marks': now}
+        for end in ('log', 'jpg'):
+            with contextlib.suppress(OSError), open(grill.JOBS / f'{id}.{end}', 'rb') as file:
+                if end == 'log':
+                    file.seek(max(0, file.seek(0, 2) - TAIL))
+                one[end] = base64.b64encode(file.read(2_000_000)).decode()
+                sent += len(one[end])
+        files[id] = one
+    return {**out, 'files': files}
+
+
+def recent_work():
+    """The newest commits here, where the projects are in ~/Code."""
+    global PROJECTS
+    PROJECTS = ('Code/*',)
+    return commits()
+
+
+def only_here():
+    """Projects in ~/Code with work that is nowhere else, by the same checks as cook counter."""
+    pantry = sys.modules['cook-pantry']
+    rows = [pantry.look(path) for path in pantry.HOME.glob('Code/*') if (path / '.git').exists()]
+    return {'checked': len(rows), 'items': [row for row in rows if not row['safe']]}
+
+
+def whose(id):
+    """('oven', the job's id there) for a job of another machine, and ('', id) for one of this Mac."""
+    host, _, own = id.rpartition(':')
+    if host and (host not in MACHINES or not re.fullmatch(r'[\d-]+', own)):
+        raise Stop(f'Not a job: {id}')
+    return host, own
+
+
+def away_jobs(host):
+    """Another machine's jobs as The Pass shows them. Their logs and pictures are copied here, and what was last heard is kept,
+    so they stay in the history while that machine is off."""
+    home = grill.JOBS / host                # A folder of its own, so this Mac's jobs never take them for theirs.
+    last = home / 'last.json'
+    try:
+        kept = json.loads(last.read_text())
+        kept['jobs'], kept['have'], kept['commits']
+    except (OSError, ValueError, KeyError, TypeError):
+        kept = {'jobs': [], 'have': {}, 'commits': []}
+    heard = {'jobs': kept['jobs'], 'commits': kept['commits']}
+    if (tailnet() or {}).get(host) is False:
+        return {'state': 'off', **heard}
+    have = {id: mark for id, mark in kept['have'].items() if (home / f'{id}.log').is_file()}
+    try:
+        said = over_there(host, "print(json.dumps({**app.handed(ASKED['have']), 'commits': app.recent_work()}))", {'have': have})
+        rows = [job for job in said['jobs'] if re.fullmatch(r'[\d-]+', str(job.get('id')))]
+        home.mkdir(parents=True, exist_ok=True)
+        for job in rows:
+            id = job['id']
+            if one := said['files'].get(id):
+                for end in ('log', 'jpg'):
+                    if end in one:
+                        new = home / f'{id}.{end}.new'
+                        new.write_bytes(base64.b64decode(one[end]))
+                        new.replace(home / f'{id}.{end}')
+                have[id] = one['marks']
+            # Its ids get the machine's name in front, like its threads'.
+            shot = home / f'{id}.jpg'
+            job.update(id=f'{host}:{id}', machine=host, preview=str(shot) if shot.is_file() else '')
+            if job.get('thread'):
+                job['thread'] = f'{host}:{job["thread"]}'
+    except Stop as error:
+        return {'state': 'silent', 'note': str(error), **heard}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {'state': 'silent', 'note': 'Its answer could not be read', **heard}
+    listed = {job['id'].partition(':')[2] for job in rows}
+    for file in home.iterdir():
+        if file.name != last.name and file.name.split('.')[0] not in listed:
+            with contextlib.suppress(OSError):
+                file.unlink()
+    found = [one for one in said.get('commits') or [] if isinstance(one, dict)]
+    with contextlib.suppress(OSError):
+        new = last.with_suffix(f'.{os.getpid()}.new')
+        new.write_text(json.dumps({'jobs': rows, 'have': {id: mark for id, mark in have.items() if id in listed}, 'commits': found}))
+        new.replace(last)
+    return {'state': 'on', 'jobs': rows, 'commits': found}
+
+
+def on_job(do, id):
+    """Stop it, take it out of the line, list its files or fetch its picture, on the machine that sent it."""
+    host, own = whose(id)
+    if not host:
+        return {'stop': stop, 'leave': leave, 'preview': preview, 'files': files}[do](own)
+    out = over_there(host, """
+try:
+    print(json.dumps(getattr(app, ASKED['do'])(ASKED['id']) or {}))
+except app.Stop as error:
+    print(json.dumps({'refused': str(error)}))
+""", {'do': do, 'id': own})
+    if 'refused' in out:
+        raise Stop(out['refused'])
+    return {} if do == 'preview' else out       # The next look at its jobs brings the picture.
 
 
 # Machines
@@ -1154,16 +1309,27 @@ def battery():
 
 
 def unsaved():
-    """Projects with work that exists only on this Mac."""
+    """Projects with work that exists only on this Mac, or only on another machine where agents work."""
     said = subprocess.run([str(HERE / 'cook-pantry'), 'counter', '--json'], capture_output=True, text=True, timeout=60)
     if said.returncode:
         raise Stop(said.stderr.strip() or 'cook counter did not work')
     rows = json.loads(said.stdout)['items']
+    checked, unchecked = len(rows), []
+    for host in MACHINES:
+        if (tailnet() or {}).get(host) is False:
+            unchecked.append(f'{host.capitalize()} is offline')
+            continue
+        try:
+            there = over_there(host, 'print(json.dumps(app.only_here()))', {}, timeout=60)
+            rows += [{**row, 'machine': host} for row in there['items']]
+            checked += there['checked']
+        except (Stop, KeyError, TypeError) as error:
+            unchecked.append(f'{host.capitalize()} could not be checked: {error}')
     risks = ('no remote', 'only here', 'unpushed', 'stash', 'changed')      # Uncommitted edits alone come last.
     def risk(row):
         return next((i for i, word in enumerate(risks) if word in row['state']), len(risks))
-    return {'checked': len(rows), 'at': time.time(),
-            'items': [{'name': Path(row['path']).name, 'path': row['path'], 'state': row['state']}
+    return {'checked': checked, 'at': time.time(), 'unchecked': unchecked,
+            'items': [{'name': Path(row['path']).name, 'path': row['path'], 'state': row['state'], 'machine': row.get('machine')}
                       for row in sorted((row for row in rows if not row['safe']), key=lambda row: (risk(row), -(row.get('used') or 0)))]}
 
 
@@ -1447,7 +1613,7 @@ def view(url):
 
 
 def usage():
-    """A month of AI use from every command-line tool, as usage-dash counted it: by model, by project, and when a limit was hit."""
+    """A month of AI use from every command-line tool, here and on the Oven, as usage-dash counted it: by machine, model and project, and when a limit was hit."""
     try:
         with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard?range=30d', timeout=15) as reply:
             said = json.load(reply)
@@ -1457,6 +1623,9 @@ def usage():
                 'unpriced': total.get('unpriced') or 0, 'events': total.get('events') or 0,
                 'models': [{'name': row['model'], 'provider': row['provider'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['models'], 10)],
                 'projects': [{'name': row['project'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['projects'], 8)],
+                # A usage-dash from before it read other machines says nothing about them.
+                'machines': [{'name': row['name'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0, 'silent': row.get('state') != 'ok',
+                              'seen': row['seenAt'] / 1000 if row.get('seenAt') else None} for row in said.get('machines') or []],
                 'hits': [{'id': row['id'], 'provider': row['provider'], 'at': row['timestamp'] / 1000, 'message': row.get('message') or '',
                           'resets': row['resetsAt'] / 1000 if row.get('resetsAt') else None}
                          for row in sorted(said.get('limits') or [], key=lambda row: -row['timestamp'])[:8]]}
@@ -1778,7 +1947,8 @@ def the_counter():
 
 
 PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'trends': trends, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'record': record,
-         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'usage': usage, 'activity': activity, 'processes': processes, 'space': space, 'history': history}
+         **{host: functools.partial(elsewhere, host) for host in MACHINES},
+         **{f'{host}-jobs': functools.partial(away_jobs, host) for host in MACHINES}, 'sous': sous, 'usage': usage, 'activity': activity, 'processes': processes, 'space': space, 'history': history}
 
 
 # Setting up
@@ -1908,7 +2078,7 @@ def main(args):
             out = {part: PARTS[part]() for part in (args[1:] or PARTS)}
             print(json.dumps(out[args[1]] if args[1:] else out))
         elif args[0] in ('stop', 'leave', 'preview', 'files') and len(args) == 2:
-            said = {'stop': stop, 'leave': leave, 'preview': preview, 'files': files}[args[0]](args[1])
+            said = on_job(args[0], args[1])
             if said:
                 print(json.dumps(said))
         elif args[0] == 'pr' and len(args) == 2:

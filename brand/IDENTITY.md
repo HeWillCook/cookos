@@ -10,7 +10,7 @@ Locked visual and professional identity system uniting **Will Cook** (author & e
 | --- | --- | --- |
 | **Person** | **Will Cook** | Resumes, essay bylines, email display name, LinkedIn, conference bios |
 | **Public Handle & Home** | **HeWillCook** / `hewillcook.com` | Primary domain, GitHub (`github.com/HeWillCook`), social handle (`@HeWillCook`), email domain |
-| **Systems & Infrastructure** | **CookOS** | Daily Mac (`The Counter`), Proxmox (`The Kitchen`), Ubuntu dev (`Stove`), storage (`Pantry`), monitoring (`The Pass`), agent interface (`Sous`) |
+| **Systems & Infrastructure** | **CookOS** | Daily Mac (`The Counter`), Proxmox (`The Kitchen`), coding agents (`Oven`), Ubuntu dev (`Stove`), storage (`Pantry`), monitoring (`The Pass`), agent interface (`Sous`) |
 
 ---
 
