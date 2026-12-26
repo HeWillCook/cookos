@@ -1,6 +1,6 @@
 # t3os on The Kitchen
 
-A trial of [t3os](https://github.com/pingdotgg/t3os) as the agent machine, in a VM beside Stove. It can only replace Stove. Proxmox, Pantry, the backups and The Pass stay.
+[t3os](https://github.com/pingdotgg/t3os) is the main agent machine, in a VM on the Kitchen. Stove does the same job and is off, kept in case t3os causes major problems.
 
 Started 2026-12-25 with Alpha Release 0.0.5. t3os changes daily, so read its README and `docs/security.md` again before repeating any of this.
 
@@ -33,7 +33,12 @@ The VM sits on the home network and on the tailnet, and each needs its own wall.
 - [x] **Snapshot**, then its own weekly backup job to `freezer`.
 - [x] **Sign in:** Claude, Codex, Antigravity, opencode, GitHub (fine-grained token), T3 Code. t3os has no Antigravity, so install it from `antigravity.google/cli/install.sh`, and link `~/.opencode/bin/opencode` into `~/.local/bin`. Never tick **Also link back** when linking computers.
 - [x] **Skills and projects:** copy Stove's `~/.agents/skills` (with links from `~/.claude/skills`) and its Claude and Codex instructions, then clone repos into `~/Code` and `t3 project add` each. Nothing keeps the skills in sync.
-- [ ] **Trial** for 1 to 2 weeks, then keep or remove.
+- [ ] **More room:** back up both, shut Stove down and turn off its **Start at boot**. Then `qm set <vmid> --memory 20480 --balloon 20480 --cores 12`, and shut t3os down and start it again. A reboot from inside does not apply it.
+- [ ] **24 GB:** after the [BIOS setting](stove-setup.md#later--give-the-kitchen-its-graphics-memory-back), `--memory 24576 --balloon 24576`.
+
+## Going back to Stove
+
+Both do not fit at these sizes. Shut t3os down, set it to `--memory 12288 --balloon 12288`, start Stove and turn its **Start at boot** on again. Stove may need signing in to Tailscale if it was off for long.
 
 ## Firewall
 

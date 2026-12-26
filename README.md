@@ -25,14 +25,24 @@ cook doctor
 
 Your shell must include `$HOME/.local/bin` in PATH. The link points at this checkout, so edits take effect immediately. Moving the folder breaks the link. Inspect it with `ls -l ~/.local/bin/cook`. To uninstall, confirm the target and run `unlink ~/.local/bin/cook`. The checkout stays intact.
 
+## Updating
+
+`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, t3os and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
+
+- It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
+- A machine that is off is skipped.
+- A setting that differs from CookOS is named, never replaced.
+- The Grill updates itself: run `cook update` there. It restarts CookOS if it was running.
+- It does not touch Pantry's own copy of [pantry-offsite.sh](remote/pantry-offsite.sh), t3os itself, or any other software.
+
 ## Which machine does what?
 
 | Name | Role | State |
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
 | The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Active |
-| t3os | Agent VM on trial, may replace Stove (12 GB, 150 GB) | Trial, see [remote/t3os.md](remote/t3os.md) |
+| t3os | Main agent VM (20 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
+| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Off, kept as a fallback for t3os |
 | Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
 | Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
@@ -45,7 +55,7 @@ These names describe roles. We have not renamed any computer. Brain stays indepe
 
 `cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one folder in its `~/Developer`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
-Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. Updating a checkout is an explicit operation on each machine.
+Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. `cook update` brings every machine's checkout up to date. See [Updating](#updating).
 
 ## The Counter workspaces
 

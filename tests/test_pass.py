@@ -57,6 +57,27 @@ class Base(unittest.TestCase):
             return self.app.main(list(args)), out.getvalue()
 
 
+class Build(Base):
+    def test_builds_only_what_changed_and_reopens_only_what_was_open(self):
+        app, ran, running = self.home / 'The Pass.app', [], [False]
+
+        def run(command, **how):
+            ran.append(command[0] if command[0] != 'open' else ' '.join(command[:-1]))
+            return mock.Mock(returncode=0 if command[0] == 'open' or running[0] else 1)
+        with mock.patch.dict(os.environ, HOME=str(self.home), COOK_PASS_APP=str(app)), mock.patch.object(self.app.sys, 'platform', 'darwin'), \
+                mock.patch.object(self.app.subprocess, 'run', run), mock.patch.object(self.app, 'build', lambda to: (ran.append('build'), to.mkdir(exist_ok=True))):
+            self.assertEqual(self.main('build')[0], 0)
+            self.assertEqual(ran, ['pkill', 'build'])           # It was closed, so it stays closed.
+            self.main('build')
+            self.assertEqual(ran, ['pkill', 'build'])           # Nothing changed.
+            self.main()
+            self.assertEqual(ran[2:], ['open'])
+            (self.home / '.local/state/cookos/pass-build').write_text('older')
+            running[0] = True
+            self.main('build')
+            self.assertEqual(ran[3:], ['pkill', 'build', 'open -g'])
+
+
 class Jobs(Base):
     def job(self, command, log, stage='running', id='20261223-010203-000001-1', **more):
         about = {'id': id, 'name': 'film', 'folder': str(self.home), 'there': r'%USERPROFILE%\jobs\film-abc123',
