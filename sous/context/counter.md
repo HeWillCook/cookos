@@ -12,7 +12,7 @@ All are on Tailscale under these names.
 | --- | --- | --- | --- |
 | Counter | This Mac | | Daily interface, small working set |
 | Kitchen | Beelink running Proxmox VE (8 cores, 32 GB, 1 TB NVMe) | `cook pass --json kitchen` (read only) | Hosts the VMs below. Agents don't administer it |
-| Oven | Ubuntu 26.04 VM running t3os (12 cores, 20 GB, 150 GB) | `ssh oven`, T3 Code | Project work, long and unattended agent runs. Repos in `~/Code`. Walled off from every other machine |
+| Oven | Ubuntu 26.04 VM running t3os (12 cores, 20 GB, 150 GB) | `ssh oven`, T3 Code | Project work, long and unattended agent runs. Repos in `~/Code`. Walled off from every other machine, apart from sending GPU jobs to the Grill |
 | Stove | Ubuntu 24.04 VM (4 cores, 4 GB, 200 GB, Docker) | `ssh stove`, `cook stove` | School, Docker, labs. Same paths as this Mac. Bash login shell; never reboot it |
 | Pantry | Ubuntu VM (4 GB, 300 GB) | `ssh pantry` | Finished work, large media, Syncthing hub. `~/Pantry/{Library,Sync,Backups,Services}` |
 | Freezer | 1 TB USB hard drive on the Kitchen | | VM and Pantry backups; Pantry also copies off-site, encrypted |

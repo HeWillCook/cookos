@@ -10,8 +10,8 @@ An Ubuntu 26.04 VM running t3os on my Kitchen server: 12 cores, 20 GB, 150 GB (`
 - Repos are in `~/Code/<project>`. Clone others with `git clone https://github.com/HeWillCook/<repo>`, then `t3 project add`.
 - The GitHub token reaches all my repos: contents, pull requests and issues read and write, Actions read. It can't create or delete repos, change workflow files or post checks.
 - The VM is backed up only weekly, so push work you want to keep.
-- Connected apps (Gmail and the like) are off on purpose. So are routes to my other machines: two firewalls block them.
-- The only `cook` commands that are useful here are `cook site up <folder> <address>`, `cook site`, `cook status` and `cook help`.
+- Connected apps (Gmail and the like) are off on purpose. So are routes to my other machines: two firewalls block them all, apart from GPU jobs on the Grill.
+- The only `cook` commands that are useful here are `cook grill`, `cook site up <folder> <address>`, `cook site`, `cook status` and `cook help`.
 
 ### The rest of CookOS
 
@@ -22,7 +22,7 @@ An Ubuntu 26.04 VM running t3os on my Kitchen server: 12 cores, 20 GB, 150 GB (`
 | Stove | Ubuntu VM for school, Docker and labs |
 | Pantry | Archives and file sync |
 | Freezer | Backup drive on the Kitchen |
-| Grill | Windows PC with an RTX 3060, for GPU work, reached from the Counter |
+| Grill | Windows PC with an RTX 3060, for GPU work. `cook grill` reaches it from here while it is on |
 
 ### Repos to know
 
@@ -32,6 +32,9 @@ An Ubuntu 26.04 VM running t3os on my Kitchen server: 12 cores, 20 GB, 150 GB (`
 
 ### Rules
 
+- GPU-heavy work (3D renders, video encoding, model training or inference, CUDA) goes on the Grill. Check `cook grill` first. If it says free, run `cook grill run --name "<name>" <command>` from the project folder, one job at a time (`cook grill --help` has examples). The name goes on my dashboard: say what the job makes and what sets this run apart. You can't wake it: if it does not answer, say the job has to wait. Never add `--force` unless I say so.
+- A job there is sandboxed: it can use the internet but not `localhost` or my network, and can write only in its own folder. If something fails for that reason, tell me. Don't try to get around it.
+- Delete render frames once the job is done, including the Grill's copy (`cook grill clean`).
 - `cookos` and `hewillcook.com` need my approval button to merge: open a pull request and give me the link. Never try to approve it or get around the rule.
 - The `cookos` repo and every published site are public: no secrets, IP addresses, personal details or screenshots of real data. Everything in a `cook site` folder becomes public.
 - When something is left for me to do, end your final message with a line that starts with "Needs you:", or that line with a list under it. The Pass copies only that into my to-do list. Leave it out when nothing is left.
