@@ -4,7 +4,8 @@ set -eu
 root=$(dirname "$(dirname "$(realpath "$0")")")
 
 projects() {
-    for dir in "$HOME"/Developer/*; do
+    # Projects, then each course and its class repos.
+    for dir in "$HOME"/Developer/* "$HOME"/School/*/* "$HOME"/School/*/*/code/*; do
         [ -d "$dir" ] || continue
         (cd -P "$dir" && pwd -P)
     done
