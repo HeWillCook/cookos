@@ -126,6 +126,16 @@ struct Kitchen: Decodable {
         var age: String { at.map { "\(Say.rough(Date().timeIntervalSince1970 - $0)) ago" } ?? (checked ? "None seen" : "Not checked") }
     }
     struct Latest: Decodable { let name: String; let at, took: Double }
+    /// A physical disk. `life` is the percent an SSD has left.
+    struct Drive: Decodable, Identifiable {
+        let name, model, health, kind: String
+        let size: Double
+        var life: Double?
+        var id: String { name }
+        var failing: Bool { !["PASSED", "OK", "UNKNOWN"].contains(health) }
+    }
+    struct Schedule: Decodable, Identifiable { let id, of, when, to, keeps: String; var next: Double?; let on: Bool }
+    struct Done: Decodable, Identifiable { let id, name, state: String; let at: Double; var took: Double? }
     struct Store: Decodable { let name: String; let disk: [Double] }
     struct Task: Decodable, Identifiable { let id, name, state, note: String; let started: Double; var ended: Double? }
     let state: String
@@ -135,6 +145,10 @@ struct Kitchen: Decodable {
     var stores: [Store]?
     var tasks: [Task]?
     var latest: Latest?
+    var cpu, version: String?
+    var disks: [Drive]?
+    var schedules: [Schedule]?
+    var history: [Done]?
 }
 
 /// The Kitchen's last day: rows of [when, cpu, memory, bytes in a second, bytes out a second].
@@ -164,7 +178,7 @@ struct Counter: Decodable {
     let cores: Double
     var ram: [Double]?
     var battery: Battery?
-    var commit: Commit?
+    var commits: [Commit]?
     let load, uptime: String
     let disk: Disk
     let tmux: [Session]
@@ -178,6 +192,51 @@ struct Unsaved: Decodable {
     let items: [Item]
     var checked: Int?
     var at: Double?
+}
+
+/// What uses this Mac's processor and memory now. `cpu` is in cores.
+struct Processes: Decodable {
+    struct App: Decodable, Identifiable { let name: String; let cpu, memory: Double; let count: Int; var id: String { name } }
+    let cpu, memory: [App]
+}
+
+/// The folders that take the most of this Mac's disk.
+struct Space: Decodable {
+    struct Item: Decodable, Identifiable { let path: String; let bytes: Double; var id: String { path } }
+    let at: Double
+    let items: [Item]
+}
+
+/// A month of AI use, as usage-dash counted it.
+struct Usage: Decodable {
+    struct Used: Decodable, Identifiable { let name: String; var provider: String?; let tokens, cost: Double; var id: String { name + (provider ?? "") } }
+    struct Hit: Decodable, Identifiable { let id, provider, message: String; let at: Double; var resets: Double? }
+    let state: String
+    var note: String?
+    var tokens, cached, cost, unpriced, events: Double?
+    var models, projects: [Used]?
+    var hits: [Hit]?
+}
+
+/// All there is to read about a pull request before merging it.
+struct Review: Decodable {
+    struct Commit: Decodable, Identifiable { let id, title: String; let at: Double }
+    struct Check: Decodable, Identifiable { let name, state, url: String; var id: String { name } }
+    struct Remark: Decodable { let who, what, body: String; let at: Double; var path: String?; var line: Int? }
+    struct File: Decodable, Identifiable {
+        let path, status: String
+        var from, patch: String?
+        let additions, deletions, cut: Int
+        var id: String { path }
+    }
+    let url, title, body, state, by, base, branch, head: String
+    let draft: Bool
+    let opened, merged: Double
+    let additions, deletions, changed, commit_count, more: Int
+    let commits: [Commit]
+    let checks: [Check]
+    let notes: [Remark]
+    let files: [File]
 }
 
 struct Sous: Decodable {
@@ -215,13 +274,26 @@ struct Sous: Decodable {
             return "\(span) \(left == 0 ? exact ? "used up" : "probably used up" : "\(amount) left")\(when)\(early)"
         }
     }
-    struct Pull: Decodable, Identifiable { let repo, title, url: String; let number: Int; let draft: Bool; let closed: Double; var needs, state, head: String?; var ready, waits, can: Bool?; var id: String { url } }
+    struct Pull: Decodable, Identifiable {
+        let repo, title, url: String
+        let number: Int
+        let draft: Bool
+        let closed: Double
+        var needs, state, head: String?
+        var ready, waits, can: Bool?
+        var opened: Double?
+        var additions, deletions, files: Int?
+        var id: String { url }
+        /// Nothing stands between it and a merge but the user.
+        var yours: Bool { can == true && (ready == true || waits == true) }
+    }
     var limits: [Limit]?
     /// Why there are no limits.
     var why: String?
     var pulls: [Pull]?
     var open: Int?
-    var merged: Pull?
+    /// The last ones merged, newest first.
+    var done: [Pull]?
 }
 
 /// What the agents in T3 Code are doing. `working` is nil when T3 Code cannot be read.
@@ -297,7 +369,7 @@ struct Reading {
 
 /// Something the user should know about, and where to go for it.
 struct Matter: Identifiable {
-    enum Go { case job(String), link(URL), agent(String), none }
+    enum Go { case job(String), link(URL), agent(String), pull(String), none }
     /// Worst first: a question holds up an agent, a failure means work is missing, and room that runs out can wait a little.
     /// Between them is what an agent left for the user to do.
     enum Rank: Int { case question, failure, left, problem, room, ready }
@@ -375,8 +447,17 @@ enum Pass {
 final class PassModel: ObservableObject {
     static let shared = PassModel()
     @Published var open: Open?
-    /// The part of the page to go to.
-    @Published var jump: Place?
+    /// The page that shows.
+    @Published var page = Place.needs
+    /// The thread on the Agents page and the pull request on the Pulls page. nil picks the one that matters most.
+    @Published var picked: String?
+    @Published var reading: String?
+    @Published var reviews: [String: Review] = [:]
+    /// Why a pull request could not be read.
+    @Published var unread: [String: String] = [:]
+    @Published var processes: Processes?
+    @Published var space: Space?
+    @Published var usage: Usage?
     @Published var jobs: [Job]?
     @Published var grill: Grill?
     @Published var kitchen: Kitchen?
@@ -415,6 +496,7 @@ final class PassModel: ObservableObject {
     private var fresh: [String: Date] = [:]
     private var asked: [String: Date] = [:]
     private var busy: Set<String> = []
+    private var readAt: [String: Date] = [:]
     private var heard: [String: Data] = [:]
     private var shown: [String: String] = [:]
     private var timer: Timer?
@@ -483,9 +565,13 @@ final class PassModel: ObservableObject {
 
     /// Seconds between questions. nil means do not ask.
     private func pace(_ part: String, visible: Bool) -> Double? {
-        if part == "jobs" { return visible ? 2 : 10 }       // Hidden, it still drives the menu bar and notifications.
+        // Hidden, it still drives the menu bar and notifications. With no job to follow, a new one can take a few seconds to show.
+        if part == "jobs" { return !visible ? 10 : running.isEmpty && waiting.isEmpty ? 5 : 2 }
         if part == "history" { return heard[part] == nil ? 5 : nil }
         if part == "moves" { return asked[part] == nil ? 0 : !visible ? 60 : moves?.contains { $0.ended == nil } == true ? 2 : 5 }
+        // What only one page shows is asked for while that page does.
+        let only: [String: (Place, Double)] = ["processes": (.counter, 4), "space": (.counter, 600), "usage": (.sous, 300)]
+        if let (place, every) = only[part] { return visible && page == place ? every : nil }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
             return ["counter": 120, "tailnet": 300, "agents": 60, "stove": 120, "oven": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
@@ -511,7 +597,8 @@ final class PassModel: ObservableObject {
     private func tick() {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
-        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["sous", "unsaved"] {
+        if visible, page == .pulls { refresh(shownPull) }
+        for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["sous", "unsaved", "processes", "space", "usage"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
             ask(part)
@@ -568,6 +655,13 @@ final class PassModel: ObservableObject {
         case "agents": agents = try decoder.decode(Agents.self, from: data)
         case "record": record = try decoder.decode(Record.self, from: data)
         case "trends": trends = try decoder.decode(Trends.self, from: data)
+        case "processes": processes = try decoder.decode(Processes.self, from: data)
+        case "space": space = try decoder.decode(Space.self, from: data)
+        case "usage": usage = try decoder.decode(Usage.self, from: data)
+        case "pr":                                                      // Only a picture gives one this way.
+            let next = try decoder.decode(Review.self, from: data)
+            reviews[next.url] = next
+            reading = next.url
         case "stove", "oven":
             var next = try decoder.decode(Elsewhere.self, from: data)
             if next.state != "on", let old = away[part] { (next.agents, next.every, next.runs, next.hours) = (old.agents, old.every, old.runs, old.hours) }
@@ -580,6 +674,52 @@ final class PassModel: ObservableObject {
         }
         heard[part] = data
         read = true
+    }
+
+    /// Go to what was asked for. A job opens in front of the page, the rest has a page of its own.
+    func show(_ what: Open) {
+        switch what {
+        case .job: open = what; return
+        case .agent(let id): picked = id; page = .agents
+        case .agents: page = .agents
+        case .pull(let url): reading = url; page = .pulls
+        }
+        open = nil
+    }
+
+    /// The open and lately merged pull requests, the ones that wait for the user first.
+    var pulls: [Sous.Pull] {
+        let open = sous?.pulls ?? []
+        return open.filter(\.yours) + open.filter { !$0.yours } + (sous?.done ?? [])
+    }
+
+    /// The pull request the Pulls page shows.
+    var shownPull: String? { reading ?? pulls.first?.url }
+
+    /// Read it again when it has new commits or new checks, or has not been read for a while.
+    private func refresh(_ url: String?) {
+        guard let url, !busy.contains("pr \(url)") else { return }
+        let listed = pulls.first { $0.url == url }, known = reviews[url], age = -(readAt[url] ?? .distantPast).timeIntervalSinceNow
+        let moved = listed.flatMap { pull in pull.head.map { head in known.map { $0.head != head && !head.isEmpty } ?? false } } ?? false
+        let over = known.map { $0.state != "open" } ?? false
+        guard unread[url] != nil ? age > 20 : known == nil || moved && age > 5 || !over && age > 90 || listed?.closed ?? 0 > 0 && !over && age > 5 else { return }
+        read(url)
+    }
+
+    func read(_ url: String) {
+        let key = "pr \(url)"
+        busy.insert(key)
+        readAt[url] = Date()
+        Task {
+            let said = await Pass.run("cook-pass", ["pr", url])
+            busy.remove(key)
+            if said.code == 0, let next = try? JSONDecoder().decode(Review.self, from: said.out) {
+                reviews[url] = next
+                unread[url] = nil
+            } else {
+                unread[url] = said.error.split(separator: "\n").last.map(String.init) ?? "It could not be read"
+            }
+        }
     }
 
     /// The newest reading always shows. Older ones are kept 15 seconds apart.
@@ -715,7 +855,7 @@ final class PassModel: ObservableObject {
 
     static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
                         "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "oven": "Oven's threads",
-                        "unsaved": "Unsaved work", "history": "The graphs' past"]
+                        "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
     var unknown: [String] {
@@ -847,6 +987,9 @@ final class PassModel: ObservableObject {
                                       note: "\(Say.free(volume.disk)) on \(volume.at), inside the VM", rank: .room, go: go, short: "\(name)'s disk is nearly full"))
                 }
             }
+            for disk in kitchen.disks ?? [] where disk.failing {
+                out.append(Matter(id: "drive \(disk.name)", title: "A disk in the Kitchen is failing", note: "\(disk.model) (\(disk.name)) says \(disk.health). Copy what is only on it", rank: .failure, go: go, short: "A disk is failing"))
+            }
             for store in kitchen.stores ?? [] where share(store.disk) >= Self.full {
                 out.append(Matter(id: "store \(store.name)", title: "\(store.name) is \(Say.percent(share(store.disk))) full", note: "Storage on the Kitchen", rank: .room, go: go, short: "\(store.name) is nearly full"))
             }
@@ -874,10 +1017,10 @@ final class PassModel: ObservableObject {
         }
         for machine in ["kitchen", "grill", "counter", "tailnet"] { all += health(machine) }
         for pull in sous?.pulls ?? [] where !mergedHere.contains(pull.url) {
-            let yours = pull.can == true && (pull.ready == true || pull.waits == true), failed = unmerged[pull.url]
-            guard let url = URL(string: pull.url), url.scheme == "https", pull.needs?.isEmpty == false || yours || failed != nil else { continue }
+            let yours = pull.yours, failed = unmerged[pull.url]
+            guard pull.needs?.isEmpty == false || yours || failed != nil else { continue }
             let note = failed.map { "Not merged: \($0)" } ?? (yours ? "\(pull.waits == true ? "Waits for you" : "Ready to merge"): \((pull.state ?? "").lowercased())" : pull.needs ?? "")
-            var matter = Matter(id: pull.url, title: pull.title, note: "\(note). \(pull.repo) #\(pull.number)", rank: yours && failed == nil ? .ready : .problem, go: .link(url))
+            var matter = Matter(id: pull.url, title: pull.title, note: "\(note). \(pull.repo) #\(pull.number)", rank: yours && failed == nil ? .ready : .problem, go: .pull(pull.url))
             if pull.can == true { matter.pull = pull }
             all.append(matter)
         }
@@ -966,12 +1109,14 @@ final class PassModel: ObservableObject {
         guard let head = pull.head, !merging.contains(pull.url), !mergedHere.contains(pull.url) else { return }
         merging.insert(pull.url)
         unmerged[pull.url] = nil
+        if page == .pulls { reading = pull.url }        // It stays in view once it moves down the list.
         Task {
             let said = await Pass.run("cook-pass", ["merge", pull.url, head])
             merging.remove(pull.url)
             if said.code == 0 { mergedHere.insert(pull.url) }
             else { unmerged[pull.url] = said.error.split(separator: "\n").last.map(String.init) ?? "It did not work" }
             asked["sous"] = nil
+            readAt[pull.url] = nil
         }
     }
 

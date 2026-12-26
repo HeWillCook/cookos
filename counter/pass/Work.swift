@@ -6,7 +6,7 @@ struct WorkPlate: View {
     @EnvironmentObject var model: PassModel
     let width: CGFloat
     @State private var more = false
-    private static let few = 12
+    private static let few = 11
 
     var body: some View {
         Plate(cut: 5, lit: Lit(hue: Brand.cobalt)) {
@@ -36,16 +36,23 @@ struct WorkPlate: View {
                 if model.record == nil && lanes.isEmpty {
                     Note(text: "Reading what the agents did").padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 } else {
-                    timeline(lanes).glass()
                     let total = hours.filter { $0.at >= days.first!.start }
                     let tokens = total.reduce(0) { $0 + $1.tokens }, cached = total.reduce(0) { $0 + $1.cached }
-                    let layout = width >= 620 ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
-                    layout {
-                        Bars(title: "Hours", total: Self.hours(total.reduce(0) { $0 + $1.seconds }), note: "14 days",
-                             days: days, values: days.map(\.seconds), say: Self.hours).glass().help("Hours worked. Two agents at once count twice.")
-                        Bars(title: "Tokens", total: Say.tokens(tokens), note: tokens > 0 ? "14 days, \(Say.percent(cached / tokens)) cached" : "14 days",
-                             days: days, values: days.map(\.tokens), say: Say.tokens).glass()
+                    // Wide, the two weeks stand beside the last day. Narrower, under it.
+                    let beside = width >= 1100
+                    let outer = beside ? AnyLayout(HStackLayout(alignment: .top, spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+                    let inner = !beside && width >= 620 ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+                    outer {
+                        timeline(lanes, width: beside ? width - 450 : width).glass()
+                        inner {
+                            Bars(title: "Hours", total: Self.hours(total.reduce(0) { $0 + $1.seconds }), note: "14 days",
+                                 days: days, values: days.map(\.seconds), say: Self.hours).glass().help("Hours worked. Two agents at once count twice.")
+                            Bars(title: "Tokens", total: Say.tokens(tokens), note: tokens > 0 ? "14 days, \(Say.percent(cached / tokens)) cached" : "14 days",
+                                 days: days, values: days.map(\.tokens), say: Say.tokens).glass()
+                        }
+                        .frame(width: beside ? 410 : nil)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
@@ -57,7 +64,7 @@ struct WorkPlate: View {
     }
 
     /// Every thread that ran in the last day, the one that ran last on top.
-    private func timeline(_ lanes: [Lane]) -> some View {
+    private func timeline(_ lanes: [Lane], width: CGFloat) -> some View {
         let now = Date(), span = Span(from: now.addingTimeInterval(-86_400), to: now)
         let names = min(260, max(140, width * 0.27)), shown = Array(lanes.prefix(more ? lanes.count : Self.few))
         return VStack(alignment: .leading, spacing: 1) {
@@ -84,13 +91,14 @@ struct WorkPlate: View {
 
     private func row(_ lane: Lane, _ span: Span, _ names: CGFloat) -> some View {
         HStack(spacing: 8) {
-            Button { model.open = .agent(lane.id) } label: {
+            Button { model.show(.agent(lane.id)) } label: {
                 HStack(spacing: 6) {
                     Text(lane.title).font(Face.small).foregroundStyle(lane.helper ? Ink.soft : Ink.ink).lineLimit(1)
                     Spacer(minLength: 2)
                     if lane.machine != nil { Host(machine: lane.machine) }
                 }
                 .frame(width: names, height: 14)
+                .background(model.picked == lane.id ? Ink.calm.opacity(0.28) : .clear)
             }
             .buttonStyle(RowStyle()).help(lane.helper ? "\(lane.title), a helper" : lane.title)
             GeometryReader { box in

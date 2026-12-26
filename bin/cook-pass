@@ -19,6 +19,7 @@ KEYCHAIN = 'cookos-kitchen'
 MOVES = Path.home() / '.local/state/cookos/pantry/moves'     # Written by cook store.
 BACKUP = Path.home() / '.local/state/cookos/backup.json'      # Written by cook backup.
 BACKUP_DAILY = Path.home() / 'Library/LaunchAgents/local.cookos.backup.plist'
+SPACE = Path.home() / '.local/state/cookos/space.json'        # What took the disk, at the last look.
 USAGE_DASH = 'http://127.0.0.1:4317'
 CLAUDE = Path.home() / '.claude.json'                      # Claude Code keeps the newest answer about its limits in here.
 LEFT = Path.home() / '.local/state/cookos/left.json'     # What agents left for the user to do, until it is marked as done. One per machine.
@@ -33,9 +34,10 @@ ROOM = 'approval'                       # The GitHub environment that holds it. 
 USAGE = """Usage: cook pass                     Open The Pass
        cook pass build               Rebuild it if it changed, without opening it
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
-                                     agents, record, stove, oven, sous, history
+                                     agents, record, stove, oven, sous, usage, processes, space, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
+       cook pass pr <url>            Print a pull request with its diff, checks and comments
        cook pass merge <url> <commit> Approve a pull request if it waits for that, and merge it
        cook pass kitchen             Connect to Proxmox with a read-only token
        cook pass kitchen --forget    Remove that connection"""
@@ -665,6 +667,7 @@ def the_tailnet():
             'always': peer.get('OS') == 'linux' and not tags and name not in occasional,
             'seen': when(peer.get('LastSeen')), 'expires': when(peer.get('KeyExpiry')), 'expired': bool(peer.get('Expired')),
             'new': peer is not me and peer.get('ID') not in first,
+            'address': (peer.get('TailscaleIPs') or [None])[0], 'got': peer.get('RxBytes') or 0, 'sent': peer.get('TxBytes') or 0,
             **(paths[peer['ID']].result() if peer.get('ID') in paths else {})})
     out['serving'] = serving(public.result() or {})
     with contextlib.suppress(OSError):
@@ -878,7 +881,57 @@ def the_kitchen():
             guest['parked'] = parked(about_us, token, homes[guest['id']], guest['id'])
         if guest['name'] == 'pantry' and guest['state'] == 'running':
             guest['offsite'] = offsite(guest['name'])
-    return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows)}
+    return {'state': 'on', 'link': link, **about, 'tasks': recent(tasks, rows), 'latest': latest(tasks, rows),
+            'schedules': schedules(jobs, rows), **host_about(about_us, token, rows)}
+
+
+def extra(about, token, path):
+    """One thing that is nice to know. Without it the Kitchen still says all the rest."""
+    try:
+        return ask(about, token, path)
+    except (Stop, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return None
+
+
+def host_about(about, token, rows):
+    """The host's processor and version, its physical disks and how they are, and what it did lately."""
+    disks, history, cpu, version = [], [], None, None
+    for node in (row['node'] for row in rows if row['type'] == 'node' and row.get('status') == 'online'):
+        status = extra(about, token, f'nodes/{node}/status')
+        status = status if isinstance(status, dict) else {}
+        cpu = cpu or (status.get('cpuinfo') or {}).get('model')
+        version = version or (status.get('pveversion') or '').split('/')[1:2] or None
+        for disk in extra(about, token, f'nodes/{node}/disks/list') or []:
+            if not disk.get('devpath'):
+                continue
+            wear = disk.get('wearout')
+            disks.append({'name': disk.get('devpath', ''), 'model': (disk.get('model') or 'Disk').replace('_', ' '), 'size': disk.get('size') or 0,
+                          'health': disk.get('health') or 'UNKNOWN', 'kind': 'USB' if disk.get('transport') == 'usb' else str(disk.get('type') or '').upper(),
+                          'life': wear if isinstance(wear, (int, float)) else None})         # Percent of an SSD's life that is left.
+        for task in extra(about, token, f'nodes/{node}/tasks?limit=80') or []:
+            if task.get('type') in ('vncproxy', 'vncshell', 'termproxy', 'spiceproxy'):
+                continue                    # Someone opened a console. Nothing happened.
+            state = 'running' if not task.get('endtime') else 'warned' if str(task.get('status', '')).startswith('WARNINGS') else 'ok' if good(task) else 'failed'
+            history.append({'id': task.get('upid') or f'{task.get("starttime")} {task.get("type")} {task.get("id")}', 'name': titled(task, rows), 'state': state,
+                            'at': task.get('starttime', 0), 'took': task['endtime'] - task.get('starttime', task['endtime']) if task.get('endtime') else None})
+    return {'cpu': cpu, 'version': version[0] if isinstance(version, list) and version else None, 'disks': disks,
+            'history': sorted(history, key=lambda task: -task['at'])[:14]}
+
+
+def schedules(jobs, rows):
+    """The backups Proxmox is set to make: of what, where to, how many are kept and when the next one is."""
+    names = {str(row['vmid']): row.get('name') or str(row['vmid']) for row in rows if 'vmid' in row}
+    out = []
+    for job in jobs:
+        of = 'every VM' if job.get('all') else ', '.join(names.get(one, one) for one in str(job.get('vmid', '')).split(',') if one)
+        kept = job.get('prune-backups')
+        if isinstance(kept, str):
+            kept = dict(part.split('=', 1) for part in kept.split(',') if '=' in part)
+        order = ('last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly')            # Proxmox lists them in any order.
+        keeps = ', '.join(f'{kept[f"keep-{word}"]} {word}' for word in order if str((kept or {}).get(f'keep-{word}', 0)) not in ('0', ''))
+        out.append({'id': str(job.get('id') or of), 'of': of, 'when': str(job.get('schedule') or ''), 'next': job.get('next-run'),
+                    'to': job.get('storage') or '', 'keeps': keeps, 'on': bool(job.get('enabled', 1))})
+    return sorted(out, key=lambda job: (not job['on'], job['next'] or 1e12))
 
 
 def volumes(about, token, node, vmid):
@@ -948,7 +1001,8 @@ def resources(rows):
 def titled(task, rows):
     names = {str(row['vmid']): row.get('name') for row in rows if 'vmid' in row}
     words = {'vzdump': 'Backup of', 'qmstart': 'Start', 'qmstop': 'Stop', 'qmshutdown': 'Shut down', 'qmsnapshot': 'Snapshot',
-             'qmrestore': 'Restore', 'qmclone': 'Clone', 'qmigrate': 'Move', 'aptupdate': 'Package check'}
+             'qmrestore': 'Restore', 'qmclone': 'Clone', 'qmigrate': 'Move', 'aptupdate': 'Package check', 'qmcreate': 'Create',
+             'qmreboot': 'Restart', 'qmconfig': 'Change', 'qmdestroy': 'Delete', 'download': 'Download', 'imgdel': 'Delete a disk on'}
     who = names.get(str(task.get('id') or '')) or task.get('id') or ''
     return f'{words.get(task.get("type"), task.get("type", "Task"))} {who}'.strip()
 
@@ -1155,7 +1209,7 @@ def paced(one, rows, now=None):
 
 def sous():
     """The agents: how much of each limit is used (Claude's from Claude Code, the rest from usage-dash), and their pull requests (from gh)."""
-    out = {'limits': None, 'pulls': None, 'open': 0, 'merged': None}
+    out = {'limits': None, 'pulls': None, 'open': 0, 'done': None}
     try:
         with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard', timeout=15) as reply:
             cards = json.load(reply)['cards']
@@ -1173,16 +1227,17 @@ def sous():
         if not said.returncode:
             data = json.loads(said.stdout)['data']
             out['pulls'], out['open'] = [pull(row) for row in data['open']['nodes']], data['open']['issueCount']
-            out['merged'] = max(map(pull, data['merged']['nodes']), key=lambda row: row['closed'], default=None)
+            out['done'] = sorted(map(pull, data['merged']['nodes']), key=lambda row: -row['closed'])[:12]
     return out
 
 
 PULLS = """
 fragment about on PullRequest { title number url isDraft mergedAt mergeable mergeStateStatus reviewDecision headRefOid repository { name }
+  createdAt additions deletions changedFiles
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 30) { nodes {
     ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } }
 { open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 30) { issueCount nodes { ...about } }
-  merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 5) { nodes { ...about } } }"""
+  merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 20) { nodes { ...about } } }"""
 
 
 def pull(row):
@@ -1209,7 +1264,8 @@ def pull(row):
     ready = not needs and not row['isDraft'] and merge in ('CLEAN', 'HAS_HOOKS') and checks in ('SUCCESS', None) and (checks == 'SUCCESS' or review == 'APPROVED')
     can = not needs and not row['isDraft'] and (checks != 'PENDING' and merge != 'BEHIND' if waits else merge in ('CLEAN', 'HAS_HOOKS'))
     return {'repo': row['repository']['name'], 'number': row['number'], 'title': row['title'], 'url': row['url'], 'draft': row['isDraft'],
-            'closed': moment(row['mergedAt']), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:],
+            'closed': moment(row['mergedAt']), 'opened': moment(row.get('createdAt')), 'additions': row.get('additions'), 'deletions': row.get('deletions'),
+            'files': row.get('changedFiles'), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:],
             'head': row.get('headRefOid') or '', 'waits': waits, 'can': can}
 
 
@@ -1227,12 +1283,119 @@ def github(*args, sent=None):
     return json.loads(said.stdout or 'null')
 
 
-def merge(url, head, wait=180):
-    """Approve a pull request that waits for it, and merge it. `head` is the commit you were shown: anything newer stops this."""
+def which(url):
     found = re.fullmatch(r'https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)', url)
     if not found:
         raise Stop('That is not a pull request on GitHub.')
-    owner, name, number = found.groups()
+    return found.groups()
+
+
+PULL = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+  title body url state isDraft createdAt mergedAt baseRefName headRefName headRefOid additions deletions changedFiles author { login }
+  commits(last: 30) { totalCount nodes { commit { abbreviatedOid messageHeadline committedDate } } }
+  reviews(last: 30) { nodes { author { login } state body submittedAt } }
+  comments(last: 30) { nodes { author { login } body createdAt } }
+  reviewThreads(last: 50) { nodes { isResolved isOutdated path line comments(first: 10) { nodes { author { login } body createdAt } } } }
+  latest: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { nodes {
+    ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } } } }"""
+
+
+def check(one):
+    """One check in a word."""
+    if 'context' in one:
+        return {'name': one['context'], 'state': {'SUCCESS': 'passed', 'PENDING': 'running', 'EXPECTED': 'running'}.get(one.get('state'), 'failed'), 'url': one.get('targetUrl') or ''}
+    done = one.get('status') == 'COMPLETED'
+    state = ({'SUCCESS': 'passed', 'NEUTRAL': 'passed', 'SKIPPED': 'skipped', 'CANCELLED': 'cancelled'}.get(one.get('conclusion'), 'failed') if done
+             else 'waiting' if one.get('status') == 'WAITING' else 'running')
+    return {'name': one.get('name') or 'Check', 'state': state, 'url': one.get('detailsUrl') or ''}
+
+
+def checked(nodes):
+    """Each check once. A run that was cancelled for a newer one of the same name does not count against it."""
+    order, found = ('waiting', 'running', 'passed', 'failed', 'skipped', 'cancelled'), {}
+    for one in map(check, filter(None, nodes)):
+        if one['name'] not in found or order.index(one['state']) < order.index(found[one['name']]['state']):
+            found[one['name']] = one
+    return list(found.values())
+
+
+def remarks(row):
+    """What people said about it: reviews, comments, and the threads on lines that are still open."""
+    who = lambda one: (one.get('author') or {}).get('login') or 'Someone'
+    out = [{'who': who(one), 'what': {'APPROVED': 'approved', 'CHANGES_REQUESTED': 'asked for changes'}.get(one['state'], 'reviewed'),
+            'body': one.get('body') or '', 'at': moment(one.get('submittedAt'))}
+           for one in row['reviews']['nodes'] if one['state'] in ('APPROVED', 'CHANGES_REQUESTED') or one['state'] == 'COMMENTED' and one.get('body')]
+    out += [{'who': who(one), 'what': 'commented', 'body': one.get('body') or '', 'at': moment(one.get('createdAt'))} for one in row['comments']['nodes']]
+    for thread in row['reviewThreads']['nodes']:
+        said = thread['comments']['nodes']
+        if said and not thread['isResolved']:
+            out.append({'who': who(said[0]), 'what': 'commented', 'body': '\n\n'.join([said[0]['body'], *(f'{who(one)}: {one["body"]}' for one in said[1:])]),
+                        'at': moment(said[0].get('createdAt')), 'path': thread['path'], 'line': thread.get('line')})
+    return sorted(out, key=lambda one: one['at'])
+
+
+def changes(files, each=1500, most=6000):
+    """Every file with its diff, as long as it all stays quick to draw. What is cut says so."""
+    out = []
+    for file in files:
+        lines = (file.get('patch') or '').split('\n') if file.get('patch') else []
+        keep = max(0, min(each, most))
+        most -= min(len(lines), keep)
+        out.append({'path': file['filename'], 'from': file.get('previous_filename'), 'status': file.get('status') or 'modified',
+                    'additions': file.get('additions') or 0, 'deletions': file.get('deletions') or 0,
+                    'patch': '\n'.join(lines[:keep]) if lines else None, 'cut': max(0, len(lines) - keep)})
+    return out
+
+
+def view(url):
+    """All there is to read before merging a pull request: what it says, its diff, its checks and what was said about it."""
+    owner, name, number = which(url)
+    at = f'repos/{owner}/{name}'
+    for _ in range(2):
+        row = github('graphql', '-f', f'query={PULL}', '-f', f'owner={owner}', '-f', f'name={name}', '-F', f'number={number}')['data']['repository']['pullRequest']
+        files = []
+        for page in (1, 2, 3):
+            some = github(f'{at}/pulls/{number}/files?per_page=100&page={page}')
+            files += some
+            if len(some) < 100:
+                break
+        if github(f'{at}/pulls/{number}')['head']['sha'] == row['headRefOid']:
+            break                   # The diff is of the commit that Merge will name.
+    else:
+        raise Stop('It is getting new commits. Look again in a minute.')
+    last = ((row['latest']['nodes'] or [{'commit': {}}])[-1]['commit'].get('statusCheckRollup') or {}).get('contexts') or {}
+    return {'url': url, 'title': row['title'], 'body': row.get('body') or '', 'state': row['state'].lower(), 'draft': row['isDraft'],
+            'by': (row.get('author') or {}).get('login') or '', 'opened': moment(row['createdAt']), 'merged': moment(row.get('mergedAt')),
+            'base': row['baseRefName'], 'branch': row['headRefName'], 'head': row['headRefOid'],
+            'additions': row['additions'], 'deletions': row['deletions'], 'changed': row['changedFiles'],
+            'commit_count': row['commits']['totalCount'],
+            'commits': [{'id': one['commit']['abbreviatedOid'], 'title': one['commit']['messageHeadline'], 'at': moment(one['commit']['committedDate'])}
+                        for one in row['commits']['nodes']],
+            'checks': checked(last.get('nodes') or []), 'notes': remarks(row), 'files': changes(files), 'more': max(0, row['changedFiles'] - len(files))}
+
+
+def usage():
+    """A month of AI use from every command-line tool, as usage-dash counted it: by model, by project, and when a limit was hit."""
+    try:
+        with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard?range=30d', timeout=15) as reply:
+            said = json.load(reply)
+        total = said['totals']
+        top = lambda rows, most: sorted(rows, key=lambda row: -row['tokens'])[:most]
+        return {'state': 'on', 'tokens': total['tokens'], 'cached': total.get('cacheRead') or 0, 'cost': total.get('cost') or 0,
+                'unpriced': total.get('unpriced') or 0, 'events': total.get('events') or 0,
+                'models': [{'name': row['model'], 'provider': row['provider'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['models'], 10)],
+                'projects': [{'name': row['project'], 'tokens': row['tokens'], 'cost': row.get('cost') or 0} for row in top(said['projects'], 8)],
+                'hits': [{'id': row['id'], 'provider': row['provider'], 'at': row['timestamp'] / 1000, 'message': row.get('message') or '',
+                          'resets': row['resetsAt'] / 1000 if row.get('resetsAt') else None}
+                         for row in sorted(said.get('limits') or [], key=lambda row: -row['timestamp'])[:8]]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        refused = isinstance(getattr(error, 'reason', error), ConnectionRefusedError)
+        return {'state': 'off', 'note': 'The usage dashboard is not running. Start it with usage-dash start.' if refused else 'The usage dashboard did not answer.'}
+
+
+def merge(url, head, wait=180):
+    """Approve a pull request that waits for it, and merge it. `head` is the commit you were shown: anything newer stops this."""
+    owner, name, number = which(url)
     at = f'repos/{owner}/{name}'
     now = github(f'{at}/pulls/{number}')
     if now['merged']:
@@ -1337,25 +1500,87 @@ def elsewhere(host):
     return {'state': 'on', **out}
 
 
-def commit(home=None):
-    """The newest commit in any project here. Git writes each one down as it happens, so this only reads a few small files."""
+def commits(home=None, most=10):
+    """The newest commits in any project here. Git writes each one down as it happens, so this only reads a few small files."""
     logs = []
     for pattern in PROJECTS:
         for part in ('logs/HEAD', 'worktrees/*/logs/HEAD'):         # Agents often work in a worktree.
             for path in (home or Path.home()).glob(f'{pattern}/.git/{part}'):
                 with contextlib.suppress(OSError):
                     logs.append((path.stat().st_mtime, path))
-    best = None
-    for changed, path in sorted(logs, reverse=True)[:12]:
-        if best and changed < best['at']:
-            break                           # Everything after this was last touched before that commit.
+    found = {}
+    for changed, path in sorted(logs, reverse=True)[:30]:
+        if len(found) >= most and changed < sorted((one['at'] for one in found.values()), reverse=True)[most - 1]:
+            break                           # Everything after this was last touched before all of those.
+        repo = next(up.parent for up in path.parents if up.name == '.git')
         for line in reversed(ends(path, 20000)[1].splitlines()):
             if made := re.search(r'> (\d+) [+-]\d{4}\tcommit(?: \((?:amend|initial|merge)\))?: (.+)', line):
-                if not best or int(made[1]) > best['at']:
-                    home = next(up.parent for up in path.parents if up.name == '.git')
-                    best = {'at': int(made[1]), 'title': made[2], 'repo': home.name, 'path': str(home)}
-                break
-    return best
+                key = (repo.name, made[2])          # One that was amended is one commit.
+                if key not in found or int(made[1]) > found[key]['at']:
+                    found[key] = {'at': int(made[1]), 'title': made[2], 'repo': repo.name, 'path': str(repo)}
+    return sorted(found.values(), key=lambda one: -one['at'])[:most]
+
+
+def processes():
+    """What uses this Mac's processor and memory now, with the parts of one app added together."""
+    said = subprocess.run(['ps', '-Ao', 'pid=,pcpu=,rss=,comm='], capture_output=True, text=True, timeout=10)
+    apps = {}
+    for line in said.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4 or parts[0] == str(os.getpid()) or parts[3] == 'ps':
+            continue
+        app = re.search(r'/([^/]+)\.app/', parts[3])         # The outermost app, so helpers count as their app.
+        name = app[1] if app else parts[3].rsplit('/', 1)[-1]
+        with contextlib.suppress(ValueError):
+            row = apps.setdefault(name, {'name': name, 'cpu': 0.0, 'memory': 0, 'count': 0})
+            row['cpu'] += float(parts[1]) / 100         # 1 is one core.
+            row['memory'] += int(parts[2]) * 1024
+            row['count'] += 1
+    for row in apps.values():
+        row['cpu'] = round(row['cpu'], 3)
+    return {'cpu': sorted(apps.values(), key=lambda row: -row['cpu'])[:10], 'memory': sorted(apps.values(), key=lambda row: -row['memory'])[:10]}
+
+
+# What macOS guards (Desktop, Documents, Downloads, photos, other apps' data) is not looked at, so it never asks.
+FOLDERS = ('Developer', 'School', '.npm', '.rustup', '.cargo', '.bun', '.ollama', '.local', 'Library/Developer', 'Movies', '/Applications')
+OPENED = ('.t3', '.cache', 'Library/Caches')       # These are shown folder by folder.
+
+
+def measure(home):
+    """{folder: bytes}, from one du. A folder it may not read is left out."""
+    def du(*args):
+        said = subprocess.run(['du', '-k', *args], capture_output=True, text=True, timeout=240)
+        for line in said.stdout.splitlines():
+            size, _, path = line.partition('\t')
+            if size.isdigit() and path:
+                yield Path(path), int(size) * 1024
+    out = {}
+    there = [str(home / name) for name in FOLDERS if (home / name).is_dir()]
+    out.update(du('-s', *there) if there else ())
+    for name in OPENED:
+        if (home / name).is_dir():
+            out.update((path, size) for path, size in du('-d', '1', str(home / name)) if path != home / name)
+    return out
+
+
+def space(now=None, home=None):
+    """The folders that take the most of this Mac's disk. Counting takes half a minute, so an answer is kept for half an hour."""
+    now, home = now or time.time(), home or Path.home()
+    try:
+        kept = json.loads(SPACE.read_text())
+        if now - kept['at'] < 1800:
+            return kept
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    found = measure(home)
+    name = lambda path: '~/' + str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
+    out = {'at': round(now), 'items': [{'path': name(path), 'bytes': size} for path, size in sorted(found.items(), key=lambda one: -one[1]) if size >= 2e8][:18]}
+    with contextlib.suppress(OSError):
+        SPACE.parent.mkdir(parents=True, exist_ok=True)
+        new = SPACE.with_suffix(f'.{os.getpid()}.new')
+        new.write_text(json.dumps(out))
+        new.replace(SPACE)
+    return out
 
 
 def backed_up():
@@ -1376,11 +1601,11 @@ def the_counter():
     out = json.loads(said.stdout)
     load, memory = re.match(r'[\d.]+', out.get('load') or ''), ram()
     remember('counter', float(load[0]) if load else None, memory and memory[0] / memory[1])
-    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commit': commit(), 'backup': backed_up(), **out}
+    return {'state': 'on', 'cores': os.cpu_count(), 'ram': memory, 'battery': battery(), 'commits': commits(), 'backup': backed_up(), **out}
 
 
 PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'trends': trends, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'record': record,
-         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'history': history}
+         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'usage': usage, 'processes': processes, 'space': space, 'history': history}
 
 
 # Setting up
@@ -1520,6 +1745,8 @@ def main(args):
             said = {'stop': stop, 'leave': leave, 'preview': preview, 'files': files}[args[0]](args[1])
             if said:
                 print(json.dumps(said))
+        elif args[0] == 'pr' and len(args) == 2:
+            print(json.dumps(view(args[1])))
         elif args[0] == 'merge' and len(args) == 3:
             print(json.dumps(merge(args[1], args[2])))
         elif args == ['build']:

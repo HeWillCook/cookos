@@ -11,6 +11,9 @@ struct Tailnet: Decodable {
         var seen, expires, ms: Double?
         /// local, direct, relay or peer, and which relay.
         var path, via: String?
+        /// Its address on the tailnet, and the bytes to and from it.
+        var address: String?
+        var got, sent: Double?
 
         var title: String { this ? "Counter" : Say.machine(name) }
         var role: String {
@@ -92,24 +95,18 @@ extension PassModel {
     }
 }
 
-struct TailnetPlate: View {
+struct TailnetPage: View {
     @EnvironmentObject var model: PassModel
     let width: CGFloat
-    @State private var more = false
 
     var body: some View {
         let net = model.tailnet, old = model.stale("tailnet")
-        // Something to say about it opens it up.
-        let whole = more || !model.health("tailnet").isEmpty
         Plate(cut: 2, lit: model.light(on: .tailnet)) {
             VStack(alignment: .leading, spacing: 6) {
                 Title(text: "Tailnet", note: old.map { "Last answer \($0) ago" } ?? (net?.state == "on" ? net!.tally : ""), sign: Place.tailnet.sign) {
-                    if net?.state == "on", model.health("tailnet").isEmpty { Button(more ? "Less" : "Details") { more.toggle() }.buttonStyle(LinkStyle()) }
                     Button("Admin console") { NSWorkspace.shared.open(Pass.admin) }.buttonStyle(LinkStyle())
                 }
-                if let net, net.state == "on", !whole {
-                    brief(net)
-                } else if let net, net.state == "on" {
+                if let net, net.state == "on" {
                     let layout = width >= 560 ? AnyLayout(HStackLayout(alignment: .top, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                     layout {
                         mac(net)
@@ -125,28 +122,11 @@ struct TailnetPlate: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func brief(_ net: Tailnet) -> some View {
-        let open = net.serving.filter(\.public)
-        return VStack(alignment: .leading, spacing: 3) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 3) {
-                ForEach(net.devices.sorted { $0.place < $1.place }) { device in
-                    HStack(spacing: 5) {
-                        Circle().fill(device.online ? Ink.good : device.always ? Ink.fail : Ink.soft).frame(width: 6, height: 6)
-                        Text(device.title).font(Face.small).foregroundStyle(device.online ? Ink.ink : Ink.soft).lineLimit(1)
-                    }
-                    .help("\(device.role), \(device.online ? "on" : "off")")
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            (Text(open.isEmpty ? "Nothing is open to the internet" : "\(open.map(\.name).joined(separator: ", ")) is open to the internet").foregroundStyle(open.isEmpty ? Ink.soft : Ink.look)
-             + Text(net.newer.map { ". Tailscale \($0) is out" } ?? "").foregroundStyle(Ink.look)).font(Face.small).lineLimit(2)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
-    }
+    /// Room for where each is and how much went to it.
+    private var wide: Bool { width >= 800 }
 
     private func card<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -190,7 +170,7 @@ struct TailnetPlate: View {
 
     private func table(_ net: Tailnet) -> some View {
         VStack(spacing: 0) {
-            line { Text("Machine") } path: { Text("Path from this Mac") } end: { Text("Sign-in ends") }
+            line { Text("Machine") } path: { Text("Path from this Mac") } more: { Text("Address") } traffic: { Text("Traffic since Tailscale started") } end: { Text("Sign-in ends") }
                 .font(Face.small).foregroundStyle(Ink.soft)
             ForEach(net.devices.sorted { $0.place < $1.place }) { device in
                 Rectangle().fill(Ink.line).frame(height: 1)
@@ -200,13 +180,17 @@ struct TailnetPlate: View {
         .glass()
     }
 
-    private func line<A: View, B: View, C: View>(@ViewBuilder _ name: () -> A, @ViewBuilder path: () -> B, @ViewBuilder end: () -> C) -> some View {
+    private func line<A: View, B: View, C: View, D: View, E: View>(@ViewBuilder _ name: () -> A, @ViewBuilder path: () -> B, @ViewBuilder more: () -> C, @ViewBuilder traffic: () -> D, @ViewBuilder end: () -> E) -> some View {
         HStack(spacing: 10) {
             name().frame(maxWidth: .infinity, alignment: .leading)
             path().frame(maxWidth: .infinity, alignment: .leading)
+            if wide {
+                more().frame(width: 190, alignment: .leading)
+                traffic().frame(width: 190, alignment: .leading)
+            }
             end().frame(width: 92, alignment: .trailing)
         }
-        .padding(.horizontal, 10).padding(.vertical, 3)
+        .padding(.horizontal, 10).padding(.vertical, 5)
     }
 
     private func row(_ device: Tailnet.Device) -> some View {
@@ -238,6 +222,17 @@ struct TailnetPlate: View {
                 Text(path.0).font(Face.smallStrong).foregroundStyle(path.2)
                 if !path.1.isEmpty { Text(path.1).font(Face.small).foregroundStyle(Ink.soft) }
             }
+        } more: {
+            HStack(spacing: 10) {
+                if let address = device.address {
+                    Text(address).font(Face.small).foregroundStyle(Ink.ink).textSelection(.enabled)
+                    CopyButton(title: "Copy", text: address)
+                }
+            }
+        } traffic: {
+            let got = device.got ?? 0, sent = device.sent ?? 0
+            Text(device.this || got + sent == 0 ? "—" : "\(Int64(got).formatted(.byteCount(style: .file))) in, \(Int64(sent).formatted(.byteCount(style: .file))) out")
+                .font(Face.small).foregroundStyle(device.this || got + sent == 0 ? Ink.soft : Ink.ink)
         } end: {
             Text(ends).font(Face.small).foregroundStyle(device.expired ? Ink.fail : soon ? Ink.look : device.expires == nil ? Ink.soft : Ink.ink)
         }

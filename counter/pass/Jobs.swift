@@ -3,8 +3,8 @@ import SwiftUI
 
 /// What the window can put in front of everything else.
 enum Open: Identifiable, Equatable {
-    case job(String), agent(String), agents
-    var id: String { switch self { case .job(let id): id; case .agent(let id): "agent \(id)"; case .agents: "agents" } }
+    case job(String), agent(String), agents, pull(String)
+    var id: String { switch self { case .job(let id): id; case .agent(let id): "agent \(id)"; case .agents: "agents"; case .pull(let url): url } }
 }
 
 /// The frame every job card has.
@@ -65,7 +65,7 @@ struct Lead: View {
     let look: CGFloat
 
     var body: some View {
-        Button { model.open = .job(job.id) } label: {
+        Button { model.show(.job(job.id)) } label: {
             let layout = tall ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 Look(job: job)
