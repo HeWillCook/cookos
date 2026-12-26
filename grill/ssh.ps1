@@ -15,6 +15,12 @@
 # Run this again after adding a folder straight on a drive.
 param([string]$Key, [string]$OvenKey, [string]$OvenAddress, [switch]$Undo, [string]$Log = "$env:LOCALAPPDATA\CookOS\ssh.log")
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    # PowerShell 7 cannot ask Windows about its own parts: "Class not registered". The one built into Windows can.
+    $with = @(foreach ($name in $PSBoundParameters.Keys) { "-$name"; if ($name -ne 'Undo') { $PSBoundParameters[$name] } })
+    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @with
+    exit $LASTEXITCODE
+}
 $User = 'cook'; $Rule = 'CookOS-SSH-Tailscale'
 $Dir = "$env:ProgramData\ssh"; $Keys = "$Dir\cook_authorized_keys"; $Config = "$Dir\sshd_config"
 $Hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
@@ -226,4 +232,4 @@ try {
     Set-Content "$env:ProgramFiles\WinGet\Links\blender.cmd" "@`"$($app.FullName)`" %*" -Encoding ascii
     Restart-Service sshd      # New logins see the new PATH.
     Say 'done'
-} catch { Say "FAILED: $_"; exit 1 }
+} catch { Say "FAILED at line $($_.InvocationInfo.ScriptLineNumber): $_"; exit 1 }
