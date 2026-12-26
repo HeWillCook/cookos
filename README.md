@@ -142,11 +142,11 @@ While a job runs, its progress is in the menu bar (Command-drag it to the right 
 
 The tailnet needs no setting up: it all comes from the `tailscale` command on this Mac, which only looks. It adds to "Needs you" when a server drops off for more than three minutes, a sign-in ends within 30 days, something is opened to the internet with Funnel, a device appears that was not there at the first look, or Tailscale here is off or reports a problem. A server is a Linux machine with no tag that `cook wake` does not list as sometimes on, so a sleeping Grill, a phone or a trial VM stays quiet. Dismiss a new device once you know it. The first look is kept in `~/.local/state/cookos/tailnet.json`.
 
-Stove's and Oven's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on them, and each is asked by itself. A machine that does not answer is named above the agents. The Grill's threads are left out, because its `cook` account cannot read your files.
+Oven's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on it. If it does not answer, that is named above the agents.
 
 To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
 
-[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. `cook pass pr <url>` prints one pull request with its diff, checks and comments. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-stove.json` and `left-oven.json` for the other machines), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. `cook pass pr <url>` prints one pull request with its diff, checks and comments. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-oven.json` for Oven), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
 
 ## The Grill
 
@@ -158,7 +158,7 @@ The Windows PC runs the same theme, keys and commands. Its files are in [grill](
 | Workspace Bar, Control Center, shortcut keyboard | CookBar, a native bar in [grill/bar](grill/bar) |
 | Ghostty, zsh, tmux | Windows Terminal, PowerShell 7, psmux |
 | Stats | The CPU, GPU, MEM and SSD numbers in CookBar |
-| Zen, Raycast, Obsidian, T3 Code | The same apps |
+| Zen, Raycast, Obsidian | The same apps |
 | ncdu, btop | WizTree, btop4win |
 
 Open **CookOS** from Raycast or the Start menu, or run `cook start`. **Stop CookOS** or `cook stop` returns to plain Windows. It never starts at login. The Caps Lock keys above work the same, and Alt stands in for Option.

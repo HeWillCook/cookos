@@ -14,7 +14,7 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | **Stove** | The user's hands-on Linux machine | Linux x86_64 | School (such as xv6), Docker, databases and labs. Same paths as The Counter, and `~/School` syncs through Pantry. 4 GB of memory, so keep project work and overnight runs on Oven |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
-| **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | T3 Code, Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
+| **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
 
 Unrelated projects/vaults: **Brain** and the old iCloud vault named **The Kitchen** are separate — leave them untouched unless explicitly asked.
 
@@ -50,8 +50,8 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
 2. **Projects go on Oven, school goes on Stove.** Heavy project builds and long agent runs belong on Oven. Class containers and x86_64 class toolchains belong on Stove. Either is better than filling The Counter's 256 GB SSD.
-3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash` (Bash avoids Zsh quoting/newline failures in agent shell calls), and never install a full desktop environment on Stove—use `t3 browser` / headless Chromium when web verification is needed. Put `PATH` updates in `~/.profile` / `~/.bashrc` (or `~/.t3/service.env`), not only `~/.zshrc`.
-4. **Watch Stove's 200 GB disk and 4 GB of memory.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
+3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash`, and never install a full desktop environment on Stove. Put `PATH` updates in `~/.profile` / `~/.bashrc`, not only `~/.zshrc`.
+4. **Watch Stove's 200 GB disk and 4 GB of memory.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt active sessions or containers.
 5. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
 6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.

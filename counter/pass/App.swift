@@ -156,7 +156,7 @@ enum Entry {
     }
 
     /// Draw the window from saved `cook pass --json` output, with one `pr` added as "pr" to read it:
-    /// ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [a page's name|agents=words|agents@stove|a thread's id|a job's id]
+    /// ThePass --picture in.json out.png [width] [height, or 0 for all of the page] [a page's name|agents=words|agents@oven|a thread's id|a job's id]
     @MainActor private static func picture(_ from: String, _ to: String, width: Double, height: Double?) {
         let model = PassModel.shared
         do {
