@@ -3,7 +3,40 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook wake [name]  Wake a machine that is only sometimes on' '  cook dev [project]  Open a project session on Stove' '  cook grill [run <command>]  Run GPU work on the Grill' '  cook pass [--json]  Open The Pass, every job and machine in one window' '  cook setup [--check]  Link or verify CookOS configs here' '  cook update [--here]  Bring CookOS up to date on every machine' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook voice [last|folder]  Toggle voice note recording, print last path, or open folder' '  cook new-post "Title"  Create a new hewillcook.com essay and open it in Obsidian' '  cook publish [--dry-run|--commit]  Build and deploy hewillcook.com' '  cook site [up <folder> <address>]  Put a small site online, or list them' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook counter [--json]  Show what is out here and what is saved elsewhere' '  cook find [words]  Search Pantry and bring something here' '  cook get <path>  Bring one Pantry path here' '  cook store <path>  Put something away in Pantry' '  cook pantry [folder]  Show Pantry, or set where it is' '  cook backup [on|off|status]  Copy this Mac to Pantry, now or daily' '  cook clean [on|off|status]  Sweep disposable bloat (worktrees, idle deps, caches)' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    cat <<'EOF'
+CookOS
+
+Everyday:
+  cook project [folder]        Switch projects (local, Stove, or archived in Pantry)
+  cook stove [cmd | folder]    Sync this project to Stove & open a terminal or run a command
+  cook grill [run <command>]   Run GPU work on the Grill (auto-wakes if asleep)
+  cook store [path]            Put something away in Pantry (picker if no path given)
+  cook find [words]            Search Pantry and bring something back
+  cook pass [--json]           Open The Pass, every job and machine in one window
+  cook start                   Start or reload Counter workspaces and Workspace Bar
+  cook keys                    Show everyday keyboard shortcuts
+
+More:
+  cook dev [project]           Open a project already on Stove by name
+  cook pantry [open | folder]  Show Pantry, open in Finder, or configure it
+  cook get <path>              Bring one Pantry path here
+  cook counter [--json]        Show what is out here and what is saved elsewhere
+  cook status [--json]         Quick health check (host, disk, Tailscale, tmux)
+  cook storage [folder]        Explore disk usage on this machine
+  cook backup [on|off|status]  Copy this Mac to Pantry, now or daily
+  cook clean [on|off|status]   Sweep disposable bloat (worktrees, idle deps, caches)
+  cook site [up <dir> <host>]  Put a small site online, or list them
+  cook new-post "Title"        Create a new hewillcook.com essay in Obsidian
+  cook publish [--dry-run]     Build and deploy hewillcook.com
+  cook voice [last|folder]     Toggle voice note recording, print last path, or open folder
+  cook wake [name]             Wake a machine that is only sometimes on
+  cook workspaces / bar / grid Manage AeroSpace, Workspace Bar, and 2x2 grid individually
+  cook update [--here]         Bring CookOS up to date on every machine
+  cook setup [--check]         Link or verify CookOS configs here
+  cook doctor                  Check this machine without changing it
+  cook clipboard               Copy or paste Mac files and images
+  cook intro                   Replay the CookOS welcome
+EOF
 }
 
 keys() {
@@ -14,9 +47,10 @@ CookOS  /  Keyboard shortcuts
              Hyper + V     Record voice note → clipboard (tap Esc to copy)
              Hyper + /     Toggle floating Shortcut HUD
 
-  tmux       Option + 1–9  Jump to window 1–9
+  tmux       Option + P    Switch projects (Ctrl+S opens highlighted on Stove)
+             Option + S    Sync & open this project on Stove
              Option + G    Review this repository
-             Option + P    Switch projects
+             Option + 1–9  Jump to window 1–9
              Ctrl + h/l    Move left or right
 
   Shell      Ctrl + R      Search history
@@ -172,6 +206,17 @@ fi
 if [ "${1:-}" = wake ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-wake" "$@"
+fi
+
+if [ "${1:-}" = stove ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-stove" "$@"
+fi
+
+if [ "${1:-}" = start ] && [ "$#" -eq 1 ]; then
+    workspaces workspaces
+    workspaces bar
+    exit 0
 fi
 
 if [ "${1:-}" = dev ] && [ "$#" -le 2 ]; then

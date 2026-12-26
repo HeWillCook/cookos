@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Work on Stove as if your local files were already there.
+
+`cook stove` syncs the current project folder to Stove with rsync (skipping OS-specific
+dependencies and .git) and opens a clean, non-nested Stove terminal session in that folder.
+`cook stove <command...>` (or `cook stove run <command...>`) syncs the current folder, runs
+the command on Stove with live output, and brings any newly created or changed files back.
+"""
+import hashlib, os, re, secrets, shlex, shutil, subprocess, sys
+from pathlib import Path
+
+HOST = os.environ.get('COOK_STOVE_HOST', 'stove')
+BATCH_SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+             '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
+SKIP = (
+    '.git', 'node_modules', '.venv', 'venv', '__pycache__',
+    '.pytest_cache', '.mypy_cache', '.ruff_cache', '.next',
+    'target', 'DerivedData', '.DS_Store', '.cook-start',
+)
+USAGE = """Usage: cook stove [folder]             Sync this project to Stove and open a terminal there
+       cook stove <command...>         Sync this project, run a command on Stove, bring outputs back
+       cook stove run <command...>     Same as above
+       cook stove pull [--dry-run]     Pull changes from Stove back into this folder
+       cook stove open [name]          Open a project already on Stove (or Stove's picker)
+       cook stove shell                Open a plain SSH shell on Stove
+
+Options:
+  --no-sync   Skip pushing local files first
+  --no-pull   Do not pull newly written files back after a command
+  --here      Attach in this terminal instead of opening a clean Ghostty window
+  --dry-run   Preview what `cook stove pull` would copy back"""
+
+
+class Stop(Exception):
+    pass
+
+
+def home_dir():
+    return Path(os.path.realpath(Path.home()))
+
+
+def remote_rel(folder, home=None):
+    """Relative path under Stove's $HOME for a local project folder."""
+    folder = Path(os.path.realpath(folder))
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    if folder == home or folder == Path('/') or folder in home.parents:
+        raise Stop(f'Run this inside a project folder, not {folder}')
+    try:
+        rel = folder.relative_to(home)
+    except ValueError:
+        rel = None
+    if rel and len(rel.parts) >= 2 and rel.parts[0] in ('Developer', 'School'):
+        return rel.as_posix()
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '-', folder.name).strip('-.') or 'project'
+    digest = hashlib.sha256(str(folder).encode()).hexdigest()[:6]
+    return f'Stove/{safe}-{digest}'
+
+
+def resolve_local_project(query, home=None):
+    """Resolve a path or project/course/repo name to a local directory, or None."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    expanded = Path(query).expanduser()
+    if expanded.is_dir():
+        return Path(os.path.realpath(expanded))
+    if not query or '/' in query:
+        return None
+    ql = query.lower()
+    candidates = []
+    for pattern in ('Developer/*', 'School/*/*', 'School/*/*/code/*'):
+        candidates.extend(p for p in sorted(home.glob(pattern)) if p.is_dir())
+    for path in candidates:
+        if path.name.lower() == ql:
+            return Path(os.path.realpath(path))
+    for path in candidates:
+        if path.name.lower().startswith(ql):
+            return Path(os.path.realpath(path))
+    for path in candidates:
+        if ql in path.name.lower():
+            return Path(os.path.realpath(path))
+    return None
+
+
+def looks_like_path(word):
+    return word in ('.', '..') or word.startswith(('./', '../', '/', '~/')) or word == '~'
+
+
+def only_vanished(said):
+    """Apple's rsync exits 23 (others 24) when a temp file disappears mid-transfer."""
+    lines = [line for line in said.stderr.splitlines() if line.strip() and not line.startswith('IO error encountered')]
+    return said.returncode == 23 and bool(lines) and all(
+        re.match(r'\w*rsync\(\d+\): (error|warning): .*No such file or directory$', line) for line in lines)
+
+
+def ssh_batch(remote_cmd, **kwargs):
+    return subprocess.run([*BATCH_SSH, HOST, remote_cmd], **kwargs)
+
+
+def push(folder, rel):
+    """Mirror local working files to Stove, keeping Stove's own deps and .git intact."""
+    print(f'Syncing {folder.name} to Stove…', file=sys.stderr, flush=True)
+    prep = ssh_batch(f'mkdir -p "$HOME"/{shlex.quote(rel)}', capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if prep.returncode:
+        why = prep.stderr.strip() or f'ssh exited {prep.returncode}'
+        raise Stop(f'Could not reach Stove: {why}')
+    cmd = ['rsync', '-a', '-z', '--delete', '-e', ' '.join(BATCH_SSH)]
+    for pattern in SKIP:
+        cmd += ['--exclude', pattern]
+    remote_dest = f'{HOST}:{shlex.quote(rel + "/")}'
+    said = subprocess.run([*cmd, f'{folder}/', remote_dest], capture_output=True, text=True,
+                          errors='replace', stdin=subprocess.DEVNULL)
+    if said.returncode not in (0, 24) and not only_vanished(said):
+        why = '\n'.join(said.stderr.strip().splitlines()[:5]) or f'rsync exited {said.returncode}'
+        raise Stop(f'Could not sync {folder.name} to Stove:\n{why}')
+
+
+def pull(folder, rel, dry_run=False):
+    """Pull files from Stove back into the local folder without deleting local-only files."""
+    if not dry_run:
+        print(f'Pulling {folder.name} from Stove…', file=sys.stderr, flush=True)
+    cmd = ['rsync', '-a', '-z', '-e', ' '.join(BATCH_SSH)]
+    for pattern in SKIP:
+        cmd += ['--exclude', pattern]
+    if dry_run:
+        cmd += ['-n', '-v']
+    remote_src = f'{HOST}:{shlex.quote(rel + "/")}'
+    said = subprocess.run([*cmd, remote_src, f'{folder}/'], capture_output=True, text=True,
+                          errors='replace', stdin=subprocess.DEVNULL)
+    if dry_run and said.stdout.strip():
+        print(said.stdout.rstrip())
+    if said.returncode not in (0, 24) and not only_vanished(said):
+        why = '\n'.join(said.stderr.strip().splitlines()[:5]) or f'rsync exited {said.returncode}'
+        raise Stop(f'Could not pull {folder.name} from Stove:\n{why}')
+    if not dry_run:
+        print(f'Pulled {folder.name} from Stove.', file=sys.stderr)
+
+
+def fetch_newer(folder, rel, marker):
+    """Bring back only files created or modified on Stove after marker."""
+    prune = ' -o '.join(f'-name {shlex.quote(p)}' for p in SKIP)
+    script = (
+        f'list=$(mktemp /tmp/cook-stove-list.XXXXXX); '
+        f'trap \'rm -f {shlex.quote(marker)} "$list"\' EXIT; '
+        f'cd "$HOME"/{shlex.quote(rel)} || exit 0; '
+        f'[ -e {shlex.quote(marker)} ] || exit 0; '
+        f'find . \\( {prune} \\) -prune -o -type f -newer {shlex.quote(marker)} -print0 > "$list"; '
+        f'[ -s "$list" ] || exit 0; '
+        f'tar --null -T "$list" -cf -'
+    )
+    with subprocess.Popen([*BATCH_SSH, HOST, script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.DEVNULL) as pack:
+        first = pack.stdout.read(1)
+        if not first:
+            pack.stdout.close()
+            err = pack.stderr.read().decode(errors='replace').strip()
+            rc = pack.wait()
+            if rc:
+                raise Stop(f'Could not check for new files on Stove: {err or rc}')
+            return []
+        unpack = subprocess.Popen(['tar', '-xvf', '-', '-C', str(folder)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            unpack.stdin.write(first)
+            shutil.copyfileobj(pack.stdout, unpack.stdin)
+        finally:
+            unpack.stdin.close()
+            pack.stdout.close()
+        out, err = unpack.communicate()
+        pack_err = pack.stderr.read().decode(errors='replace').strip()
+        if pack.wait() or unpack.returncode:
+            why = err.decode(errors='replace').strip() or pack_err
+            raise Stop(f'The command ran, but new files did not come back cleanly:\n{why}')
+    raw = (err.decode(errors='replace') + '\n' + out.decode(errors='replace')).splitlines()
+    names = [line[2:] if line.startswith('x ') else line for line in raw]
+    return [n.lstrip('./') for n in names if n.strip() and not n.endswith('/')]
+
+
+def run_command(folder, command, sync=True, pull_back=True):
+    rel = remote_rel(folder)
+    if sync:
+        push(folder, rel)
+    marker = f'/tmp/cook-stove-{secrets.token_hex(8)}'
+    if len(command) == 1 and re.search(r'[\s&|;<>()$`*?]', command[0]):
+        exec_part = f'bash -lc {shlex.quote(command[0])}'
+    else:
+        args_quoted = ' '.join(shlex.quote(a) for a in command)
+        exec_part = f"bash -lc 'exec \"$@\"' cook-stove {args_quoted}"
+    remote_cmd = (
+        'infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color; '
+        f'mkdir -p "$HOME"/{shlex.quote(rel)} && cd "$HOME"/{shlex.quote(rel)} || exit 1; '
+        f'touch {shlex.quote(marker)} && {exec_part}'
+    )
+    tty = sys.stdin.isatty() and sys.stdout.isatty()
+    ssh_cmd = ['ssh', '-t' if tty else '-T', HOST, remote_cmd]
+    code = subprocess.run(ssh_cmd).returncode
+    if pull_back:
+        try:
+            back = fetch_newer(folder, rel, marker)
+        except Stop as error:
+            print(error, file=sys.stderr)
+            return code or 1
+        if back:
+            preview = ', '.join(back[:5]) + (' …' if len(back) > 5 else '')
+            noun = 'file' if len(back) == 1 else 'files'
+            print(f'{len(back)} {noun} came back: {preview}', file=sys.stderr)
+    else:
+        ssh_batch(f'rm -f {shlex.quote(marker)}', stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return code
+
+
+def in_local_tmux():
+    return bool(os.environ.get('TMUX') or os.environ.get('COOK_POPUP') == '1')
+
+
+def can_open_ghostty():
+    return sys.platform == 'darwin' and Path('/Applications/Ghostty.app').is_dir()
+
+
+def launch_ghostty(cook_args):
+    """Open a fresh Ghostty window outside local tmux so Stove's tmux never nests."""
+    self_path = str(Path(os.path.realpath(__file__)))
+    cmd = ' '.join(shlex.quote(p) for p in [self_path, '--here', *cook_args])
+    line = f'{cmd} || {{ echo; printf "Press Enter to close… "; read -r _; }}'
+    subprocess.run(['open', '-na', 'Ghostty.app', '--args', '-e', '/bin/zsh', '-lic', line], check=True)
+    return 0
+
+
+def open_remote_session(rel=None, name=None, here=False):
+    if not here and in_local_tmux() and can_open_ghostty():
+        if name:
+            return launch_ghostty(['open', name])
+        if rel is None:
+            return launch_ghostty(['open'])
+    if rel is not None:
+        body = 'dir="$HOME/$1"; mkdir -p "$dir"; if command -v cook >/dev/null 2>&1; then exec cook project "$dir"; else cd "$dir" && exec bash -l; fi'
+        remote_cmd = (
+            'infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color; '
+            f'exec bash -lc {shlex.quote(body)} cook-stove {shlex.quote(rel)}'
+        )
+    elif name:
+        if re.search(r'[^A-Za-z0-9._-]', name):
+            raise Stop('Usage: cook stove open [project, course or class repo on Stove]')
+        body = (
+            'for dir in "$HOME/Developer/$1" "$HOME"/School/*/"$1" "$HOME"/School/*/*/code/"$1" "$HOME/Stove/$1"; do '
+            '[ ! -d "$dir" ] || exec cook project "$dir"; '
+            'done; '
+            'echo "No $1 on Stove, in ~/Developer or ~/School." >&2; exit 1'
+        )
+        remote_cmd = (
+            'infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color; '
+            f'exec bash -lc {shlex.quote(body)} cook-stove {shlex.quote(name)}'
+        )
+    else:
+        body = 'if command -v cook >/dev/null 2>&1; then exec cook project; else exec bash -l; fi'
+        remote_cmd = (
+            'infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color; '
+            f'exec bash -lc {shlex.quote(body)}'
+        )
+    return subprocess.run(['ssh', '-t', HOST, remote_cmd]).returncode
+
+
+def open_synced(folder, sync=True, here=False):
+    folder = Path(os.path.realpath(folder))
+    rel = remote_rel(folder)
+    # When inside local tmux on Mac, pop a clean Ghostty window immediately so sync
+    # output and any error stay visible inside that window and tmux never nests.
+    if not here and in_local_tmux() and can_open_ghostty():
+        extra = ['--no-sync'] if not sync else []
+        return launch_ghostty([*extra, str(folder)])
+    if sync:
+        push(folder, rel)
+    return open_remote_session(rel=rel, here=True)
+
+
+def main(argv):
+    sync = True
+    pull_back = True
+    here = False
+    dry_run = False
+    args = list(argv)
+
+    while args and args[0] in ('--no-sync', '--no-pull', '--here', '--dry-run'):
+        flag = args.pop(0)
+        if flag == '--no-sync':
+            sync = False
+        elif flag == '--no-pull':
+            pull_back = False
+        elif flag == '--here':
+            here = True
+        elif flag == '--dry-run':
+            dry_run = True
+
+    try:
+        if args and args[0] in ('-h', '--help', 'help'):
+            print(USAGE)
+            return 0
+
+        if not args:
+            cwd = Path(os.path.realpath(Path.cwd()))
+            if cwd == home_dir() or cwd == Path('/'):
+                return open_remote_session(here=here)
+            return open_synced(cwd, sync=sync, here=here)
+
+        head = args[0]
+
+        if head == 'shell':
+            if len(args) > 1:
+                raise Stop('Usage: cook stove shell')
+            if not here and in_local_tmux() and can_open_ghostty():
+                return launch_ghostty(['shell'])
+            return subprocess.run(['ssh', HOST]).returncode
+
+        if head == 'open':
+            if len(args) > 2:
+                raise Stop('Usage: cook stove open [project]')
+            return open_remote_session(name=args[1] if len(args) == 2 else None, here=here)
+
+        if head == 'pull':
+            rest = args[1:]
+            while rest and rest[0] == '--dry-run':
+                dry_run = True
+                rest.pop(0)
+            target = Path(rest[0]).expanduser() if rest else Path.cwd()
+            if len(rest) > 1:
+                raise Stop('Usage: cook stove pull [--dry-run] [folder]')
+            if not target.is_dir():
+                raise Stop(f'Not a folder: {target}')
+            target = Path(os.path.realpath(target))
+            pull(target, remote_rel(target), dry_run=dry_run)
+            return 0
+
+        if head in ('run', '--'):
+            command = args[1:]
+            while command and command[0] in ('--no-sync', '--no-pull'):
+                flag = command.pop(0)
+                if flag == '--no-sync':
+                    sync = False
+                elif flag == '--no-pull':
+                    pull_back = False
+            if not command:
+                raise Stop('Run what? Example: cook stove pytest')
+            return run_command(Path.cwd(), command, sync=sync, pull_back=pull_back)
+
+        # Single folder path (`.`, `~/Developer/foo`, `/path/to/proj`) -> sync & open there.
+        if len(args) == 1 and looks_like_path(head):
+            target = Path(head).expanduser()
+            if not target.is_dir():
+                raise Stop(f'Not a folder: {head}')
+            if Path(os.path.realpath(target)) in (home_dir(), Path('/')):
+                return open_remote_session(here=here)
+            return open_synced(target, sync=sync, here=here)
+
+        # From $HOME, a single project name resolves to a local project if one exists, else Stove.
+        cwd = Path(os.path.realpath(Path.cwd()))
+        if len(args) == 1 and cwd == home_dir():
+            local = resolve_local_project(head)
+            if local:
+                return open_synced(local, sync=sync, here=here)
+            return open_remote_session(name=head, here=here)
+
+        # Otherwise: run the command on Stove in the current project folder.
+        return run_command(cwd, args, sync=sync, pull_back=pull_back)
+
+    except Stop as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

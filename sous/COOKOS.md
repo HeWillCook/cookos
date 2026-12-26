@@ -31,8 +31,9 @@ Mirror the same paths on both The Counter and Stove:
 Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`, `lazygit`, `yazi`):
 
 - `cook status --json` — host, OS/arch, uptime, load, disk free/percent, memory, Tailscale peers, and active tmux sessions. A peer with `sometimes_on: true` is allowed to be offline
+- `cook stove <command>` — sync the current local folder to Stove via `rsync`, run `<command>` there, and bring newly created or modified files back (`cook stove` with no command opens an interactive Stove session)
 - `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
-- `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back. See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
+- `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back (auto-wakes the Grill if asleep and registered in `~/.config/cookos/sometimes`). See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
 - `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
 - `cook update` — pull CookOS on every machine and rebuild The Pass. Run it only when the user asks, because it restarts The Pass
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)

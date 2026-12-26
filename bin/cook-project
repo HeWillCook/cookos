@@ -2,6 +2,46 @@
 # Project identity is a physical directory on this host.
 set -eu
 root=$(dirname "$(dirname "$(realpath "$0")")")
+os=$(uname -s)
+
+pantry_projects() {
+    index="$HOME/.local/state/cookos/pantry/index.json"
+    [ -r "$index" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "$index" "$HOME" <<'PY' 2>/dev/null || :
+import json, os, sys
+index_path, home = sys.argv[1], sys.argv[2]
+with open(index_path) as f:
+    rows = json.load(f).get('rows', [])
+seen = set()
+for kind, _, rel in rows:
+    if kind != 'd':
+        continue
+    parts = rel.split('/')
+    is_proj = (
+        (len(parts) == 2 and parts[0] == 'Developer')
+        or (len(parts) == 3 and parts[0] == 'School')
+        or (len(parts) == 5 and parts[0] == 'School' and parts[3] == 'code')
+    )
+    if not is_proj or rel in seen:
+        continue
+    if os.path.exists(os.path.join(home, rel)):
+        continue
+    seen.add(rel)
+    print(f'[pantry] {rel}')
+PY
+}
+
+stove_sessions() {
+    # Stream active Stove sessions without ever slowing down the local list.
+    [ "$os" = Darwin ] || return 0
+    if [ "${COOK_POPUP:-}" != 1 ] && [ ! -t 0 ]; then
+        return 0
+    fi
+    ssh -o BatchMode=yes -o ConnectTimeout=2 -o ServerAliveInterval=2 stove \
+        'tmux list-sessions -F "#S" 2>/dev/null' 2>/dev/null |
+        awk 'NF {print "[stove] " $0}' || :
+}
 
 projects() {
     # Projects, then each course and its class repos.
@@ -10,23 +50,59 @@ projects() {
         (cd -P "$dir" && pwd -P)
     done
     tmux list-sessions -F '#{@cook_project}' 2>/dev/null || :
+    pantry_projects
+    stove_sessions
 }
 
+action='enter'
 if [ "$#" -eq 0 ]; then
     # Read the current colors. tmux popups inherit whatever the server started with.
     export FZF_DEFAULT_OPTS_FILE="$root/terminal/forge/fzfrc"
     unset FZF_DEFAULT_OPTS
     set -- --no-multi --prompt='Project › '
+    if [ "$os" = Darwin ]; then
+        set -- "$@" --expect=ctrl-s --header='Enter: open here  ·  Ctrl+S: sync & open on Stove'
+    elif [ "${COOK_POPUP:-}" != 1 ]; then
+        set -- "$@" --header="On $(hostname -s)"
+    fi
     if [ "${COOK_POPUP:-}" = 1 ]; then
         # The popup already draws a frame and a title.
         set -- "$@" --border=none --height=100%
-    else
-        set -- "$@" --header="On $(hostname -s)"
     fi
-    choice=$(projects | awk 'NF && !seen[$0]++' |
+    picked=$(projects | awk 'NF && !seen[$0]++ {print; fflush()}' |
         fzf "$@") ||
         case $? in 1|130) exit 0 ;; *) exit 1 ;; esac
+    if [ "$os" = Darwin ]; then
+        key=$(printf '%s\n' "$picked" | sed -n '1p')
+        choice=$(printf '%s\n' "$picked" | sed -n '2p')
+        [ "$key" = ctrl-s ] && action='stove'
+    else
+        choice=$picked
+    fi
+    [ -n "$choice" ] || exit 0
     set -- "$choice"
+fi
+
+case "$1" in
+    '[stove] '*)
+        name=${1#'[stove] '}
+        exec "$root/bin/cook-stove" open "$name"
+        ;;
+    '[pantry] '*)
+        shelf=${1#'[pantry] '}
+        if ! "$root/bin/cook-pantry" get "$shelf"; then
+            if [ "${COOK_POPUP:-}" = 1 ]; then
+                printf '\nPress Enter to close… ' >&2
+                read -r _ || :
+            fi
+            exit 1
+        fi
+        set -- "$HOME/$shelf"
+        ;;
+esac
+
+if [ "$action" = stove ]; then
+    exec "$root/bin/cook-stove" "$1"
 fi
 
 dir=$(CDPATH='' cd -P -- "$1" && pwd -P) || exit 1

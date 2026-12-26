@@ -53,13 +53,17 @@ These names describe roles. We have not renamed any computer. Brain stays indepe
 
 ## Working on Stove
 
-`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one project, course or class repo there, such as `cook dev xv6`. It looks in `~/Developer`, `~/School/<term>/<course>` and that course's `code/`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
+From inside any project folder on your Mac, run **`cook stove`** (or press **`Option + S`** inside tmux) to rsync your current working files to Stove (skipping `.git` and OS-specific dependencies like `node_modules`/`.venv`/`target` so Stove's Linux deps stay intact) and open a clean, non-nested Ghostty window attached to Stove's tmux session for that folder.
+
+To run a single command on Stove without leaving your Mac terminal, run **`cook stove <command>`** (such as `cook stove pytest` or `cook stove make test`) — it syncs your current files, streams live output from Stove, and brings any newly created or modified files right back. Run **`cook stove pull`** if you created files in an interactive Stove session and want them back locally.
+
+`cook dev` remains available to jump straight into a project already on Stove by name. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
 Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. `cook update` brings every machine's checkout up to date. See [Updating](#updating).
 
 ## The Counter workspaces
 
-Run `cook workspaces` on this Mac to start AeroSpace with [the CookOS configuration](counter/aerospace.toml) or reload it in place. Launching AeroSpace directly can load the old home configuration and intercept ordinary Command shortcuts. Login startup stays off. Quit from the AeroSpace menu to stop managing windows.
+Run `cook start` on this Mac to start or reload both AeroSpace ([the CookOS configuration](counter/aerospace.toml)) and the Workspace Bar together (or run `cook workspaces` and `cook bar` separately). Launching AeroSpace directly can load the old home configuration and intercept ordinary Command shortcuts. Login startup stays off. Quit from the AeroSpace menu to stop managing windows.
 
 The launcher expects one extracted AeroSpace release under `local/tiling.*/AeroSpace-v*/` with the app and its matching CLI. The local trial uses v0.22.2-Beta. The release is outside Git. In Raycast, set Caps Lock to Hyper with Include Shift off and Quick Press set to Escape.
 
@@ -207,19 +211,21 @@ Run `cook clean --dry-run` to preview, `cook clean` to sweep now, or `cook clean
 
 ## Project sessions
 
-Run `cook project` in Ghostty to search the folders directly under `~/Developer`, your courses and class repos in `~/School`, and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
+Run `cook project` in Ghostty (or press **Option + P** inside tmux) to see every project in one list: your local folders under `~/Developer` and `~/School`, active sessions on Stove (`[stove]`), and archived projects sitting in Pantry (`[pantry]`).
 
-For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name. Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
+- Press **Enter** on a local project to switch straight to its tmux session here.
+- Press **Ctrl + S** on any local project (or **Option + S** from any pane) to sync your current files to Stove via `rsync` and open a clean, non-nested Ghostty window there.
+- Press **Enter** on a `[pantry]` project to automatically pull it back from Pantry and open its session.
+- Press **Enter** on a `[stove]` session to open it in a clean Ghostty window.
 
-### When Stove is available
-
-Keep native Mac work on The Counter. For schoolwork and containers the Mac should not hold, use Stove: open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
+For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name (**Swiss Scarlet** on Counter, **Electric Cobalt** on Stove). Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
 
 ## Terminal navigation
 
 | Shortcut | Inside tmux |
 | --- | --- |
-| Option + P | Pick a project |
+| Option + P | Pick a project (Enter here · Ctrl + S on Stove) |
+| Option + S | Sync & open this project on Stove in a clean window |
 | Option + T | New tmux window in the current directory |
 | Option + 1–9 | Jump directly to tmux window 1–9 |
 | Option + Left / Right | Previous / next tmux window |
@@ -345,14 +351,16 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 
 ## Pantry
 
-[bin/cook-pantry](bin/cook-pantry) keeps The Counter small. Pantry can be any folder this Mac can reach, such as a mounted share. Set it once with `cook pantry /Volumes/<share>/Library`. When Pantry is another machine, add `cook pantry --ssh <host>:<folder>` for the same folder: `cook store` then has that machine check the copies from its own disk, which is quick and does not trust this Mac's memory of the share.
+[bin/cook-pantry](bin/cook-pantry) keeps The Counter small without making you think about where things live. Set it once with `cook pantry /Volumes/<share>/Library` (and optionally `cook pantry --url smb://pantry/Library` so CookOS auto-connects the share whenever it is unmounted, plus `cook pantry --ssh <host>:<folder>` so Pantry checks copies from its own disk).
 
 | Command | What it does |
 | --- | --- |
+| `cook store [path]` | Put something away in Pantry and move the Mac copy to Trash (with no path, opens a picker of everything on your Mac sorted by size) |
+| `cook find [words]` | Searches Pantry, even offline. Enter copies the choice back where it belongs |
+| `Option + P` | Archived `Developer` and `School` projects in Pantry appear as `[pantry]` — press Enter to restore and open them in one step |
+| `cook pantry open` | Opens Pantry directly in Finder (auto-connecting if needed) |
 | `cook counter` | Lists what is out in `~/Developer` and `~/School`, and whether it is saved anywhere else |
-| `cook find [words]` | Searches Pantry, even offline. Enter copies the choice to its usual place |
 | `cook get <path>` | Copies one Pantry path here without the picker |
-| `cook store <path>` | Copies to Pantry, checks every file, then moves the local copy to the Trash |
 
 `cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
 
@@ -392,7 +400,7 @@ The name is what The Pass shows. You can leave it out in a terminal, which uses 
 
 `cook grill` reports the reserved job's folder when available. A run reserves the Grill before sending files and holds it through the return transfer. By default a run refuses if another job holds the Grill, a compute process is active, or GPU memory use suggests a game. Add `--wait` to retry until the Grill is free, including after a temporary connection failure. Waiting jobs go in the order they were sent, and The Pass lists them. A new job never goes before one that waits, unless it has `--force`. `--force` overrides the GPU activity and memory checks and still requires a reservation.
 
-`.git`, `node_modules` and virtual environments are not sent. Run `cook wake` first if the PC is asleep. `cook grill clean` deletes the folder's copy there.
+`.git`, `node_modules` and virtual environments are not sent. If the Grill is asleep and registered with `cook wake --add`, `cook grill run` automatically wakes it before running (pass `--no-wake` to skip). `cook grill clean` deletes the folder's copy there.
 
 `cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
 

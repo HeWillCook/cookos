@@ -18,6 +18,7 @@ class Grill(unittest.TestCase):
         state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
         self.grill.JOBS = Path(state.name) / 'jobs'
+        self.grill.SOMETIMES = Path(state.name) / 'sometimes'
         self.hand = self.patch(self.grill, 'by_hand', return_value=True)
 
     def tickets(self):
@@ -60,6 +61,22 @@ class Grill(unittest.TestCase):
         code, text = self.main('run', 'nvidia-smi')
         self.assertEqual(code, 1)
         self.assertIn('cook wake', text)
+
+    def test_offline_auto_wakes_when_configured_unless_no_wake(self):
+        self.grill.SOMETIMES.write_text('grill 02:00:00:aa:bb:cc\n')
+        free = ('GPU', 900, 12288, 3, '', [])
+        self.patch(self.grill, 'gpu', side_effect=[self.grill.Unknown('Offline'), free])
+        wake = self.patch(self.grill, 'wake_grill', return_value=True)
+        run_job = self.patch(self.grill, 'run_job', return_value=0)
+        self.assertEqual(self.main('run', 'blender')[0], 0)
+        wake.assert_called_once()
+        run_job.assert_called_once()
+
+        # --no-wake skips auto-wake even when configured.
+        self.patch(self.grill, 'gpu', side_effect=self.grill.Unknown('Offline'))
+        wake2 = self.patch(self.grill, 'wake_grill', return_value=True)
+        self.assertEqual(self.main('run', '--no-wake', 'blender')[0], 1)
+        wake2.assert_not_called()
 
     def test_busy_gpu_is_left_alone_unless_forced(self):
         self.answer(used=9000)

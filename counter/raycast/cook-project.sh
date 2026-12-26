@@ -37,7 +37,7 @@ resolve_project() {
     fi
     ql=$(printf '%s' "$q" | tr '[:upper:]' '[:lower:]')
     match=''
-    for dir in "$HOME"/Developer/*; do
+    for dir in "$HOME"/Developer/* "$HOME"/School/*/* "$HOME"/School/*/*/code/*; do
         [ -d "$dir" ] || continue
         base=$(printf '%s' "${dir##*/}" | tr '[:upper:]' '[:lower:]')
         if [ "$base" = "$ql" ]; then
@@ -52,7 +52,7 @@ resolve_project() {
         printf '%s\n' "$match"
         return 0
     fi
-    for dir in "$HOME"/Developer/*; do
+    for dir in "$HOME"/Developer/* "$HOME"/School/*/* "$HOME"/School/*/*/code/*; do
         [ -d "$dir" ] || continue
         base=$(printf '%s' "${dir##*/}" | tr '[:upper:]' '[:lower:]')
         case "$base" in
