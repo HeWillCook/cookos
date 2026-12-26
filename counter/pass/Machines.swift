@@ -213,9 +213,9 @@ struct GrillPage: View {
 
 // MARK: The Kitchen
 
-/// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md, and t3os is a trial in its own VM.
-let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)),
-                       (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet)), (name: "t3os", job: "Agent trial VM", sign: Sign(symbol: "flask.fill", color: Brand.steel))]
+/// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md.
+let brigade = [(name: "stove", job: "School and labs", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)),
+                       (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet)), (name: "oven", job: "Builds and agents", sign: Sign(symbol: "flame.fill", color: Brand.frost))]
 
 struct KitchenPlate: View {
     @EnvironmentObject var model: PassModel
@@ -368,7 +368,7 @@ struct KitchenPlate: View {
                     Key(sign: known?.sign ?? Sign(symbol: "server.rack", color: Brand.steel), size: 18)
                     Text(Say.machine(guest.name)).font(Face.card).foregroundStyle(Ink.ink)
                     Spacer(minLength: 4)
-                    Text(on ? "VM running" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : Ink.fail)
+                    Text(on ? "VM running" : guest.parked == true ? "Off on purpose" : guest.state.capitalized).font(Face.strong).foregroundStyle(on ? Ink.good : guest.parked == true ? Ink.soft : Ink.fail)
                 }
                 Text(known?.job ?? "Machine \(guest.id)").font(Face.small).foregroundStyle(Ink.soft)
             }

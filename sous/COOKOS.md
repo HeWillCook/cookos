@@ -10,7 +10,8 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | --- | --- | --- | --- |
 | **The Counter** | MacBook Air (daily UI) | macOS arm64 | T3 Code, Zen, Ghostty, native Mac apps (Prentis), offline coursework |
 | **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
-| **Stove** | Ubuntu LTS dev VM | Linux x86_64 | Docker containers, Linux/x86_64 class builds (e.g., xv6, C/C++, databases), heavy agent worktrees, overnight runs |
+| **Oven** | Main agent VM, running t3os | Linux x86_64 | Project work: builds, heavy agent worktrees, overnight runs. Repos live in `~/Code`. No personal files, and it cannot reach the other machines. See [remote/t3os.md](../remote/t3os.md) |
+| **Stove** | The user's hands-on Linux machine | Linux x86_64 | School (such as xv6), Docker, databases and labs. Same paths as The Counter, and `~/School` syncs through Pantry. 4 GB of memory, so keep project work and overnight runs on Oven |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
 | **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | T3 Code, Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
@@ -33,6 +34,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook wake [name]` — wake a sometimes-on machine from the same network. Exits 1 if it does not answer within about a minute
 - `cook grill run --name "<name>" <command>` — run GPU work from the current folder on the Grill and bring the results back. See [Naming jobs](#naming-jobs). Check `cook grill` first. Use `--wait` when asked to wait for a busy Grill. Never add `--force` unless the user says so, because a game may be running. Each run still needs a reservation. On the Grill itself, run the command directly
 - `cook pass --json [part]` — what The Pass shows: `jobs` (progress, time left and result of recent Grill jobs), `grill`, `kitchen` (Proxmox VMs), `counter`, `unsaved` or `sous`. Never run `cook pass stop` on a job you did not start
+- `cook update` — pull CookOS on every machine and rebuild The Pass. Run it only when the user asks, because it restarts The Pass
 - `cook doctor` — verify core tool availability (`git`, `ssh`, `tmux`, `tailscale`, `t3`)
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
@@ -45,9 +47,9 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 ## Hygiene and safety rules
 
 1. **Clean up merged worktrees.** When finishing a branch in a Git worktree, remove redundant clean worktrees after merge so SSD space does not silently balloon.
-2. **Containers and heavy builds go on Stove.** Once Stove is online, prefer Stove for Docker, x86_64 Linux toolchains, and large build caches rather than filling The Counter's 256 GB SSD.
+2. **Projects go on Oven, school goes on Stove.** Heavy project builds and long agent runs belong on Oven. Class containers and x86_64 class toolchains belong on Stove. Either is better than filling The Counter's 256 GB SSD.
 3. **Keep Stove Bash-first and headless.** Never `chsh` Stove's login shell away from `/bin/bash` (Bash avoids Zsh quoting/newline failures in agent shell calls), and never install a full desktop environment on Stove—use `t3 browser` / headless Chromium when web verification is needed. Put `PATH` updates in `~/.profile` / `~/.bashrc` (or `~/.t3/service.env`), not only `~/.zshrc`.
-4. **Watch Stove's 200 GB disk and shared RAM.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
+4. **Watch Stove's 200 GB disk and 4 GB of memory.** Remove stopped containers and prune stale Docker build caches rather than letting `/var/lib/docker` grow unchecked, and never reboot Stove or run unattended system upgrades that could interrupt other active T3 threads.
 5. **GPU work goes on the Grill by default.** From The Counter, send renders, video encoding, model training and inference there with `cook grill run --name "<name>"`. If it does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work on The Counter and say so.
 6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
@@ -65,7 +67,8 @@ When the user asks for a site at an address, that is permission to publish that 
 - **It says the address is in use:** pick another one or ask. Never remove a DNS record or a Worker to make room.
 - **Everything in the folder becomes public.** Never publish personal details about the user or their family unless they are encrypted, as the `family-tree` repo does. There is no password option for other sites.
 - **It only does plain files.** If the site needs to save data or run code, say so before building it.
-- **t3os is not signed in to Cloudflare, on purpose.** There, or on any machine where the command says so, finish and check the site, push it, and give the user the exact command to run on The Counter. Do not sign in or ask for a token.
+- **Oven has a limited Cloudflare key** that only `cook site` uses. Do not read it, use it for anything else, or sign in to Cloudflare there.
+- **On a machine that is not signed in,** finish and check the site, push it, and give the user the exact command to run on The Counter.
 - Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this.
 
 ## Naming jobs

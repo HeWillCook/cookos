@@ -57,6 +57,27 @@ class Base(unittest.TestCase):
             return self.app.main(list(args)), out.getvalue()
 
 
+class Build(Base):
+    def test_builds_only_what_changed_and_reopens_only_what_was_open(self):
+        app, ran, running = self.home / 'The Pass.app', [], [False]
+
+        def run(command, **how):
+            ran.append(command[0] if command[0] != 'open' else ' '.join(command[:-1]))
+            return mock.Mock(returncode=0 if command[0] == 'open' or running[0] else 1)
+        with mock.patch.dict(os.environ, HOME=str(self.home), COOK_PASS_APP=str(app)), mock.patch.object(self.app.sys, 'platform', 'darwin'), \
+                mock.patch.object(self.app.subprocess, 'run', run), mock.patch.object(self.app, 'build', lambda to: (ran.append('build'), to.mkdir(exist_ok=True))):
+            self.assertEqual(self.main('build')[0], 0)
+            self.assertEqual(ran, ['pkill', 'build'])           # It was closed, so it stays closed.
+            self.main('build')
+            self.assertEqual(ran, ['pkill', 'build'])           # Nothing changed.
+            self.main()
+            self.assertEqual(ran[2:], ['open'])
+            (self.home / '.local/state/cookos/pass-build').write_text('older')
+            running[0] = True
+            self.main('build')
+            self.assertEqual(ran[3:], ['pkill', 'build', 'open -g'])
+
+
 class Jobs(Base):
     def job(self, command, log, stage='running', id='20261223-010203-000001-1', **more):
         about = {'id': id, 'name': 'film', 'folder': str(self.home), 'there': r'%USERPROFILE%\jobs\film-abc123',
@@ -382,7 +403,7 @@ class Tailnet(Base):
         self.app.TAILNET, self.app.SOMETIMES = self.home / 'tailnet.json', self.home / 'sometimes'
         self.backend, self.online, self.peers, self.served, self.asked = 'Running', True, {}, {}, []
         self.app.tailscale = self.said
-        self.peer('kitchen'), self.peer('t3os', Tags=['tag:trial'], KeyExpiry=None), self.peer('attic')
+        self.peer('kitchen'), self.peer('oven', Tags=['tag:trial'], KeyExpiry=None), self.peer('attic')
         self.peer('grill', OS='windows'), self.peer('stove', Online=False, LastSeen='2026-12-01T10:00:00.123456789Z')
         (self.home / 'sometimes').write_text('# may be off\nattic aa:bb:cc:dd:ee:ff\n')
 
@@ -409,7 +430,7 @@ class Tailnet(Base):
         self.assertEqual((out['state'], out['version'], out['newer']), ('on', '1.2.3', '1.10.0'))
         # Only servers that are not on trial and not listed as sometimes on should always be there.
         self.assertEqual([name for name, device in devices.items() if device['always']], ['kitchen', 'stove'])
-        self.assertEqual((devices['kitchen']['path'], devices['kitchen']['ms'], devices['t3os']['path'], devices['t3os']['via']), ('local', 8.0, 'relay', 'MIA'))
+        self.assertEqual((devices['kitchen']['path'], devices['kitchen']['ms'], devices['oven']['path'], devices['oven']['via']), ('local', 8.0, 'relay', 'MIA'))
         self.assertNotIn('path', devices['stove'])
         self.assertNotIn('path', devices['grill'])
         self.assertEqual((devices['stove']['seen'], devices['mac']['expires'], devices['mac']['this']), (1796119200.0, 1809114337.0, True))
@@ -461,7 +482,7 @@ class Moves(Base):
 
 RESOURCES = [
     {'type': 'node', 'node': 'kitchen', 'status': 'online', 'cpu': .1, 'maxcpu': 16, 'mem': 5, 'maxmem': 32, 'uptime': 99},
-    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
+    {'type': 'qemu', 'vmid': 101, 'name': 'oven', 'node': 'kitchen', 'status': 'stopped', 'maxcpu': 2, 'mem': 0, 'maxmem': 4, 'maxdisk': 40, 'template': 0},
     {'type': 'qemu', 'vmid': 100, 'name': 'stove', 'status': 'running', 'cpu': .3, 'maxcpu': 8, 'mem': 9, 'maxmem': 16, 'maxdisk': 200, 'uptime': 50},
     {'type': 'qemu', 'vmid': 900, 'name': 'ubuntu-base', 'status': 'stopped', 'template': 1},
     {'type': 'storage', 'storage': 'local-lvm', 'node': 'kitchen', 'disk': 10, 'maxdisk': 100},
@@ -472,6 +493,7 @@ class Kitchen(Base):
     def setUp(self):
         super().setUp()
         seen = self.seen = []
+        settings = self.settings = {}
         now = time.time()
         tasks = [{'upid': 'a', 'type': 'vzdump', 'id': '100', 'starttime': now - 60},
                  {'upid': 'b', 'type': 'vzdump', 'id': '101', 'starttime': now - 900, 'endtime': now - 800, 'status': 'no space left'},
@@ -491,7 +513,7 @@ class Kitchen(Base):
                                                      {'devpath': '/dev/sda', 'model': 'Old', 'size': 2000, 'health': 'FAILED', 'wearout': 'N/A', 'type': 'hdd', 'transport': 'usb'}],
                         'nodes/kitchen/tasks?limit=80': [{'upid': 'x', 'type': 'vncshell', 'id': '', 'starttime': now, 'endtime': now, 'status': 'OK'},
                                                          {'upid': 'y', 'type': 'qmcreate', 'id': '100', 'starttime': now - 50, 'endtime': now - 40, 'status': 'OK'}],
-                        }.get(path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
+                        'nodes/kitchen/qemu/101/config': settings}.get(path, [{'type': 'vzdump', 'id': '101', 'starttime': now - 5e5, 'endtime': now - 4e5, 'status': 'OK'}])
                 body = json.dumps({'data': data}).encode()
                 self.send_response(200 if good else 401)
                 self.end_headers()
@@ -536,6 +558,14 @@ class Kitchen(Base):
         self.assertEqual((out['cpu'], out['version']), ('A Ryzen', '9.3.1'))
         self.assertEqual([(disk['model'], disk['kind'], disk['health'], disk['life']) for disk in out['disks']], [('Fast One', 'NVME', 'PASSED', 97), ('Old', 'USB', 'FAILED', None)])
         self.assertEqual([(task['name'], task['state'], task['took']) for task in out['history']], [('Create stove', 'ok', 10)])       # A console that was opened is not news.
+
+    def test_a_vm_that_does_not_start_by_itself_is_off_on_purpose(self):
+        self.known()
+        for onboot, meant in (({}, True), ({'onboot': 0}, True), ({'onboot': 1}, False), ({'onboot': 'odd'}, False)):
+            self.settings.clear()
+            self.settings.update(onboot)
+            stove, oven = self.app.the_kitchen()['guests']
+            self.assertEqual((stove.get('parked'), oven['parked']), (None, meant))
 
     def test_token_is_never_sent_to_a_stranger(self):
         self.known(mark='0' * 64)
@@ -898,17 +928,17 @@ class Threads(Base):
 
     def test_a_machine_that_does_not_answer(self):
         with self.over_ssh(self.home / 'empty'):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'})
-        refused = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host t3os port 22: Connection refused\n')
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'silent', 'note': 'T3 Code is not there, or keeps its threads another way'})
+        refused = SimpleNamespace(returncode=255, stdout='', stderr='ssh: connect to host oven port 22: Connection refused\n')
         with mock.patch.object(self.app.subprocess, 'run', return_value=refused):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'silent', 'note': 'ssh: connect to host t3os port 22: Connection refused'})
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'silent', 'note': 'ssh: connect to host oven port 22: Connection refused'})
         with mock.patch.object(self.app.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 30)):
-            self.assertEqual(self.app.elsewhere('t3os')['note'], 'It took too long to answer')
+            self.assertEqual(self.app.elsewhere('oven')['note'], 'It took too long to answer')
         with mock.patch.object(self.app.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='hello', stderr='')):
-            self.assertEqual(self.app.elsewhere('t3os')['state'], 'silent')
-        self.app.tailnet = lambda: {'t3os': False}
+            self.assertEqual(self.app.elsewhere('oven')['state'], 'silent')
+        self.app.tailnet = lambda: {'oven': False}
         with mock.patch.object(self.app.subprocess, 'run', side_effect=AssertionError):
-            self.assertEqual(self.app.elsewhere('t3os'), {'state': 'off'})
+            self.assertEqual(self.app.elsewhere('oven'), {'state': 'off'})
 
     def test_every_thread(self):
         self.app.T3 = self.home / 't3.sqlite'

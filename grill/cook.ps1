@@ -13,6 +13,7 @@ CookOS on the Grill
   cook stop               Put everything back to plain Windows
   cook setup [--check]    Install or verify the theme and configs
   cook setup --undo       Take the theme and configs off again
+  cook update             Bring CookOS up to date here
   cook project [folder]   Pick or resume a project
   cook git [folder]       Review a repository
   cook files [folder]     Browse files
@@ -84,6 +85,19 @@ function Stop-Cook {
     if (-not $on) { return 'CookOS is not running.' }
     foreach ($i in 1..40) { if (-not (Test-Running)) { return 'CookOS is off. Windows is back to normal.' }; Start-Sleep -Milliseconds 250 }
     throw 'CookOS did not close. See ' + $BarLog
+}
+
+function Update-Cook {
+    $branch = git -C $CookRoot branch --show-current
+    if ($branch -ne 'main') { throw "$CookRoot is on '$branch', not main. Nothing was changed." }
+    $was = git -C $CookRoot rev-parse HEAD
+    git -C $CookRoot pull --quiet --ff-only
+    if ($LASTEXITCODE) { throw 'Could not update. Nothing was changed.' }
+    if ((git -C $CookRoot rev-parse HEAD) -eq $was) { return 'Already up to date.' }
+    git -C $CookRoot log --first-parent --format='  - %b' "$was..HEAD" | Where-Object { $_ -match '^  - .' }
+    # The bar cannot be replaced while it runs. Call the new script, not this one, which was read before the update.
+    if (Test-Running) { & "$PSScriptRoot\cook.ps1" stop; & "$PSScriptRoot\cook.ps1" start }
+    'Updated. See if there are new settings with: cook setup --check'
 }
 
 function Get-Projects {
@@ -208,6 +222,7 @@ try {
         { $_ -in 'start', 'workspaces', 'bar' } { Start-Cook }
         'stop' { Stop-Cook }
         'setup' { & "$PSScriptRoot\setup.ps1" @Rest; $Code = $LASTEXITCODE }
+        'update' { Update-Cook }
         'project' { Open-Project $Rest[0] }
         'git' { Open-Git $Rest[0] }
         'popup' {

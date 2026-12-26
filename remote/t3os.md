@@ -1,6 +1,8 @@
-# t3os on The Kitchen
+# Oven: t3os on The Kitchen
 
-A trial of [t3os](https://github.com/pingdotgg/t3os) as the agent machine, in a VM beside Stove. It can only replace Stove. Proxmox, Pantry, the backups and The Pass stay.
+[t3os](https://github.com/pingdotgg/t3os) runs the main agent machine, Oven, a VM on the Kitchen. Projects and long agent runs go here. School and other hands-on work goes to [Stove](../HOUSE-RULES.md#the-machines).
+
+The machine is **Oven** (`oven` in Proxmox, Tailscale and SSH). **t3os** is the system it runs. The Tailscale tag stays `tag:t3os`, because the access rules are built on it.
 
 Started 2026-12-25 with Alpha Release 0.0.5. t3os changes daily, so read its README and `docs/security.md` again before repeating any of this.
 
@@ -16,7 +18,7 @@ So: no email, banking, password manager or personal files on it. The GitHub toke
 
 The VM sits on the home network and on the tailnet, and each needs its own wall.
 
-| Wall | Stops t3os reaching | Set in |
+| Wall | Stops Oven reaching | Set in |
 | --- | --- | --- |
 | Proxmox firewall on the VM | The home network: Proxmox, Pantry, Stove, the router | Kitchen |
 | Tailscale tag `tag:t3os` | Every machine on the tailnet | Admin console |
@@ -33,7 +35,13 @@ The VM sits on the home network and on the tailnet, and each needs its own wall.
 - [x] **Snapshot**, then its own weekly backup job to `freezer`.
 - [x] **Sign in:** Claude, Codex, Antigravity, opencode, GitHub (fine-grained token), T3 Code. t3os has no Antigravity, so install it from `antigravity.google/cli/install.sh`, and link `~/.opencode/bin/opencode` into `~/.local/bin`. Never tick **Also link back** when linking computers.
 - [x] **Skills and projects:** copy Stove's `~/.agents/skills` (with links from `~/.claude/skills`) and its Claude and Codex instructions, then clone repos into `~/Code` and `t3 project add` each. Nothing keeps the skills in sync.
-- [ ] **Trial** for 1 to 2 weeks, then keep or remove.
+- [ ] **Name:** `qm set <vmid> --name oven` in the Kitchen shell. In the VM, `sudo hostnamectl set-hostname oven`, change the old name in `/etc/hosts`, and `sudo tailscale set --hostname=oven`. On the Mac, rename the `t3os` SSH alias to `oven`. The steps above happened under the old name.
+- [ ] **More room:** back up both. Stove gets `--memory 4096 --balloon 4096` and Oven `--memory 16384 --balloon 16384 --cores 12`, both with `qm set <vmid>`. Shut both down, then start them. A reboot from inside does not apply it.
+- [ ] **20 GB:** after the [BIOS setting](stove-setup.md#later--give-the-kitchen-its-graphics-memory-back), `--memory 20480 --balloon 20480`.
+
+## If Oven causes major problems
+
+Shut Oven down, give Stove its memory (`--memory 16384 --balloon 16384`), and shut Stove down and start it. Projects then run there until Oven is fixed. Both do not fit at full size.
 
 ## Firewall
 
@@ -74,6 +82,23 @@ To merge on those two, click **Merge** on the pull request in The Pass, which ap
 
 To add another repo, create the `approval` environment with yourself as reviewer **first** (GitHub makes a missing one with no reviewer), then add the workflow and copy the ruleset.
 
+## Cloudflare
+
+`cook site` works here with a limited key instead of a sign-in. [This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=t3os%20sites) opens Cloudflare with the right boxes filled in: Workers Scripts and Workers Routes to edit, Zone and DNS to read. Save it as `~/.config/cookos/cloudflare.env`, mode `600`:
+
+```
+CLOUDFLARE_API_TOKEN=<key>
+CLOUDFLARE_ACCOUNT_ID=<account id>
+```
+
+- **It can** put up, change and delete any site in the account, hewillcook.com included. Those can be published again.
+- **It cannot** read or change files in R2, email or DNS records directly. But a Worker can be connected to an R2 bucket without a separate permission, so someone who took over an agent could still reach Pantry's off-site backup that way. The files there are encrypted, so the danger is deletion, and Freezer holds the other copy.
+- `cook publish` stays on the Mac.
+
+## Connected apps
+
+A Claude or ChatGPT sign-in brings its connected apps with it, Gmail included. They are off here: `"disableClaudeAiConnectors": true` in `~/.claude/settings.json`, and `codex features disable apps`. Check with `claude mcp list` and `codex features list`.
+
 ## If something looks wrong
 
-Shut the VM down in Proxmox. Then remove it from the Tailscale admin console and T3 Code, delete its GitHub token, and sign it out of Claude, Codex, Antigravity and opencode.
+Shut the VM down in Proxmox. Then remove it from the Tailscale admin console and T3 Code, delete its GitHub token and its Cloudflare key, and sign it out of Claude, Codex, Antigravity and opencode.

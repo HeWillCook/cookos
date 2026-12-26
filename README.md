@@ -25,14 +25,24 @@ cook doctor
 
 Your shell must include `$HOME/.local/bin` in PATH. The link points at this checkout, so edits take effect immediately. Moving the folder breaks the link. Inspect it with `ls -l ~/.local/bin/cook`. To uninstall, confirm the target and run `unlink ~/.local/bin/cook`. The checkout stays intact.
 
+## Updating
+
+`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
+
+- It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
+- A machine that is off is skipped.
+- A setting that differs from CookOS is named, never replaced.
+- The Grill updates itself: run `cook update` there. It restarts CookOS if it was running.
+- It does not touch Pantry's own copy of [pantry-offsite.sh](remote/pantry-offsite.sh), t3os itself, or any other software.
+
 ## Which machine does what?
 
 | Name | Role | State |
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
 | The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Active |
-| t3os | Agent VM on trial, may replace Stove (12 GB, 150 GB) | Trial, see [remote/t3os.md](remote/t3os.md) |
+| Oven | Main agent VM, running t3os, for projects (16 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
+| Stove | Headless Ubuntu 24.04 LTS VM for school, Docker and other hands-on work (4 GB, 200 GB) | Active |
 | Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
 | Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
@@ -43,9 +53,9 @@ These names describe roles. We have not renamed any computer. Brain stays indepe
 
 ## Working on Stove
 
-`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one folder in its `~/Developer`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
+`cook dev` opens Stove's project picker over SSH, and `cook dev <folder>` goes straight to one project, course or class repo there, such as `cook dev xv6`. It looks in `~/Developer`, `~/School/<term>/<course>` and that course's `code/`. The tmux session stays on Stove when the Mac sleeps or changes networks. Keep usernames, addresses and identity files in local SSH configuration. Give host administration a separate login. A development checkout should never require a host admin key.
 
-Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. Updating a checkout is an explicit operation on each machine.
+Keep shared scripts and reviewed templates here. Leave credentials, live dotfiles, private notes, backups and application source in their own locations. The ignore file only catches some mistakes. Review staged changes before pushing. GitHub stores committed versions. `cook update` brings every machine's checkout up to date. See [Updating](#updating).
 
 ## The Counter workspaces
 
@@ -104,7 +114,7 @@ The window has a page for each part. At the top is one line about everything, wi
 
 | Page | Shows |
 | --- | --- |
-| Agents | When each thread ran in the last 24 hours, and the hours worked and tokens used on each of the last 14 days, by whose model it was (two agents at once count twice). Under that, every thread on this Mac, Stove and t3os, also stopped, interrupted, queued and archived ones, with a search and a filter by machine. Each has two lines: how long, then its question, what it waits on, its place in its plan or what it said last, with its machine, model and how full its context is. Beside the list is the one you pick: what you asked, its newest action, its whole last message, what it left for you and the jobs it sent. An agent whose turn ended while it still waits on a background task, a helper or a pull request's checks says Waiting, and what for, as in T3 Code. After three minutes without any step it says how long it has been quiet, in yellow after 15. T3 Code cannot be told to open one thread, so there is a button to copy its title |
+| Agents | When each thread ran in the last 24 hours, and the hours worked and tokens used on each of the last 14 days, by whose model it was (two agents at once count twice). Under that, every thread on this Mac, Stove and Oven, also stopped, interrupted, queued and archived ones, with a search and a filter by machine. Each has two lines: how long, then its question, what it waits on, its place in its plan or what it said last, with its machine, model and how full its context is. Beside the list is the one you pick: what you asked, its newest action, its whole last message, what it left for you and the jobs it sent. An agent whose turn ended while it still waits on a background task, a helper or a pull request's checks says Waiting, and what for, as in T3 Code. After three minutes without any step it says how long it has been quiet, in yellow after 15. T3 Code cannot be told to open one thread, so there is a button to copy its title |
 | Pulls | Your pull requests that wait on you, the other open ones and the last ones merged. Beside them is the one you pick, read from GitHub: its description, checks, reviews and comments, commits and the diff of every file. Lock files and very long diffs start folded. **Merge** is at the top, and on the "Needs you" list. It approves the pull request if it waits for that and merges it, in one click. It merges only the commit whose diff is shown, so when new commits arrive the button waits until they have been read |
 | Grill | Whether it takes a job now, by the same checks as `cook grill run`, with GPU, heat and power for up to two hours, what is on its GPU, and video memory, memory, disk and CPU as bars. Below, the last 40 finished jobs: what each made, in yellow when it was replaced or deleted since, who sent it, when and how long it took |
 | Kitchen | One thin plate until it is set up. After that, each Proxmox VM with the last good backup of just that VM, how full the disk inside it is and Pantry's off-site copy, then the last 24 hours of CPU, memory and network from Proxmox's own history. The health and wear of each drive, how full each storage is, when each backup job runs next and how much it keeps, and what Proxmox did lately. Above all that, how far each `cook store` has got and how it ended |
@@ -126,11 +136,11 @@ While a job runs, its progress is in the menu bar (Command-drag it to the right 
 
 The tailnet needs no setting up: it all comes from the `tailscale` command on this Mac, which only looks. It adds to "Needs you" when a server drops off for more than three minutes, a sign-in ends within 30 days, something is opened to the internet with Funnel, a device appears that was not there at the first look, or Tailscale here is off or reports a problem. A server is a Linux machine with no tag that `cook wake` does not list as sometimes on, so a sleeping Grill, a phone or a trial VM stays quiet. Dismiss a new device once you know it. The first look is kept in `~/.local/state/cookos/tailnet.json`.
 
-Stove's and t3os's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on them, and each is asked by itself. A machine that does not answer is named above the agents. The Grill's threads are left out, because its `cook` account cannot read your files.
+Stove's and Oven's agents are read over SSH: [bin/cook-threads](bin/cook-threads) is piped to `python3` there, so nothing is installed or written on them, and each is asked by itself. A machine that does not answer is named above the agents. The Grill's threads are left out, because its `cook` account cannot read your files.
 
 To connect the Kitchen, run `cook pass kitchen` once Proxmox is up. It prints the commands that make a read-only token, checks the certificate with you, and keeps the token in Keychain. `cook pass kitchen --forget` undoes that.
 
-[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. `cook pass pr <url>` prints one pull request with its diff, checks and comments. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-stove.json` and `left-t3os.json` for the other machines), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
+[bin/cook-pass](bin/cook-pass) collects everything and `cook pass --json` prints it. `cook pass pr <url>` prints one pull request with its diff, checks and comments. The app is in [counter/pass](counter/pass). The metal, chips and screws are Blender renders from [these scenes](counter/pass/art/src), cut up by [cut.py](counter/pass/art/cut.py). The font is [Archivo](counter/pass/fonts/OFL.txt). Where the logos and icons come from is in [marks](counter/pass/marks/README.md). It reads the agents from T3 Code's own database, which can change without notice. If it does, that list says so and the rest keeps working. Job records and logs are in `~/.local/state/cookos/jobs`, the newest 40 and all from the last two hours, what agents left for you is in `left.json` (`left-stove.json` and `left-oven.json` for the other machines), and the readings behind the graphs, the AI limits' too, are in `history` beside it.
 
 ## The Grill
 
@@ -189,13 +199,13 @@ An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 
 
 ## Project sessions
 
-Run `cook project` in Ghostty to search the folders directly under `~/Developer` and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
+Run `cook project` in Ghostty to search the folders directly under `~/Developer`, your courses and class repos in `~/School`, and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
 
 For a folder elsewhere, run `cook project .` at its root or pass its path. A new project starts with one shell. The status line shows the host and session name. Returning resumes the same windows and processes. Session identity follows the directory, so two checkouts named alike get separate sessions. Closing the last shell ends a session. Detaching leaves it running until it exits or the host restarts.
 
 ### When Stove is available
 
-Keep coursework and native Mac work on The Counter. For remote work, open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
+Keep native Mac work on The Counter. For schoolwork and containers the Mac should not hold, use Stove: open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
 
 ## Terminal navigation
 

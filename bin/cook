@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook wake [name]  Wake a machine that is only sometimes on' '  cook dev [project]  Open a project session on Stove' '  cook grill [run <command>]  Run GPU work on the Grill' '  cook pass [--json]  Open The Pass, every job and machine in one window' '  cook setup [--check]  Link or verify CookOS configs here' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook voice [last|folder]  Toggle voice note recording, print last path, or open folder' '  cook new-post "Title"  Create a new hewillcook.com essay and open it in Obsidian' '  cook publish [--dry-run|--commit]  Build and deploy hewillcook.com' '  cook site [up <folder> <address>]  Put a small site online, or list them' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook counter [--json]  Show what is out here and what is saved elsewhere' '  cook find [words]  Search Pantry and bring something here' '  cook get <path>  Bring one Pantry path here' '  cook store <path>  Put something away in Pantry' '  cook pantry [folder]  Show Pantry, or set where it is' '  cook backup [on|off|status]  Copy this Mac to Pantry, now or daily' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
+    printf '%s\n' 'CookOS' '' '  cook doctor    Check this machine without changing it' '  cook status [--json]  Show The Pass (host, disk, Tailscale, tmux)' '  cook wake [name]  Wake a machine that is only sometimes on' '  cook dev [project]  Open a project session on Stove' '  cook grill [run <command>]  Run GPU work on the Grill' '  cook pass [--json]  Open The Pass, every job and machine in one window' '  cook setup [--check]  Link or verify CookOS configs here' '  cook update [--here]  Bring CookOS up to date on every machine' '  cook workspaces  Open the Counter workspace setup' '  cook grid [--auto|--all|ws]  Arrange >2 tiled windows into a 2x2 grid' '  cook bar         Start the optional workspace indicator' '  cook voice [last|folder]  Toggle voice note recording, print last path, or open folder' '  cook new-post "Title"  Create a new hewillcook.com essay and open it in Obsidian' '  cook publish [--dry-run|--commit]  Build and deploy hewillcook.com' '  cook site [up <folder> <address>]  Put a small site online, or list them' '  cook project [folder]  Pick or resume a project here' '  cook storage [folder]  Explore disk usage on this machine' '  cook counter [--json]  Show what is out here and what is saved elsewhere' '  cook find [words]  Search Pantry and bring something here' '  cook get <path>  Bring one Pantry path here' '  cook store <path>  Put something away in Pantry' '  cook pantry [folder]  Show Pantry, or set where it is' '  cook backup [on|off|status]  Copy this Mac to Pantry, now or daily' '  cook clipboard   Copy or paste Mac files and images' '  cook intro      Replay the CookOS welcome' '  cook keys        Show everyday keyboard shortcuts' '  cook help      Show this guide'
 }
 
 keys() {
@@ -155,6 +155,11 @@ if [ "${1:-}" = setup ]; then
     exec "$(dirname "$(realpath "$0")")/cook-setup" "$@"
 fi
 
+if [ "${1:-}" = update ]; then
+    shift
+    exec "$(dirname "$(realpath "$0")")/cook-update" "$@"
+fi
+
 if [ "${1:-}" = status ]; then
     shift
     exec "$(dirname "$(realpath "$0")")/cook-status" "$@"
@@ -166,12 +171,16 @@ if [ "${1:-}" = wake ]; then
 fi
 
 if [ "${1:-}" = dev ] && [ "$#" -le 2 ]; then
-    # Stove's project picker, or one folder in its ~/Developer. The session stays on Stove when this Mac leaves.
+    # Stove's project picker, or one project, course or class repo by name. The session stays on Stove when this Mac leaves.
     case "${2:-}" in
-        *[!A-Za-z0-9._-]*) echo 'Usage: cook dev [folder in ~/Developer on Stove]' >&2; exit 2 ;;
+        *[!A-Za-z0-9._-]*) echo 'Usage: cook dev [project, course or class repo on Stove]' >&2; exit 2 ;;
     esac
     run='cook project'
-    [ -z "${2:-}" ] || run="cook project \"\$HOME/Developer/$2\""
+    # This goes inside single quotes below, so it cannot hold any.
+    [ -z "${2:-}" ] || run="for dir in \"\$HOME/Developer/$2\" \"\$HOME\"/School/*/\"$2\" \"\$HOME\"/School/*/*/code/\"$2\"; do
+        [ ! -d \"\$dir\" ] || exec cook project \"\$dir\"
+    done
+    echo \"No $2 on Stove, in ~/Developer or ~/School. Clone it there first.\" >&2; exit 1"
     # Ubuntu does not know every terminal, Ghostty among them, and tmux will not start in one it does not know.
     exec ssh -t stove "infocmp \"\$TERM\" >/dev/null 2>&1 || export TERM=xterm-256color; exec bash -lc '$run'"
 fi

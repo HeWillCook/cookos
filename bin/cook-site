@@ -11,6 +11,7 @@ from pathlib import Path
 
 CF = ['npx', '--yes', 'cf@1.2.0']
 PREFIX = 'site-'
+KEY = Path.home() / '.config/cookos/cloudflare.env'       # A limited key, for a machine that is not signed in. See remote/t3os.md.
 PRIVATE = ('.git', 'node_modules', '.env*', '.dev.vars', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', '*.ged', '*.gedcom')
 USAGE = """Usage: cook site [--json]                            List the sites that are up
        cook site up <folder> <address> [--spa] [--dry-run]
@@ -28,14 +29,24 @@ class Stop(Exception):
     pass
 
 
+def key():
+    """The saved key, for cf alone. Other programs here never see it in their environment."""
+    if not KEY.exists():
+        return {}
+    if KEY.stat().st_mode & 0o077:
+        raise Stop(f'Other accounts here can read the Cloudflare key. Run: chmod 600 {KEY}')
+    return dict(line.split('=', 1) for line in KEY.read_text().split() if '=' in line)
+
+
 def cf(*args, cwd=None):
     """Run cf and return what it printed. Its own messages and errors go straight to the terminal."""
     try:
-        done = subprocess.run([*CF, *args], cwd=cwd, stdout=subprocess.PIPE, text=True)
+        done = subprocess.run([*CF, *args], cwd=cwd, env={**key(), **os.environ}, stdout=subprocess.PIPE, text=True)
     except FileNotFoundError:
         raise Stop('This needs Node.js, for npx.')
     if done.returncode:
-        raise Stop('Cloudflare said no, see above. If this machine is not signed in, sign in once with: npx cf auth login')
+        raise Stop('Cloudflare said no, see above. ' + (f'The key in {KEY} may be expired or not allowed to do this.' if KEY.exists()
+                   else 'If this machine is not signed in, sign in once with: npx cf auth login'))
     return done.stdout
 
 

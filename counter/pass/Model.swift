@@ -110,6 +110,8 @@ struct Kitchen: Decodable {
         let memory: [Double]
         var backup, allowed: Double?
         var offsite: Offsite?
+        /// Off on purpose: it does not start with the Kitchen.
+        var parked: Bool?
         /// The filesystems inside it, largest first. Only a running VM with its guest agent has any.
         var volumes: [Volume]?
         /// Older than its job's schedule allows, or two days when no job names it. When Proxmox lists none at all, nobody knows.
@@ -472,7 +474,7 @@ final class PassModel: ObservableObject {
     /// What the list of all agents is searched for, and the one machine it shows, if not all. "" is this Mac.
     @Published var find = ""
     @Published var host: String?
-    static let machines = ["stove", "t3os"]
+    static let machines = ["stove", "oven"]
     @Published var past: [String: [Reading]] = [:]
     /// Failed jobs the user has dismissed.
     @Published var seen = UserDefaults.standard.stringArray(forKey: "seen") ?? []
@@ -572,7 +574,7 @@ final class PassModel: ObservableObject {
         if let (place, every) = only[part] { return visible && page == place ? every : nil }
         if asked[part] == nil { return 0 }                  // Everything once, so a window that opens later has something to show.
         guard visible else {                                // The graphs go on while there is something to graph.
-            return ["counter": 120, "tailnet": 300, "agents": 60, "stove": 120, "t3os": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
+            return ["counter": 120, "tailnet": 300, "agents": 60, "stove": 120, "oven": 120, "sous": 900][part] ?? (part == "grill" && !running.isEmpty ? 30 : nil)
         }
         switch part {
         case "grill":
@@ -580,7 +582,7 @@ final class PassModel: ObservableObject {
             return gaming ? 60 : 5                          // Leave a game alone.
         case "kitchen": return kitchen?.state == "on" ? 10 : 30
         case "agents": return 4
-        case "stove", "t3os": return 15                     // Each look is an SSH connection.
+        case "stove", "oven": return 15                     // Each look is an SSH connection.
         case "record", "trends": return 60
         case "tailnet": return 30
         case "unsaved": return 600                          // Looks through every project, so not often.
@@ -660,7 +662,7 @@ final class PassModel: ObservableObject {
             let next = try decoder.decode(Review.self, from: data)
             reviews[next.url] = next
             reading = next.url
-        case "stove", "t3os":
+        case "stove", "oven":
             var next = try decoder.decode(Elsewhere.self, from: data)
             if next.state != "on", let old = away[part] { (next.agents, next.every, next.runs, next.hours) = (old.agents, old.every, old.runs, old.hours) }
             away[part] = next
@@ -818,7 +820,7 @@ final class PassModel: ObservableObject {
     // MARK: How things are
 
     /// Seconds after which an answer is too old to go by. Each is a few times longer than The Pass waits between two looks.
-    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "t3os": 400,
+    private static let lasts = ["jobs": 30.0, "moves": 150, "grill": 100, "kitchen": 90, "counter": 150, "tailnet": 450, "agents": 90, "stove": 400, "oven": 400,
                                 "record": 1500, "trends": 400, "sous": 1000, "unsaved": 1500]
 
     /// How old an answer is, once it is too old or a newer one could not be had.
@@ -852,7 +854,7 @@ final class PassModel: ObservableObject {
     }
 
     static let parts = ["jobs": "Jobs", "moves": "Moves to Pantry", "grill": "The Grill", "kitchen": "The Kitchen", "counter": "This Mac", "tailnet": "Tailscale", "agents": "T3 Code", "sous": "AI limits and pull requests",
-                        "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "t3os": "t3os's threads",
+                        "record": "Agent history", "trends": "The Kitchen's past", "stove": "Stove's threads", "oven": "Oven's threads",
                         "unsaved": "Unsaved work", "history": "The graphs' past", "processes": "What runs on this Mac", "space": "What fills the disk", "usage": "A month of AI use"]
 
     /// Everything that has no answer it can go by, so nobody takes silence for good news. The Grill may sleep, but it may not be silent.
@@ -956,7 +958,7 @@ final class PassModel: ObservableObject {
             for node in kitchen.nodes ?? [] where !node.on {
                 out.append(Matter(id: "node \(node.name)", title: "The Kitchen's host is offline", note: "Proxmox lists \(node.name) as offline", rank: .failure, go: go, short: "Host offline"))
             }
-            for guest in kitchen.guests ?? [] where guest.state != "running" {
+            for guest in kitchen.guests ?? [] where guest.state != "running" && guest.parked != true {
                 out.append(Matter(id: "guest \(guest.id)", title: "\(Say.machine(guest.name)) is \(guest.state)", note: "A machine on the Kitchen", rank: .failure, go: go, short: "\(Say.machine(guest.name)) is \(guest.state)"))
             }
             for task in kitchen.tasks ?? [] where task.state == "failed" {
@@ -1173,7 +1175,7 @@ enum Say {
     }
 
     /// The machines of CookOS are names, so they start with a capital. Anything else keeps the name it has.
-    static func machine(_ name: String) -> String { ["grill", "kitchen", "stove", "pantry"].contains(name.lowercased()) ? name.capitalized : name }
+    static func machine(_ name: String) -> String { ["grill", "kitchen", "stove", "oven", "pantry"].contains(name.lowercased()) ? name.capitalized : name }
 
     /// A date that may be far off: "Apr 30, 2027".
     static func day(_ seconds: Double) -> String { Date(timeIntervalSince1970: seconds).formatted(.dateTime.month(.abbreviated).day().year()) }

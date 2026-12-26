@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Bring CookOS up to date here and on the machines at home.
+
+Each checkout only moves forward along main. One that is on another branch, or has
+changes in the way, is left as it is and named at the end. The Grill updates itself:
+its SSH account cannot see the user's checkout.
+"""
+import subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MACHINES = ('stove', 'oven', 'pantry')         # Names in ~/.ssh/config.d. Any of them may be off.
+USAGE = """Usage: cook update [--here]
+
+Pull CookOS on this machine, link new settings, and rebuild The Pass and the
+Workspace Bar if they changed. Then pull it on Stove, oven and Pantry.
+
+  --here   Only this machine
+
+On the Grill, run cook update there."""
+
+# Run by sh on the other machine. The last line it prints is the answer.
+THERE = r"""
+for d in "$HOME/Developer/cookos" "$HOME/Code/cookos" ''; do [ -e "$d/.git" ] && break; done
+[ -n "$d" ] || { echo 'none'; exit 0; }
+cd "$d" || exit 1
+branch=$(git branch --show-current)
+[ "$branch" = main ] || { echo "branch ${branch:-without a name}"; exit 0; }
+was=$(git rev-parse HEAD)
+export GIT_TERMINAL_PROMPT=0
+git pull -q --ff-only >&2 </dev/null || exit 1
+[ "$was" = "$(git rev-parse HEAD)" ] && echo same || echo "new $(git rev-list --count "$was..HEAD")"
+"""
+
+
+class Stop(Exception):
+    pass
+
+
+def git(*args):
+    return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True)
+
+
+def pull():
+    """Update this checkout. Returns the titles of what came in, newest first, and how many commits."""
+    branch = git('branch', '--show-current').stdout.strip()
+    if branch != 'main':
+        raise Stop(f'{ROOT} is on {branch or "no branch"}, not main. Nothing was changed. To go back: git -C {ROOT} switch main')
+    was = git('rev-parse', 'HEAD').stdout.strip()
+    said = git('pull', '--ff-only')
+    if said.returncode:
+        raise Stop(f'{said.stderr.strip()}\nCould not update {ROOT}. Nothing was changed.')
+    new = f'{was}..HEAD'
+    log = git('log', '--first-parent', '--format=%s%x1f%b%x1e', new).stdout
+    return titles(log), int(git('rev-list', '--count', new).stdout)
+
+
+def titles(log):
+    """A merged pull request has its title in the body, under a subject that only names the branch."""
+    commits = [commit.strip().partition('\x1f') for commit in log.split('\x1e') if commit.strip()]
+    return [body.strip().splitlines()[0] if title.startswith('Merge pull request') and body.strip() else title for title, _, body in commits]
+
+
+def commits(count):
+    return f'updated, {count} new commit{"" if count == 1 else "s"}' if count else 'already up to date'
+
+
+def link():
+    """Link settings that are new. One that differs may be on purpose, so only name it."""
+    said = subprocess.run([str(ROOT / 'bin/cook-setup'), '--check'], capture_output=True, text=True).stdout
+    states = [line.split()[0] for line in said.splitlines() if line.startswith('  ')]
+    if {'drift', 'copy'} & set(states):
+        return 'Some settings here differ from CookOS. See: cook setup --check'
+    if 'missing' in states:
+        if subprocess.run([str(ROOT / 'bin/cook-setup')], capture_output=True).returncode:
+            return 'New settings could not be linked. See: cook setup'
+        return 'Linked new settings. Open a new shell to use them.'
+
+
+def apps():
+    """The Mac apps. Each one rebuilds only when its source changed."""
+    failed = []
+    if subprocess.run([str(ROOT / 'bin/cook-pass'), 'build']).returncode:
+        failed.append('The Pass')
+    if not subprocess.run(['pgrep', '-x', 'WorkspaceBar'], capture_output=True).returncode:
+        if subprocess.run([str(ROOT / 'bin/cook'), 'bar'], stdout=subprocess.DEVNULL).returncode:
+            failed.append('the Workspace Bar')
+    return failed
+
+
+def there(name):
+    """(what to say, whether it went wrong)"""
+    try:
+        said = subprocess.run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', name, 'sh -s'],
+                              input=THERE, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return 'took too long, so it may not be updated', True
+    why = (said.stderr.strip().splitlines() or [''])[-1]
+    if said.returncode == 255:
+        return f'skipped, no answer ({why or "SSH failed"})', False
+    word, _, rest = (said.stdout.strip().splitlines() or [''])[-1].partition(' ')
+    if said.returncode or word not in ('none', 'branch', 'same', 'new'):
+        return f'not updated: {why or "no reason given"}', True
+    if word == 'new':
+        return commits(int(rest)), False
+    return {'none': 'no CookOS checkout there', 'same': commits(0), 'branch': f'left alone, it is on the branch {rest}'}[word], False
+
+
+def main(args):
+    if args in (['-h'], ['--help']):
+        print(USAGE)
+        return 0
+    if args not in ([], ['--here']):
+        print(USAGE, file=sys.stderr)
+        return 2
+    wrong = False
+    try:
+        new, count = pull()
+        print(f'  {"here":<8} {commits(count)}')
+        for title in new[:8]:
+            print(f'           - {title}')
+        if len(new) > 8:
+            print(f'           and {len(new) - 8} more')
+        note = link()
+        if note:
+            print(f'           {note}')
+        if sys.platform == 'darwin':
+            failed = apps()
+            if failed:
+                wrong = True
+                print(f'           Did not build: {" and ".join(failed)}. The old version is still there.')
+    except Stop as error:
+        wrong = True
+        print(error, file=sys.stderr)
+    if not args:
+        with ThreadPoolExecutor() as pool:
+            for name, (said, bad) in zip(MACHINES, pool.map(there, MACHINES)):
+                print(f'  {name:<8} {said}')
+                wrong |= bad
+        print('  grill    run cook update there')
+    return int(wrong)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
