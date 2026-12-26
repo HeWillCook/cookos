@@ -78,7 +78,9 @@ check_tool() {
 doctor() {
     missing=0
     printf 'CookOS  /  Local check  /  %s %s\n\n' "$(uname -s)" "$(uname -m)"
-    for tool in git ssh tmux tailscale t3; do
+    tools="git ssh tmux tailscale"
+    [ "$(hostname -s)" = stove ] || tools="$tools t3"    # T3 Code does not run there.
+    for tool in $tools; do
         check_tool "$tool"
     done
     printf '\nChecks command availability only. No server connection attempted.\n'

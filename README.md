@@ -4,7 +4,7 @@ Will Cook’s personal computing setup. Start on one Mac, add remote machines as
 
 ## First five minutes
 
-Run `./bin/cook doctor` from this checkout. It prints the paths to Git, SSH, tmux, Tailscale and T3. These are the tools we expect on the Mac. Only a POSIX shell and standard system utilities are needed to run the check.
+Run `./bin/cook doctor` from this checkout. It prints the paths to Git, SSH, tmux, Tailscale and T3. These are the tools we expect on the Mac. On Stove, which does not run T3 Code, it skips T3. Only a POSIX shell and standard system utilities are needed to run the check.
 
 Open [bin/cook](bin/cook) alongside the output. Read from the bottom up.
 

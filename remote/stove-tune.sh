@@ -138,9 +138,9 @@ if [ "$mode" = apply ] && command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 
-# 3. Early OOM killer so a runaway build/agent never freezes SSH or T3
+# 3. Early OOM killer so a runaway build/agent never freezes SSH
 earlyoom_content='# CookOS Stove: kill runaway builds/agents before the kernel locks up SSH
-EARLYOOM_ARGS="-r 3600 -m 5 -s 10 --avoid '\''(systemd|sshd|tailscaled|t3|tmux|dockerd|containerd)'\''"'
+EARLYOOM_ARGS="-r 3600 -m 5 -s 10 --avoid '\''(systemd|sshd|tailscaled|tmux|dockerd|containerd)'\''"'
 
 write_managed "/etc/default/earlyoom" "earlyoom config" "$earlyoom_content"
 ensure_service "earlyoom.service" "earlyoom service"
@@ -186,7 +186,7 @@ else
     printf '  skip     %-24s (docker not installed yet)\n' "docker log limits"
 fi
 
-# 7. Systemd user linger so t3 service starts on boot and survives SSH logout
+# 7. Systemd user linger so user services start on boot and survive SSH logout
 if [ -n "$target_user" ] && [ "$target_user" != root ] && command -v loginctl >/dev/null 2>&1; then
     linger_state=$(loginctl show-user "$target_user" -p Linger --value 2>/dev/null || echo "no")
     if [ "$linger_state" = yes ]; then

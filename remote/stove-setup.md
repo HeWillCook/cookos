@@ -160,7 +160,7 @@ sudo ./remote/stove-tune.sh --check
 What [stove-tune.sh](stove-tune.sh) configures:
 - **File watchers & sockets** (`/etc/sysctl.d/99-cookos-stove.conf`): `fs.inotify.max_user_watches=524288`, `max_user_instances=8192`, `vm.page-cluster=0`, `net.core.somaxconn=1024`.
 - **Compressed RAM swap (`zram`)**: half of RAM with `zstd` (`priority 100`) to absorb build/agent spikes without NVMe thrashing.
-- **Anti-freeze OOM guard (`earlyoom`)**: kills runaway builds/agents at `<5%` RAM / `<10%` swap while protecting `systemd`, `sshd`, `tailscaled`, `t3`, `tmux`, and Docker.
+- **Anti-freeze OOM guard (`earlyoom`)**: kills runaway builds/agents at `<5%` RAM / `<10%` swap while protecting `systemd`, `sshd`, `tailscaled`, `tmux`, and Docker.
 - **Proxmox & SSD hygiene**: enables `qemu-guest-agent` and weekly `fstrim.timer`.
 - **No surprise overnight reboots**: keeps security patches on while disabling `Unattended-Upgrade::Automatic-Reboot`.
 - **Systemd linger & Bash check**: enables `loginctl enable-linger` for your user and verifies your login shell is `/bin/bash`. (If you personally want `zsh` when SSHing into `tmux`, add `set -g default-command /usr/bin/zsh` to `~/.tmux.conf` instead of running `chsh`.)
