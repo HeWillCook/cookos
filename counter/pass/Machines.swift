@@ -199,7 +199,7 @@ struct GrillPlate: View {
 // MARK: The Kitchen
 
 /// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md, and t3os is a trial in its own VM.
-let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)), (name: "oven", job: "Sites and apps", sign: Sign(symbol: "globe", color: Brand.frost)),
+let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)),
                        (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet)), (name: "t3os", job: "Agent trial VM", sign: Sign(symbol: "flask.fill", color: Brand.steel))]
 
 struct KitchenPlate: View {
@@ -220,7 +220,7 @@ struct KitchenPlate: View {
                 Key(sign: Place.kitchen.sign, size: 26)
                 Text("Kitchen").font(Face.name).foregroundStyle(down ? Ink.ink : Ink.soft)
                 Text(down ? "It is not answering, and it should always be on. \(kitchen?.note ?? "")"
-                          : kitchen == nil ? "Checking" : width < 620 ? "Not set up yet" : "Not set up yet. Stove, Oven and Pantry get their own plates once it is connected.")
+                          : kitchen == nil ? "Checking" : width < 620 ? "Not set up yet" : "Not set up yet. Stove and Pantry get their own plates once it is connected.")
                     .font(Face.text).foregroundStyle(down ? Ink.fail : Ink.soft).lineLimit(2)
                 Spacer(minLength: 0)
                 if kitchen?.state == "unset" {

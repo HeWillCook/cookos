@@ -2,7 +2,7 @@
 
 Short operating manual for AI coding agents (**Sous**) working in Will Cook's CookOS environment. Keep this accurate as machines come online.
 
-Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives. When bringing up or troubleshooting **The Kitchen**, **Stove**, **Pantry**, **Freezer**, or **Oven**, follow [remote/stove-setup.md](../remote/stove-setup.md) and [remote/stove-tune.sh](../remote/stove-tune.sh).
+Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving files. It decides where everything lives. When bringing up or troubleshooting **The Kitchen**, **Stove**, **Pantry**, or **Freezer**, follow [remote/stove-setup.md](../remote/stove-setup.md) and [remote/stove-tune.sh](../remote/stove-tune.sh).
 
 ## Machine map
 
@@ -11,7 +11,6 @@ Read [HOUSE-RULES.md](../HOUSE-RULES.md) before creating, moving or archiving fi
 | **The Counter** | MacBook Air (daily UI) | macOS arm64 | T3 Code, Zen, Ghostty, native Mac apps (Prentis), offline coursework |
 | **The Kitchen** | Beelink Proxmox VE host | Linux x86_64 | Hypervisor only. Separate admin key (`cook_kitchen_ed25519`). Agents do **not** administer Proxmox directly. |
 | **Stove** | Ubuntu LTS dev VM | Linux x86_64 | Docker containers, Linux/x86_64 class builds (e.g., xv6, C/C++, databases), heavy agent worktrees, overnight runs |
-| **Oven** | Public hosting guest | Linux x86_64 | Deployed web apps and services |
 | **Pantry** | Private storage | Linux x86_64 | Archives, large media, private services, and the always-on Syncthing hub for `~/School` |
 | **Freezer** | Backups | Proxmox / off-box | Backups of Pantry and the VMs on a separate 1 TB SSD, plus an encrypted off-site copy |
 | **The Grill** | Gaming PC with the same desktop as The Counter, only sometimes on | Windows 11 x86_64, NVIDIA RTX 3060 (12 GB) | T3 Code, Zen, Windows Terminal, games, GPU experiments and Windows testing. Code lives in `~/projects`. Run `cook` from PowerShell 7. Nothing here may hook, inject into or automate a game. Never the only copy of anything, and nothing may depend on it being on |
@@ -40,6 +39,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
+- `cook site up <folder> <address>` — put a site online. See [Putting a site online](#putting-a-site-online). `cook site --json` lists what is up
 - `cook voice last` — print the absolute path of the most recent recorded voice note in `~/Documents/Voice2File`
 
 ## Hygiene and safety rules
@@ -52,6 +52,21 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 6. **Never commit secrets or machine-specific addresses.** No API keys, SSH private keys, Tailscale IPs, or personal usernames inside `HeWillCook/cookos`.
 7. **Preserve least privilege.** Day-to-day dev uses `cook_stove_ed25519`. Never copy or request `cook_kitchen_ed25519` onto Stove.
 8. **Keep school and Prentis safe.** Never delete coursework files, Prentis work, or unmerged branches without explicit confirmation.
+
+## Putting a site online
+
+When the user asks for a site at an address, that is permission to publish that folder there. No repo, server or DNS work is needed.
+
+1. Build the site if it has a build step. The folder to publish is the one with the finished `index.html`.
+2. Run `cook site up <folder> <address>`, such as `cook site up dist party.hewillcook.com`. Add `--spa` if the app does its own routing. Run the same command again to update it.
+3. Open the address and look at it, then give the user the link. A new address can take a few minutes.
+
+- **No address given?** Use a short name under `hewillcook.com`, and say which one you picked.
+- **It says the address is in use:** pick another one or ask. Never remove a DNS record or a Worker to make room.
+- **Everything in the folder becomes public.** Never publish personal details about the user or their family unless they are encrypted, as the `family-tree` repo does. There is no password option for other sites.
+- **It only does plain files.** If the site needs to save data or run code, say so before building it.
+- **t3os is not signed in to Cloudflare, on purpose.** There, or on any machine where the command says so, finish and check the site, push it, and give the user the exact command to run on The Counter. Do not sign in or ask for a token.
+- Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this.
 
 ## Naming jobs
 

@@ -2,7 +2,7 @@
 
 Where everything lives in CookOS, and why. People and agents both follow this.
 
-**Status:** agreed in December 2026. Projects live in `~/Developer` now. Stove, Pantry, Oven and Freezer are not running yet, Brain is still in `~/Documents`, and finished work waits in `~/Documents/To Pantry`. Nothing here is permission to move or delete files.
+**Status:** agreed in December 2026. Projects live in `~/Developer` now. Brain is still in `~/Documents`, and finished work waits in `~/Documents/To Pantry`. Nothing here is permission to move or delete files.
 
 ## The idea
 
@@ -69,9 +69,6 @@ Pantry                                everything finished
 ├── Backups/Counter/
 └── Services/<service>/
 
-Oven                                  public, nothing personal
-└── /srv/<site>/
-
 Freezer                               copies of Pantry and the VMs
 ```
 
@@ -113,20 +110,33 @@ Church, clubs and jobs follow the same rules: papers in Documents, large media i
 
 ## The machines
 
-The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate 1 TB SSD for backups. Follow [remote/stove-setup.md](remote/stove-setup.md) to bring up The Kitchen, Stove, Pantry, Freezer, and Oven.
+The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate 1 TB SSD for backups. Follow [remote/stove-setup.md](remote/stove-setup.md) to bring up The Kitchen, Stove, Pantry and Freezer.
 
-| Machine | Job | Memory | Starting disk | If it dies |
-| --- | --- | --- | --- | --- |
-| **Stove** | Extends the Mac: builds, agents, long runs | 16 GB | 200 GB | Rebuild it, then clone again |
-| **Pantry** | Files, archives and private services | 4 GB | 300 GB | Restore from Freezer or off-site |
-| **Oven** | Public sites and apps | 4 GB | 40 GB | Redeploy from GitHub |
+| Machine | Job | Memory | Virtual cores | Disk | If it dies |
+| --- | --- | --- | --- | --- | --- |
+| **Stove** | Extends the Mac: builds, agents, long runs | 8 GB | 4 | 200 GB | Rebuild it, then clone again |
+| **t3os** | The same job, on trial. See [remote/t3os.md](remote/t3os.md) | 12 GB | 12 | 150 GB | Rebuild it, then clone again |
+| **Pantry** | Files, archives and private services | 4 GB | 2 | 300 GB | Restore from Freezer or off-site |
 
-That leaves about 8 GB of memory and over 350 GB of disk for Proxmox, snapshots and throwaway VMs. Start small, because growing a virtual disk is easy and shrinking one isn't.
+**After the trial, only one of Stove and t3os stays on.** They do the same job, so the winner gets 20 GB and the other is shut down. Pantry stays at 4 GB.
+
+- **Memory** is reserved for a VM while it runs. The built-in graphics hold back 4 GB until the [BIOS setting](remote/stove-setup.md#later--give-the-kitchen-its-graphics-memory-back) is lowered, so about 28 GB can be used now. Leave 2 to 3 GB for Proxmox.
+- **Cores** are shared. t3os was made with 8 and still needs raising to 12. The chip has 8 cores and 16 threads, and an idle VM leaves its share to the others. Pantry gets twice the usual priority (`qm set <vmid> --cpuunits 200`), so agents cannot slow down files and backups.
+- **Disks** start small, because growing a virtual disk is easy and shrinking one isn't.
 
 - **Stove** uses the same `~/Developer` and `~/School` paths as the Mac.
 - **Pantry** is the always-on Syncthing hub.
-- **Oven** gets code only from GitHub. It cannot reach the Mac, Stove, Pantry or Proxmox, and it holds no personal files.
+- **Public sites** run on Cloudflare, not at home. `cook site up <folder> <address>` puts one online. See [Public sites](#public-sites).
 - **Risky labs** get a throwaway VM with no access to the others.
+
+## Public sites
+
+Nothing at home is open to the internet. Cloudflare serves every public site, so there is no server to patch and a power cut here takes nothing down.
+
+- **Plain sites** (HTML, or the output folder of a build) go up with `cook site up <folder> <address>`. The address can be any name under a domain in the Cloudflare account.
+- **hewillcook.com** has its own setup and goes up with `cook publish`.
+- **Everything in the folder becomes public.** Personal data goes up only if it is encrypted first, as the family tree is.
+- **Something that must run all the time,** such as a bot or a game server, does not fit there. If one is ever worth hosting at home, give it a new 1 GB VM that cannot reach the other machines.
 
 ## Crossing between machines
 
@@ -155,9 +165,9 @@ Syncing is not backup: a deletion syncs too.
 | 3 | **Off-site**, encrypted | Theft, fire, or losing the whole box |
 
 - **The Counter to Pantry, daily:** Developer, School, Brain and app settings, including uncommitted work. `cook backup` does it.
-- **Pantry to Freezer, nightly.** Stove and Oven get weekly VM backups. Give each VM its own Proxmox backup job so The Pass tracks every VM's last good backup individually.
+- **Pantry to Freezer, nightly.** Stove and t3os get weekly VM backups. Give each VM its own Proxmox backup job so The Pass tracks every VM's last good backup individually.
 - **Pantry to off-site, nightly:** only what can't be replaced.
-- Freezer connects to the Proxmox host. Stove and Oven never see it.
+- Freezer connects to the Proxmox host. Stove and t3os never see it.
 - The off-site password also lives somewhere other than these machines. Without it, the backup can't be opened.
 - A backup counts once a file has been restored from it. Test one each term.
 

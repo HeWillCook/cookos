@@ -1028,7 +1028,7 @@ enum Say {
     }
 
     /// The machines of CookOS are names, so they start with a capital. Anything else keeps the name it has.
-    static func machine(_ name: String) -> String { ["grill", "kitchen", "stove", "oven", "pantry"].contains(name.lowercased()) ? name.capitalized : name }
+    static func machine(_ name: String) -> String { ["grill", "kitchen", "stove", "pantry"].contains(name.lowercased()) ? name.capitalized : name }
 
     /// A date that may be far off: "Apr 30, 2027".
     static func day(_ seconds: Double) -> String { Date(timeIntervalSince1970: seconds).formatted(.dateTime.month(.abbreviated).day().year()) }

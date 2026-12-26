@@ -46,7 +46,3 @@
 #     UseKeychain no
 #     ServerAliveInterval 30
 #     ServerAliveCountMax 3
-
-# Note: Oven (public hosting VM) stays isolated from private machines.
-# If you add an SSH entry for Oven later, give it its own key and never
-# forward your SSH agent to it.
