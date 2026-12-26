@@ -199,7 +199,7 @@ struct GrillPlate: View {
 // MARK: The Kitchen
 
 /// The machines this Proxmox host is for. Sizes and jobs are from HOUSE-RULES.md.
-let brigade = [(name: "stove", job: "Builds and agents", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)),
+let brigade = [(name: "stove", job: "School and labs", sign: Sign(symbol: "hammer.fill", color: Brand.cobalt)),
                        (name: "pantry", job: "Files and services", sign: Sign(symbol: "externaldrive.fill", color: Brand.violet)), (name: "oven", job: "Builds and agents", sign: Sign(symbol: "flame.fill", color: Brand.frost))]
 
 struct KitchenPlate: View {

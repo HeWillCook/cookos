@@ -41,8 +41,8 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
 | The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
-| Oven | Main agent VM, running t3os (20 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Off, kept as a fallback for Oven |
+| Oven | Main agent VM, running t3os, for projects (16 GB, 150 GB) | Active, see [remote/t3os.md](remote/t3os.md) |
+| Stove | Headless Ubuntu 24.04 LTS VM for school, Docker and other hands-on work (4 GB, 200 GB) | Active |
 | Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
 | Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
@@ -202,7 +202,7 @@ For a folder elsewhere, run `cook project .` at its root or pass its path. A new
 
 ### When Stove is available
 
-Keep coursework and native Mac work on The Counter. For remote work, open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
+Keep native Mac work on The Counter. For schoolwork and containers the Mac should not hold, use Stove: open a separate Ghostty tab outside local tmux, connect to Stove over SSH, and run the same picker there after installing CookOS, tmux and fzf. This keeps one tmux layer per tab. A project on Stove uses Stove's filesystem and processes. There is no automatic file transfer. To resume after a disconnect, reconnect and pick the same folder. Test this with synthetic data before relying on it for long jobs.
 
 ## Terminal navigation
 

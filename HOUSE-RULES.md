@@ -114,18 +114,18 @@ The Beelink has 32 GB of memory, a 1 TB internal drive (LVM-Thin) and a separate
 
 | Machine | Job | Memory | Virtual cores | Disk | If it dies |
 | --- | --- | --- | --- | --- | --- |
-| **Oven** | Runs t3os. Extends the Mac: builds, agents, long runs. See [remote/t3os.md](remote/t3os.md) | 20 GB, then 24 GB | 12 | 150 GB | Rebuild it, then clone again |
-| **Stove** | The same job. Off, and kept in case Oven lets us down | None while off (8 GB) | 4 | 200 GB | Rebuild it, then clone again |
+| **Oven** | Projects, and agents working by themselves. Runs t3os. See [remote/t3os.md](remote/t3os.md) | 16 GB, then 20 GB | 12 | 150 GB | Rebuild it, then clone again |
+| **Stove** | Hands-on work the Mac shouldn't have to hold: school, Docker, labs | 4 GB | 4 | 200 GB | Rebuild it, then clone again |
 | **Pantry** | Files, archives and private services | 4 GB | 2 | 300 GB | Restore from Freezer or off-site |
 
-**Only one of Oven and Stove is on at a time.** They do the same job and do not fit side by side at these sizes. To go back to Stove, first lower Oven to 12 GB or shut it down. Stove's weekly backup job stays on, because Proxmox can back up a VM that is off. The Pass treats a VM with **Start at boot** off as off on purpose.
+**Project work goes to Oven. Hands-on work goes to Stove.** On Oven, agents have full control and can reach nothing else at home. Stove can reach Pantry, so school files sync there even while the Mac sleeps, and a bad day on Oven cannot touch homework. If a class needs heavier containers, give Stove 8 GB for the term and Oven 4 GB less. The Pass treats a VM with **Start at boot** off as off on purpose.
 
-- **Memory** is reserved for a VM while it runs. The built-in graphics hold back 4 GB until the [BIOS setting](remote/stove-setup.md#later--give-the-kitchen-its-graphics-memory-back) is lowered, so about 28 GB can be used until then. That setting is what takes Oven from 20 to 24 GB. Leave 2 to 3 GB for Proxmox.
+- **Memory** is reserved for a VM while it runs. The built-in graphics hold back 4 GB until the [BIOS setting](remote/stove-setup.md#later--give-the-kitchen-its-graphics-memory-back) is lowered, so about 28 GB can be used until then. That setting is what takes Oven from 16 to 20 GB. Leave 2 to 3 GB for Proxmox.
 - **Cores** are shared. The chip has 8 cores and 16 threads, and an idle VM leaves its share to the others. Pantry gets twice the usual priority (`qm set <vmid> --cpuunits 200`), so agents cannot slow down files and backups.
 - **Disks** start small, because growing a virtual disk is easy and shrinking one isn't.
 
-- **Oven** keeps repos in `~/Code` and holds no personal files, so `~/School` stays on the Mac and Pantry. Class repos can go there through Git.
-- **Stove** uses the same `~/Developer` and `~/School` paths as the Mac.
+- **Oven** keeps repos in `~/Code` and holds no personal files or schoolwork.
+- **Stove** uses the same `~/Developer` and `~/School` paths as the Mac, and syncs `~/School` through Pantry.
 - **Pantry** is the always-on Syncthing hub.
 - **Public sites** run on Cloudflare, not at home. `cook site up <folder> <address>` puts one online. See [Public sites](#public-sites).
 - **Risky labs** get a throwaway VM with no access to the others.
