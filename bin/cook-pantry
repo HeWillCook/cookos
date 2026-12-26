@@ -160,13 +160,14 @@ def fingerprints(files, each=lambda name: None, fresh=False):
 
 
 class Move:
-    """How far a cook store has got, written where The Pass can read it. Trouble writing it never stops the move."""
+    """How far a store or restore has got, written where The Pass can read it. Trouble writing it never stops the move."""
 
-    def __init__(self, name, to, quiet=False):
+    def __init__(self, name, to, quiet=False, incoming=False):
         self.file = STATE / 'moves' / f'{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.json'
         self.said = {'id': self.file.stem, 'name': name, 'to': to, 'pid': os.getpid(), 'started': time.time(),
-                     'stage': 'reading', 'done': 0, 'of': 0, 'bytes': 0, 'size': 0}
+                     'stage': 'scanning', 'incoming': incoming, 'done': 0, 'of': 0, 'bytes': 0, 'size': 0}
         self.quiet, self.sizes, self.wrote, self.lock = quiet, {}, 0, threading.Lock()
+        self.write()
 
     def at(self, stage, files):
         """Start a stage that goes through these files."""
@@ -474,14 +475,27 @@ def get(args):
 
 
 def bring(root, shelf):
+    move = Move(shelf.name, str(shelf), incoming=True)
+    try:
+        restore(root, shelf, move)
+    except (Stop, OSError, KeyboardInterrupt) as error:
+        move.end('failed', str(error) or 'Stopped by hand.')
+        raise
+    move.end('done', 'Pantry keeps the original')
+
+
+def restore(root, shelf, move):
     source, local = root / shelf, to_local(shelf)
     files, dirs, _ = scan(source)
     print(f'Checking {shelf}...', flush=True)
-    there = fingerprints(files)
+    move.at('reading', files)
+    there = fingerprints(files, move.step)
     if local.is_symlink() or (local.exists() and local.is_dir() != source.is_dir()):
         raise Stop(f'Something else is already at {local}.')
     mine_files = scan(local)[0] if local.exists() else {}
-    mine = fingerprints({n: p for n, p in mine_files.items() if n in files})
+    common = {n: p for n, p in mine_files.items() if n in files}
+    move.at('comparing', common)
+    mine = fingerprints(common, move.step)
     clash = [n for n in mine if mine[n] != there[n]]
     if clash:
         listed = '\n'.join('  ' + (n or shelf.name) for n in clash[:8])
@@ -495,8 +509,10 @@ def bring(root, shelf):
         local.mkdir(parents=True, exist_ok=True)
         for name in dirs:
             (local / name).mkdir(parents=True, exist_ok=True)
+    move.at('copying', {name: files[name] for name in want})
     for name in want:
         copy(files[name], local / name if name else local, there[name])
+        move.step(name)
     base = load('base.json', {})
     base.update({key(shelf, n): v for n, v in there.items()})
     save('base.json', base)

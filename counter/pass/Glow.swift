@@ -23,7 +23,7 @@ extension PassModel {
         case .tailnet:
             raw = 0                                  // It only connects the others.
         case .pulls:
-            raw = stale("sous") == nil && sous?.pulls?.contains(where: \.yours) == true ? 0.5 : 0
+            raw = stale("pulls") == nil && pullList?.pulls?.contains(where: \.yours) == true ? 0.5 : 0
         case .sous:
             raw = busyAgents == 0 ? 0 : 0.5          // The agents that work now use up the limits.
         }

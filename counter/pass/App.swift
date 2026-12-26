@@ -167,7 +167,7 @@ enum Entry {
             exit(1)
         }
         if CommandLine.arguments.count > 6 {
-            let name = CommandLine.arguments[6]
+            let name = CommandLine.arguments[6] == "Needs you" ? "Home" : CommandLine.arguments[6]
             if name.hasPrefix("agents=") { model.find = String(name.dropFirst(7)) }
             if name.hasPrefix("agents@") { model.host = String(name.dropFirst(7)) }
             if let place = Place.allCases.first(where: { $0.name.lowercased() == name.lowercased() }) { model.page = place }

@@ -91,7 +91,7 @@ struct Traces: View {
                     .frame(width: names - 6, height: heights[i], alignment: .leading)
                     .offset(y: y)
                     .accessibilityElement(children: .combine)
-                    plot(trace).frame(width: wide, height: heights[i]).offset(x: names, y: y)
+                    TracePlot(readings: readings, trace: trace, span: span, gap: gap, live: live).frame(width: wide, height: heights[i]).offset(x: names, y: y)
                     if let at, let value = near?.values[trace.index] {
                         let x = wide * span.place(at), right = x > wide * 0.6
                         Text(trace.say(value)).font(Face.smallStrong).foregroundStyle(Ink.ink)
@@ -181,7 +181,17 @@ struct Traces: View {
         .offset(y: -3)
     }
 
-    private func plot(_ trace: Trace) -> some View {
+}
+
+/// The same time scale and missing-data rules on the dashboard and the full graphs.
+struct TracePlot: View {
+    let readings: [Reading]
+    let trace: Trace
+    let span: Span
+    let gap: Double
+    let live: Bool
+
+    var body: some View {
         Canvas { draw, size in
             func high(_ value: Double) -> CGFloat { 1 + (size.height - 2) * (1 - min(1, max(0, value / trace.top))) }
             func point(_ reading: Reading) -> CGPoint { CGPoint(x: size.width * span.place(reading.at), y: high(reading.values[trace.index]!)) }
@@ -203,7 +213,7 @@ struct Traces: View {
                 draw.fill(Path(CGRect(x: 0, y: y, width: room.width + 4, height: room.height)), with: .color(.black.opacity(0.7)))
                 draw.draw(words, at: CGPoint(x: 2, y: y), anchor: .topLeading)
             }
-            if live, let last = readings.last, last.values[trace.index] != nil {
+            if live, let last = readings.last, last.at >= span.from, last.values.indices.contains(trace.index), last.values[trace.index] != nil {
                 let at = point(last)
                 draw.fill(Path(ellipseIn: CGRect(x: min(at.x, size.width - 2.6) - 2.6, y: at.y - 2.6, width: 5.2, height: 5.2)), with: .color(color))
             }

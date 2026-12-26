@@ -101,7 +101,7 @@ struct ThreadGroup: Decodable, Equatable { let name, icon, color: String }
 extension Place {
     var sign: Sign {
         switch self {
-        case .needs: Sign(symbol: "tray.full.fill", color: Brand.scarlet)
+        case .needs: Sign(symbol: "house.fill", color: Brand.scarlet)
         case .agents: Sign(symbol: "bubble.left.and.text.bubble.right.fill", color: Brand.cobalt)
         case .pulls: Sign(symbol: "arrow.triangle.pull", color: Color(hex: 0x3FB950))
         case .grill: Sign(symbol: "cpu.fill", color: Hue.ember)

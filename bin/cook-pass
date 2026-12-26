@@ -34,7 +34,7 @@ ROOM = 'approval'                       # The GitHub environment that holds it. 
 USAGE = """Usage: cook pass                     Open The Pass
        cook pass build               Rebuild it if it changed, without opening it
        cook pass --json [part]       Print one part, or all of them: jobs, moves, grill, kitchen, trends, counter, tailnet, unsaved,
-                                     agents, record, stove, oven, sous, usage, processes, space, history
+                                     agents, record, stove, oven, sous (limits and pulls), usage, activity, processes, space, history
        cook pass stop <job>          Stop a job on the Grill
        cook pass leave <job>         Take a job that still waits out of the line
        cook pass pr <url>            Print a pull request with its diff, checks and comments
@@ -1076,8 +1076,50 @@ def offsite(host, now=None):
     return {'checked': 'at' in known, 'at': known.get('at')}
 
 
+def transfer(pid, elapsed, tool, args, mount, now):
+    """Recognize direct Pantry copies. Keep only the Pantry path, never the rest of the command."""
+    if '--server' in args or '--dry-run' in args or tool == 'rsync' and re.search(r'(?:^| )-[a-zA-Z]*n[a-zA-Z]*(?: |$)', args):
+        return None
+    prefixes = [r'(?:[\w.-]+@)?pantry:', r'/Volumes/Pantry/']
+    if mount and mount != '/':
+        prefixes.append(re.escape(mount.rstrip('/') + '/'))
+    endpoint = re.search(r'(?i)(?:^|\s)(?:' + '|'.join(prefixes) + r')(\S*)', args)
+    if not endpoint:
+        return None
+    # ps flattens arguments. Preserve spaces in a folder name up to the next path.
+    operands = re.split(r'\s+(?=/|\.{1,2}(?:/|$)|~/)', args[endpoint.start(1):], maxsplit=1)
+    incoming = len(operands) == 2
+    path = operands[0].strip('/').removeprefix('Pantry/').rstrip('/')
+    days, _, clock = elapsed.rpartition('-')
+    started = now - int(days or 0) * 86400 - seconds(clock)
+    return {'id': f'copy-{pid}', 'name': Path(path).name or 'Pantry', 'to': path, 'stage': 'transfer',
+            'started': started, 'incoming': incoming, 'tool': tool, 'done': 0, 'of': 0, 'bytes': 0, 'size': 0}
+
+
+def transfers(now):
+    """Only inspect arguments of copy programs. ssh children of rsync are not another transfer."""
+    with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+        mount = ''
+        with contextlib.suppress(OSError):
+            mount = (Path.home() / '.config/cookos/pantry').read_text().strip()
+        rows = subprocess.check_output(['ps', '-Ao', 'pid=,etime=,comm='], text=True, errors='replace', timeout=3)
+        candidates = {}
+        for line in rows.splitlines():
+            fields = line.split(None, 2)
+            if len(fields) == 3 and (tool := Path(fields[2]).name) in ('rsync', 'scp', 'cp', 'ditto', 'rclone', 'mv'):
+                candidates[fields[0]] = (fields[1], tool)
+        if candidates:
+            said = subprocess.run(['ps', '-ww', '-p', ','.join(candidates), '-o', 'pid=,args='], capture_output=True, text=True, errors='replace', timeout=3)
+            for line in said.stdout.splitlines():
+                fields = line.split(None, 1)
+                if len(fields) == 2 and fields[0] in candidates:
+                    move = transfer(fields[0], *candidates[fields[0]], fields[1], mount, now)
+                    if move:
+                        yield move
+
+
 def moves(now=None):
-    """What cook store is putting away, and what it did in the last day, newest first."""
+    """Pantry transfers in either direction, plus the most recent results from the last day."""
     now, out, seen = now or time.time(), [], set()
     for file in sorted(MOVES.glob('*.json'), reverse=True):
         try:
@@ -1086,14 +1128,17 @@ def moves(now=None):
                 try:
                     os.kill(move['pid'], 0)
                 except ProcessLookupError:
-                    move.update(stage='failed', ended=file.stat().st_mtime, note='It stopped before it finished. Run cook store again')
-            again = move['to'] in seen          # A newer try says how this one stands.
-            seen.add(move['to'])
+                    move.update(stage='failed', ended=file.stat().st_mtime, note='The transfer stopped before it finished.')
+            key = (move['to'], move.get('incoming', False))
+            again = key in seen          # A newer try says how this one stands.
+            seen.add(key)
             if 'ended' not in move or not again and move['ended'] > now - 86400:
                 out.append(move)
         except (OSError, ValueError, KeyError):
             continue
-    return {'moves': out[:6]}
+    live = [row for row in out if 'ended' not in row]
+    recent = sorted((row for row in out if 'ended' in row), key=lambda row: -row['ended'])
+    return {'moves': live + list(transfers(now)) + recent}
 
 
 def battery():
@@ -1209,7 +1254,11 @@ def paced(one, rows, now=None):
 
 def sous():
     """The agents: how much of each limit is used (Claude's from Claude Code, the rest from usage-dash), and their pull requests (from gh)."""
-    out = {'limits': None, 'pulls': None, 'open': 0, 'done': None}
+    return {**ai_limits(), **pull_requests()}
+
+
+def ai_limits():
+    out = {'limits': None}
     try:
         with urllib.request.urlopen(f'{USAGE_DASH}/api/dashboard', timeout=15) as reply:
             cards = json.load(reply)['cards']
@@ -1222,6 +1271,12 @@ def sous():
     rows = limits_so_far(out['limits'])
     for one in out['limits']:
         paced(one, rows)
+    return out
+
+
+def pull_requests():
+    """Read GitHub independently so usage-dash cannot delay new pull requests."""
+    out = {'pulls': None, 'open': 0, 'done': None}
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         said = subprocess.run(['gh', 'api', 'graphql', '-f', f'query={PULLS}'], capture_output=True, text=True, timeout=10)
         if not said.returncode:
@@ -1261,12 +1316,26 @@ def pull(row):
         facts = ['Draft' if row['isDraft'] else '', 'waits for your approval'] + [fact for fact in facts[2:] if fact != 'no checks']
     state = ', '.join(fact for fact in facts if fact)
     # GitHub says CLEAN when its rules allow the merge. With no review and no checks that says little, so then it is not called ready.
-    ready = not needs and not row['isDraft'] and merge in ('CLEAN', 'HAS_HOOKS') and checks in ('SUCCESS', None) and (checks == 'SUCCESS' or review == 'APPROVED')
-    can = not needs and not row['isDraft'] and (checks != 'PENDING' and merge != 'BEHIND' if waits else merge in ('CLEAN', 'HAS_HOOKS'))
+    blocked = needs
+    if row['mergedAt']:
+        blocked = 'Merged'
+    elif row['isDraft']:
+        blocked = 'Draft. Mark it ready for review on GitHub.'
+    elif not blocked:
+        if review == 'REVIEW_REQUIRED':
+            blocked = 'A reviewer must approve this change.'
+        elif checks in ('PENDING', 'EXPECTED'):
+            blocked = 'Waiting for checks to finish.'
+        elif merge == 'BEHIND':
+            blocked = 'Update the branch on GitHub before merging.'
+        elif merge not in ('CLEAN', 'HAS_HOOKS') and not (waits and merge == 'BLOCKED'):
+            blocked = 'GitHub is checking mergeability.' if merge == 'UNKNOWN' else 'Check the merge requirements on GitHub.'
+    can = not blocked
+    ready = can and not waits and (checks == 'SUCCESS' or review == 'APPROVED')
     return {'repo': row['repository']['name'], 'number': row['number'], 'title': row['title'], 'url': row['url'], 'draft': row['isDraft'],
             'closed': moment(row['mergedAt']), 'opened': moment(row.get('createdAt')), 'additions': row.get('additions'), 'deletions': row.get('deletions'),
             'files': row.get('changedFiles'), 'needs': needs, 'ready': ready, 'state': state[:1].upper() + state[1:],
-            'head': row.get('headRefOid') or '', 'waits': waits, 'can': can}
+            'head': row.get('headRefOid') or '', 'waits': waits, 'can': can, 'blocked': blocked}
 
 
 def github(*args, sent=None):
@@ -1422,12 +1491,16 @@ def merge(url, head, wait=180):
     how = github('graphql', '-f', f'query={{ repository(owner: "{owner}", name: "{name}") {{ viewerDefaultMergeMethod }} }}')
     for attempt in (1, 2, 3):
         try:
-            github('-X', 'PUT', f'{at}/pulls/{number}/merge', sent={'sha': head, 'merge_method': how['data']['repository']['viewerDefaultMergeMethod'].lower()})
-            return {'merged': url}
+            result = github('-X', 'PUT', f'{at}/pulls/{number}/merge',
+                            sent={'sha': head, 'merge_method': how['data']['repository']['viewerDefaultMergeMethod'].lower()})
         except Stop:                    # GitHub can take a moment to see that a check passed.
             if attempt == 3:
                 raise
             time.sleep(3)
+        else:
+            if not result or result.get('merged') is not True:
+                raise Stop((result or {}).get('message') or 'GitHub did not confirm the merge.')
+            return {'merged': url}
 
 
 # Agents. cook-threads reads them: here as a module, and on the other machines through SSH.
@@ -1521,6 +1594,77 @@ def commits(home=None, most=10):
     return sorted(found.values(), key=lambda one: -one['at'])[:most]
 
 
+# Sample CPU time twice. Linux ps averages over the whole lifetime of a process,
+# which would hide a busy job in a long-lived worker. No command lines leave a host.
+CPU_SAMPLE = r"""
+import json, os, sys, time
+if sys.platform == 'win32':
+    import ctypes as c
+    k = c.windll.kernel32
+    k.OpenProcess.restype = c.c_void_p
+    def snapshot():
+        rows = {}
+        ids, size = (c.c_ulong * 8192)(), c.c_ulong()
+        if not k.K32EnumProcesses(ids, c.sizeof(ids), c.byref(size)):
+            raise OSError('No process list')
+        for pid in ids[:size.value // 4]:
+            handle = c.c_void_p(k.OpenProcess(0x1000, False, pid))
+            if not handle:
+                continue
+            try:
+                times = [c.c_ulonglong() for _ in range(4)]
+                name, length = c.create_unicode_buffer(1024), c.c_ulong(1024)
+                if k.GetProcessTimes(handle, *map(c.byref, times)) and k.QueryFullProcessImageNameW(handle, 0, name, c.byref(length)):
+                    rows[pid, times[0].value] = (os.path.basename(name.value), (times[2].value + times[3].value) / 1e7)
+            finally:
+                k.CloseHandle(handle)
+        return rows
+else:
+    ticks = os.sysconf('SC_CLK_TCK')
+    def snapshot():
+        rows = {}
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                with open('/proc/' + pid + '/stat', errors='replace') as f:
+                    name, _, rest = f.read().rpartition(') ')
+                fields = rest.split()
+                rows[pid, fields[19]] = (name.partition('(')[2], (int(fields[11]) + int(fields[12])) / ticks)
+            except (OSError, ValueError, IndexError):
+                pass
+        return rows
+
+first, start = snapshot(), time.monotonic()
+time.sleep(0.8)
+last, span = snapshot(), time.monotonic() - start
+apps = {}
+for key, (name, seconds) in last.items():
+    if key in first:
+        apps[name] = apps.get(name, 0) + (seconds - first[key][1]) / span
+print(json.dumps([{'name': name, 'cpu': round(value, 2)} for name, value in apps.items() if value >= 0.5]))
+"""
+
+
+def activity():
+    """One slow or sleeping host must not hold up local transfers, jobs or the agent list."""
+    online = tailnet() or {}
+    def sample(host):
+        if online.get(host) is False:
+            return {'host': host, 'state': 'off', 'apps': []}
+        try:
+            command = 'python -' if host == 'grill' else 'python3 -'
+            said = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', host, command],
+                                  input=CPU_SAMPLE, capture_output=True, text=True, timeout=8)
+            if not said.returncode:
+                return {'host': host, 'state': 'on', 'apps': json.loads(said.stdout)}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return {'host': host, 'state': 'silent', 'apps': []}
+    with ThreadPoolExecutor(4) as pool:
+        return {'machines': list(pool.map(sample, (*MACHINES, 'pantry', 'grill')))}
+
+
 def processes():
     """What uses this Mac's processor and memory now, with the parts of one app added together."""
     said = subprocess.run(['ps', '-Ao', 'pid=,pcpu=,rss=,comm='], capture_output=True, text=True, timeout=10)
@@ -1605,7 +1749,7 @@ def the_counter():
 
 
 PARTS = {'jobs': jobs, 'moves': moves, 'grill': the_grill, 'kitchen': the_kitchen, 'trends': trends, 'counter': the_counter, 'tailnet': the_tailnet, 'unsaved': unsaved, 'agents': agents, 'record': record,
-         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'usage': usage, 'processes': processes, 'space': space, 'history': history}
+         **{host: functools.partial(elsewhere, host) for host in MACHINES}, 'sous': sous, 'usage': usage, 'activity': activity, 'processes': processes, 'space': space, 'history': history}
 
 
 # Setting up
@@ -1723,6 +1867,10 @@ def main(args):
             show()
         elif args[0] in ('-h', '--help'):
             print(USAGE)
+        elif args == ['--json', 'pulls']:
+            print(json.dumps(pull_requests()))
+        elif args == ['--json', 'limits']:
+            print(json.dumps(ai_limits()))
         elif args[0] == '--json' and len(args) <= 2 and set(args[1:]) <= set(PARTS):
             out = {part: PARTS[part]() for part in (args[1:] or PARTS)}
             print(json.dumps(out[args[1]] if args[1:] else out))
