@@ -171,12 +171,16 @@ if [ "${1:-}" = wake ]; then
 fi
 
 if [ "${1:-}" = dev ] && [ "$#" -le 2 ]; then
-    # Stove's project picker, or one folder in its ~/Developer. The session stays on Stove when this Mac leaves.
+    # Stove's project picker, or one project, course or class repo by name. The session stays on Stove when this Mac leaves.
     case "${2:-}" in
-        *[!A-Za-z0-9._-]*) echo 'Usage: cook dev [folder in ~/Developer on Stove]' >&2; exit 2 ;;
+        *[!A-Za-z0-9._-]*) echo 'Usage: cook dev [project, course or class repo on Stove]' >&2; exit 2 ;;
     esac
     run='cook project'
-    [ -z "${2:-}" ] || run="cook project \"\$HOME/Developer/$2\""
+    # This goes inside single quotes below, so it cannot hold any.
+    [ -z "${2:-}" ] || run="for dir in \"\$HOME/Developer/$2\" \"\$HOME\"/School/*/\"$2\" \"\$HOME\"/School/*/*/code/\"$2\"; do
+        [ ! -d \"\$dir\" ] || exec cook project \"\$dir\"
+    done
+    echo \"No $2 on Stove, in ~/Developer or ~/School. Clone it there first.\" >&2; exit 1"
     # Ubuntu does not know every terminal, Ghostty among them, and tmux will not start in one it does not know.
     exec ssh -t stove "infocmp \"\$TERM\" >/dev/null 2>&1 || export TERM=xterm-256color; exec bash -lc '$run'"
 fi
