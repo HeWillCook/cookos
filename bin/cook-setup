@@ -175,13 +175,11 @@ if [ "$os" = Darwin ]; then
     sync_line "$ghostty_cfg" "tmux/ghostty.conf" "config-file = $root/tmux/ghostty.conf" "ghostty keys"
 fi
 
-# Agents in every project send GPU work to the Grill (The Counter only)
-if [ "$os" = Darwin ]; then
-    # shellcheck disable=SC2016
-    gpu_rule='- GPU-heavy work (Blender and other 3D renders, video encoding, model training or inference, CUDA): run it on the Grill by default, not on this Mac. Check `cook grill` first. If it says free, run `cook grill run --name "<name>" <command>` from the project folder, one job at a time, in the background if it is long (`cook grill --help` has examples). The name goes on the user'\''s dashboard: say what the job makes and what sets this run apart, like "Chip City loop, full quality", never the folder or script. If the Grill does not answer, try `cook wake` once. If it is still off, is busy or cannot do the job, run the work here and say so. Never add `--force` unless the user says so.'
-    if [ -d "$HOME/.claude" ]; then sync_line "$HOME/.claude/CLAUDE.md" 'cook grill run' "$gpu_rule" "claude gpu rule"; fi
-    if [ -d "$HOME/.codex" ]; then sync_line "$HOME/.codex/AGENTS.md" 'cook grill run' "$gpu_rule" "codex gpu rule"; fi
-    if [ -d "$HOME/.gemini" ]; then sync_line "$HOME/.gemini/GEMINI.md" 'cook grill run' "$gpu_rule" "gemini gpu rule"; fi
+# The CookOS section in the global instructions of this machine's agents
+if [ "$mode" = check ]; then
+    "$root/bin/cook-context" --check || issues=1
+else
+    "$root/bin/cook-context" || true
 fi
 
 if [ "$mode" = check ]; then

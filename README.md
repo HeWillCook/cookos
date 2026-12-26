@@ -27,11 +27,12 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 
 ## Updating
 
-`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. `cook update --here` does only this machine.
+`cook update` pulls CookOS on this Mac, links new settings, and rebuilds The Pass and the Workspace Bar if they changed. Then it pulls the checkouts on Stove, Oven and Pantry over SSH, and says what happened on each. On the Mac, Stove and Oven it also rewrites the CookOS section of the [agent instructions](#what-agents-are-told). `cook update --here` does only this machine.
 
+- **Merging a CookOS pull request in The Pass runs it for you.** The Pass restarts itself if it changed. What went wrong is under "Worth a look", and the log is `~/Library/Logs/cook-update.log`. After a merge on GitHub, run it yourself.
 - It only moves `main` forward. A checkout on another branch, or with changes in the way, is left alone and named.
 - A machine that is off is skipped.
-- A setting that differs from CookOS is named, never replaced.
+- A setting that differs from CookOS is named, never replaced. The CookOS section of the agent instructions is the exception.
 - The Grill updates itself: run `cook update` there. It restarts CookOS if it was running.
 - It does not touch Pantry's own copy of [pantry-offsite.sh](remote/pantry-offsite.sh), t3os itself, or any other software.
 
@@ -116,7 +117,7 @@ The window has a page for each part. The top line summarizes the current page. E
 - **Agents.** See who is working. Open Agents for finished threads and a chart of active threads in five-minute intervals.
 - **The running job.** Only while something runs or waits, here and on the Grill's page. The newest frame of a render, the moment a video has got to, or the loss of a model in training. Beside it: how far it is, about when it should be done, how fast it goes, where it saves, which agent sent it and what it printed last. The time comes from the job's own progress. Without any, the job is expected to take as long as the same command and script did last time, and it says so. A job that stops getting further, runs past its estimate or has not been heard of says that instead of a time. The jobs that wait for the Grill are next to it, with when each should start.
 - **Needs you.** Questions and approval requests stay visible. Expand the list for more failures, reviews and tasks that agents left for you. "Worth a look" has machines with a problem, what is wrong on the tailnet, pull requests that need work, AI limits with 20% or less left, and anything that could not be checked. A failure goes away when you dismiss it or when the very same job works later: the same command, with the same scripts. When a job of the same name worked later with changed scripts, it moves to "Worth a look". The same command under another name does not count as a retry.
-- **Left for you.** Part of that list, in the agent's own words, found by phrases like "needs you" or "you need to", so a request in other words is missed and a remark can be mistaken for one. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept on the Agents page. Undo takes back the last tick or dismissal.
+- **Left for you.** Part of that list, in the agent's own words. An agent hands you something by ending with a line that starts with "Needs you:", or a list under it, and nothing else is picked up. Agents on every machine are told so in their instructions. Tick each when it is done. It stays for 30 days or until you tick it or archive the thread, also when the agent goes on. Once you write in that thread it may be settled, so then it is only kept on the Agents page. Undo takes back the last tick or dismissal.
 
 | Page | Shows |
 | --- | --- |
@@ -407,7 +408,7 @@ The name is what The Pass shows. You can leave it out in a terminal, which uses 
 
 `.git`, `node_modules` and virtual environments are not sent. If the Grill is asleep and registered with `cook wake --add`, `cook grill run` automatically wakes it before running (pass `--no-wake` to skip). `cook grill clean` deletes the folder's copy there.
 
-`cook setup` on the Mac also adds a rule to the global Claude, Codex and Gemini (Antigravity) instructions, so agents in every project send GPU work to the Grill and use the Mac only when the Grill is off, busy or unsuitable.
+Agents in every project are told to send GPU work to the Grill, and never to render on the Mac. See [What agents are told](#what-agents-are-told).
 
 [grill/ssh.ps1](grill/ssh.ps1) sets up the PC, run as administrator. It accepts the Counter's key for `cook` and Oven's for `oven`, only over Tailscale. Both are Windows accounts without admin rights that cannot open your files, and `oven` is held in further, as [remote/t3os.md](remote/t3os.md#gpu-jobs-on-the-grill) says. `-Undo` removes it. The key and address live in `~/.ssh` on the Mac. Run the tests with `python3 tests/test_grill.py`.
 
@@ -427,5 +428,9 @@ Live SSH addresses, usernames, and private keys stay in `~/.ssh/` on each machin
 - **`btop`** provides a live interactive CPU, memory, disk, network, and process dashboard in Ghostty or over SSH on Stove. `cook setup` links [terminal/btop.conf](terminal/btop.conf) and the [Precision Forge btop theme](terminal/forge/btop.theme) with transparent background and Vim keys (`j`/`k`, `q` to quit).
 
 ## Sous (agent interface)
+
+### What agents are told
+
+The Counter, Oven and Stove each have a short text in [sous/context](sous/context) that tells agents which machine they are on, what the others are for and what not to do. `cook setup` and `cook update` write it into the global instructions of Claude (which opencode also reads), Codex and Gemini (Antigravity), between two `cookos` marker lines. Change the text here, not there: edits between the markers are replaced, and everything outside them is left alone. `cook setup --check` says if a copy is out of date. Run the tests with `python3 tests/test_context.py`.
 
 [sous/COOKOS.md](sous/COOKOS.md) is the concise operating manual for AI coding agents working inside CookOS — covering the machine map, mirrored folder conventions (`~/Developer` and `~/School`), non-interactive CLI commands (`cook status --json`, `cook doctor`, `cook setup --check`), and security boundaries.

@@ -50,6 +50,7 @@ class Base(unittest.TestCase):
         self.app.CLAUDE = self.home / 'claude.json'
         self.app.LEFT = self.home / 'left.json'
         self.app.MOVES = self.home / 'moves'
+        self.app.UPDATED, self.app.UPDATE_LOG = self.home / 'update.json', self.home / 'logs/update.log'
 
     def main(self, *args):
         out = io.StringIO()
@@ -63,19 +64,19 @@ class Build(Base):
 
         def run(command, **how):
             ran.append(command[0] if command[0] != 'open' else ' '.join(command[:-1]))
-            return mock.Mock(returncode=0 if command[0] == 'open' or running[0] else 1)
+            return mock.Mock(returncode=0 if command[0] == 'open' or running[0] and command[0] != 'pgrep' else 1)
         with mock.patch.dict(os.environ, HOME=str(self.home), COOK_PASS_APP=str(app)), mock.patch.object(self.app.sys, 'platform', 'darwin'), \
                 mock.patch.object(self.app.subprocess, 'run', run), mock.patch.object(self.app, 'build', lambda to: (ran.append('build'), to.mkdir(exist_ok=True))):
             self.assertEqual(self.main('build')[0], 0)
-            self.assertEqual(ran, ['pkill', 'build'])           # It was closed, so it stays closed.
+            self.assertEqual(ran, ['build', 'pkill'])           # It was closed, so it stays closed.
             self.main('build')
-            self.assertEqual(ran, ['pkill', 'build'])           # Nothing changed.
+            self.assertEqual(ran, ['build', 'pkill'])           # Nothing changed.
             self.main()
             self.assertEqual(ran[2:], ['open'])
             (self.home / '.local/state/cookos/pass-build').write_text('older')
             running[0] = True
             self.main('build')
-            self.assertEqual(ran[3:], ['pkill', 'build', 'open -g'])
+            self.assertEqual(ran[3:], ['build', 'pkill', 'pgrep', 'open -g'])        # Open until the new one is ready, and gone before that opens.
 
 
 class Jobs(Base):
@@ -739,7 +740,7 @@ class Here(Base):
                              json.dumps({'modelSelection': {'model': 'claude-opus-5-6'}})))
             for thread, ordinal, kind, about in [('works', 1, 'assistant_message', {'text': 'The **graph** is fixed. Next is the rest.\nMore'}), ('works', 2, 'command_execution', {}),
                                                  ('broke', 1, 'error', {'failure': {'message': 'Out of credit.'}}),
-                                                 ('read', 1, 'assistant_message', {'text': 'Done. You need to restart the Mac once. You need to sign in again too.'}),
+                                                 ('read', 1, 'assistant_message', {'text': 'Done.\n\n**Needs you:**\n- Restart the Mac once.\n- Sign in again too.'}),
                                                  ('asks', 1, 'user_input_request', {'requestId': 'r1', 'questions': [{'question': 'An old one?'}]}),
                                                  ('asks', 2, 'user_input_request', {'requestId': 'r2', 'questions': [{'question': 'Which one? Both work.'}]}),
                                                  ('asks', 3, 'user_input_request', {'requestId': 'r3', 'questions': [{'question': 'A newer one?'}]})]:
@@ -775,12 +776,15 @@ class Here(Base):
         self.assertEqual((said['working'][2]['on'], said['unread'], [row['id'] for row in said['recent']].count('unread')), ('Render the whole film', [], 0))
         pend('unread', {'kind': 'command', 'description': 'Sign in', 'needsUserAction': True})
         self.assertEqual([(row['state'], row['question']) for row in self.app.agents()['working'] if row['id'] == 'unread'], [('asks', 'It waits for you: Sign in')])
+        pend('read', {'kind': 'command', 'description': 'Copy the film', 'awaited': True, 'needsUserAction': True})
+        self.assertEqual([(row['state'], row['question']) for row in self.app.agents()['working'] if row['id'] == 'read'], [('asks', 'It waits for you: Restart the Mac once.; Sign in again too.')])
+        pend('read')
         pend('unread')
         self.assertEqual([row['id'] for row in self.app.agents()['unread']], ['unread'])
 
         # What is left stays when the thread gets old, when its agent goes on and when the user writes there, until the thread is archived.
         left = lambda: [(row['text'], row['title'], row['answered']) for row in self.app.agents()['owed']]
-        both = [('You need to restart the Mac once.', 'Read', False), ('You need to sign in again too.', 'Read', False)]
+        both = [('Restart the Mac once.', 'Read', False), ('Sign in again too.', 'Read', False)]
         self.assertEqual(sorted(left()), both)
         ids = {row['id'] for row in self.app.agents()['owed']}
         def tell(*what):
@@ -797,11 +801,12 @@ class Here(Base):
         self.assertEqual(left(), [])
 
     def test_what_an_agent_left_for_you(self):
-        for text, want in [('Merged.\n\nTwo are open, and both need something from you:\n\n- **a #3:** it needs a test build.\n- **b #1:** play the arena.\n\nDone.', ['A #3: it needs a test build.', 'B #1: play the arena.']),
-                           ("**One thing needs you:** the Grill's thread waits for approval.", ["The Grill's thread waits for approval."]),
-                           ('All good. You need to restart the Mac once.', ['You need to restart the Mac once.']),
-                           ("Nothing needs you. You don't need to do anything. If you want it, you need to ask.", []), ('## What you need to do\n\nRest.', []),
-                           ('It says "No jobs yet" until you send one.', [])]:
+        for text, want in [('Merged.\n\n## Needs you\n\n- **a #3:** run a test build.\n  In Xcode.\n- play the arena.\n\nDone.\n- Not this.', ['A #3: run a test build.', 'Play the arena.']),
+                           ('All good.\n\n**Needs you:** approve PR #7.', ['Approve PR #7.']), ('Needs you:\n1. Merge it.\n2. Publish it.', ['Merge it.', 'Publish it.']),
+                           ('**Needs you**\n\nRestart the Mac,\nthen sign in.\n\nMore.', ['Restart the Mac, then sign in.']), ('Needs you: nothing.', []), ('Needs you: None', []),
+                           ('## Needs you\n\n## Done\n\nAll of it.', []), ('```\nNeeds you: not this\n```', []),
+                           # Remarks, all of them once taken for requests.
+                           ('| Needs you | Scarlet |', []), ('Right now you have to remember a lot.', []), ('It waits for your approval.', []), ('A move that fails shows under Needs you.', [])]:
             self.assertEqual(self.app.threads.handed(text), want, text)
 
     def test_what_an_agent_does(self):
@@ -953,7 +958,7 @@ class Threads(Base):
 
     def test_another_machine(self):
         now, there = time.time(), self.home / 'oven'
-        self.make(there / '.t3/userdata/statev2.sqlite', now, ('done', 'completed', 'You need to restart the Mac once.', {}), ('busy', 'running', '', {}))
+        self.make(there / '.t3/userdata/statev2.sqlite', now, ('done', 'completed', 'Needs you: restart the Mac once.', {}), ('busy', 'running', '', {}))
         self.app.LEFT.write_text('{"mine": {"thread": "x", "text": "Still here.", "at": 1}}')
         with self.over_ssh(there):
             out = self.app.elsewhere('oven')
@@ -1108,6 +1113,32 @@ class Merging(Base):
     def test_unconfirmed_merge_is_not_reported_as_merged(self):
         with self.hub(gate=False, merged=False), self.assertRaisesRegex(self.app.Stop, 'did not confirm'):
             self.app.merge(self.URL, 'abc')
+
+    def test_merging_cookos_updates_it(self):
+        root, ran = self.home / 'cookos', self.home / 'ran'
+        (root / 'bin').mkdir(parents=True)
+        (root / 'bin/cook').write_text('')
+        (root / 'bin/cook-update').write_text(f'#!/bin/sh\necho went; touch "{ran}"\n')
+        (root / 'bin/cook-update').chmod(0o755)
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        def merged(origin, base='main'):
+            subprocess.run(['git', '-C', str(root), 'config', 'remote.origin.url', origin], check=True)
+            with self.hub(gate=False) as hub, mock.patch.object(self.app.shutil, 'which', return_value=str(root / 'bin/cook')):
+                answer = hub.side_effect
+                hub.side_effect = lambda *args, **more: {**answer(*args, **more), 'base': {'ref': base}}
+                self.assertEqual(self.app.merge(self.URL, 'abc'), {'merged': self.URL})
+            until = time.time() + (5 if self.app.UPDATE_LOG.exists() else 0)
+            while time.time() < until and not ran.exists():
+                time.sleep(.02)
+            return ran.exists()
+        self.assertFalse(merged('https://github.com/me/other.git'))
+        self.assertFalse(merged('https://github.com/me/x.git', base='idea'))
+        self.assertTrue(merged('git@github.com:me/x.git'))
+
+    def test_what_is_not_up_to_date(self):
+        self.assertEqual(self.app.behind(), [])
+        self.app.UPDATED.write_text('{"here": "The Pass did not build", "stove": "not updated: conflict"}')
+        self.assertEqual(self.app.behind(), ['This Mac: The Pass did not build', 'Stove: not updated: conflict'])
 
     def test_without_a_gate_it_only_merges(self):
         with self.hub(gate=False):
