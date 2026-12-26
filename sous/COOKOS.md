@@ -65,7 +65,8 @@ When the user asks for a site at an address, that is permission to publish that 
 - **It says the address is in use:** pick another one or ask. Never remove a DNS record or a Worker to make room.
 - **Everything in the folder becomes public.** Never publish personal details about the user or their family unless they are encrypted, as the `family-tree` repo does. There is no password option for other sites.
 - **It only does plain files.** If the site needs to save data or run code, say so before building it.
-- **t3os is not signed in to Cloudflare, on purpose.** There, or on any machine where the command says so, finish and check the site, push it, and give the user the exact command to run on The Counter. Do not sign in or ask for a token.
+- **t3os has a limited Cloudflare key** that only `cook site` uses. Do not read it, use it for anything else, or sign in to Cloudflare there.
+- **On a machine that is not signed in,** finish and check the site, push it, and give the user the exact command to run on The Counter.
 - Run `cook site down <address>` only when the user asked for that site to come down. `hewillcook.com` itself goes up with `cook publish`, never with this.
 
 ## Naming jobs

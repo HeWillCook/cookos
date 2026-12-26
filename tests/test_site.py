@@ -1,7 +1,8 @@
 """Run: python3 tests/test_site.py   Talks to a pretend cf, never to Cloudflare."""
-import importlib.machinery, importlib.util, io, json, shutil, sys, tempfile, unittest
+import importlib.machinery, importlib.util, io, json, os, shutil, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True          # Keep bin/ clean.
@@ -100,6 +101,21 @@ class Site(unittest.TestCase):
         self.workers['site-party-example-com'] = ['party.example.com']
         self.assertIn('is down', self.cook('down', 'party.example.com'))
         self.assertEqual(list(self.workers), ['hewillcook'])
+
+    def test_the_key_goes_only_to_cf(self):
+        real = importlib.util.module_from_spec(self.site.__spec__)
+        self.site.__spec__.loader.exec_module(real)
+        real.KEY = self.tmp / 'cloudflare.env'
+        real.CF = [sys.executable, '-c', 'import os; print(os.environ.get("CLOUDFLARE_API_TOKEN"))']
+        with mock.patch.dict(os.environ):
+            os.environ.pop('CLOUDFLARE_API_TOKEN', None)
+            self.assertEqual(real.cf(), 'None\n')
+            real.KEY.write_text('CLOUDFLARE_API_TOKEN=abc=1\nCLOUDFLARE_ACCOUNT_ID=2\n')
+            real.KEY.chmod(0o644)
+            self.assertRaisesRegex(real.Stop, 'chmod 600', real.cf)
+            real.KEY.chmod(0o600)
+            self.assertEqual(real.cf(), 'abc=1\n')
+            self.assertNotIn('CLOUDFLARE_API_TOKEN', os.environ)
 
     def test_list(self):
         self.assertIn('No sites are up', self.cook())
