@@ -197,6 +197,12 @@ rsync -a pantry:Pantry/Backups/Counter/Developer/<project>/ ~/Downloads/<project
 
 An older version comes from Pantry's nightly off-site copy, which keeps 7 days, 4 weeks and 6 months. On Pantry, `pantry-offsite.sh snapshots` lists them and `pantry-offsite.sh restore <snapshot> --target /tmp/back --include <path>` brings one back.
 
+## Keeping The Counter lean
+
+`cook clean` sweeps only disposable, rebuildable bloat on this Mac: clean, merged T3 worktrees untouched for 3+ days (dirty or unpushed worktrees keep all code and only drop untracked dependencies), untracked `node_modules`/`.next`/`dist`/`.venv`/`target` inside `~/Developer` repos idle for 14+ days, Homebrew/`uv`/`npm` caches, and `Voice2File` clips older than 30 days (moved to Trash). It never touches `~/Downloads`, `~/Desktop`, `~/School`, Brain, `.env` files, or Git-tracked files.
+
+Run `cook clean --dry-run` to preview, `cook clean` to sweep now, or `cook clean on` from `~/Developer/cookos` to run it automatically once a week (`~/Library/Logs/cook-clean.log`). Run the tests with `python3 tests/test_clean.py`.
+
 ## Project sessions
 
 Run `cook project` in Ghostty to search the folders directly under `~/Developer`, your courses and class repos in `~/School`, and any other active CookOS project sessions on this machine. Press Enter to open one or Escape to cancel. Inside tmux, **Option + P** opens the picker from any pane once a project has started. The binding is installed only if the key is free. The picker requires fzf and a recent tmux with popup support.
