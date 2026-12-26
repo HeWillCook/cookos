@@ -29,7 +29,7 @@ All are on Tailscale under these names.
 ### Repos to know
 
 - `cookos` (public): this system: the `cook` CLI, The Pass dashboard, both desktops, docs. Read `README.md`, `HOUSE-RULES.md` (before creating, moving or archiving files), `sous/COOKOS.md` or `remote/*.md` when the task is about that part.
-- `hewillcook` (GitHub `hewillcook.com`): my website. Publish with `cook publish` from here, only when I ask.
+- `hewillcook` (GitHub `hewillcook.com`): my website. Oven publishes what is merged on `main`. `cook publish` from here publishes this checkout as it is, so pull first, and only when I ask.
 - `cliproxyapi` (GitHub `ai-usage-dashboard`): publishes AI usage to hewillcook.com/building by itself. Don't add project names to it without asking.
 - `hewillcook-film`: film sources. Never delete `sources/`.
 - Shared agent skills come from a private repo; the links in `~/.claude/skills` point to it.
@@ -40,7 +40,7 @@ All are on Tailscale under these names.
 - Stove: `cook stove <command>` syncs this folder, runs it there and brings results back
 - Pantry: `cook find --json <words>`, `cook get <path>`
 - Sites: `cook site up <folder> <address>` publishes a plain site on Cloudflare; `cook site --json` lists them
-- Only when I ask: `cook lend <path>` (copies one Pantry folder to Oven, which can't reach Pantry), `cook store` (moves the Mac copy to Trash), `cook update` (restarts The Pass), `cook publish`, `cook site down`
+- Only when I ask: `cook lend <path>` (copies one Pantry folder to Oven, which can't reach Pantry; `--back` brings Oven's changes back), `cook store` (moves the Mac copy to Trash), `cook update` (restarts The Pass), `cook publish`, `cook site down`
 - Skip the interactive screens (bare `cook`, `btop`, `ncdu`, `lazygit`, `yazi`)
 
 ### Rules
