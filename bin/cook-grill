@@ -238,9 +238,9 @@ class Ticket:
                 if not done.returncode and done.stdout.startswith(b'\xff\xd8'):
                     new.write_bytes(done.stdout)
             else:
-                if newest.suffix.lower() in STILLS:
+                if newest.suffix.lower() in STILLS and shutil.which('sips'):
                     make = ['sips', '-s', 'format', 'jpeg', '-Z', '960', str(newest), '--out', str(new)]
-                else:                               # For a video, the most typical of its first frames.
+                else:                               # For a video, the most typical of its first frames. Also a still where there is no sips, like Oven.
                     make = [shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(newest),
                             '-vf', 'thumbnail,scale=960:-2', '-frames:v', '1', '-pix_fmt', 'yuvj420p', str(new)]
                 done = subprocess.run(make, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)

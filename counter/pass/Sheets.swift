@@ -72,7 +72,7 @@ struct JobSheet: View {
     init(id: String, room: CGSize) {
         self.id = id
         self.room = room
-        _lines = State(initialValue: Log.tail(Pass.jobs.appendingPathComponent("\(id).log"), 250))
+        _lines = State(initialValue: Log.tail(Pass.log(id), 250))
     }
 
     var body: some View {
@@ -105,10 +105,10 @@ struct JobSheet: View {
                     }
                 }
                 HStack(spacing: 18) {
-                    if let result = job.result { Button(job.changed == nil ? "Show results in Finder" : "Show what is there now") { Pass.reveal(result) }.buttonStyle(KeyStyle()) }
+                    if job.machine == nil, let result = job.result { Button(job.changed == nil ? "Show results in Finder" : "Show what is there now") { Pass.reveal(result) }.buttonStyle(KeyStyle()) }
                     if job.bad, model.failures.contains(where: { $0.id == job.id }) { Button("Dismiss") { model.dismiss(job.id) }.buttonStyle(KeyStyle()) }
-                    Button("Open project folder") { NSWorkspace.shared.open(URL(fileURLWithPath: job.folder)) }
-                    CopyButton(title: job.bad ? "Copy command to retry" : "Copy command", text: "cd \(Say.quoted(job.folder)) && cook grill run \(job.name.contains(" ") ? "--name \(Say.quoted(job.name)) " : "")\(job.line)")
+                    if job.machine == nil { Button("Open project folder") { NSWorkspace.shared.open(URL(fileURLWithPath: job.folder)) } }
+                    CopyButton(title: (job.bad ? "Copy command to retry" : "Copy command") + (job.machine.map { " on \(Say.machine($0))" } ?? ""), text: "cd \(Say.quoted(job.folder)) && cook grill run \(job.name.contains(" ") ? "--name \(Say.quoted(job.name)) " : "")\(job.line)")
                     Spacer()
                     if !job.over { Button(job.waiting ? "Stop waiting" : "Stop job") { asking = true }.buttonStyle(LinkStyle(color: Ink.fail)) }
                 }
@@ -123,7 +123,7 @@ struct JobSheet: View {
             .confirmationDialog("Stop \(job.name)?", isPresented: $asking) {
                 Button(job.waiting ? "Stop waiting" : "Stop job", role: .destructive) { model.stop(job) }
             } message: {
-                Text(job.waiting ? "It leaves the line. If it starts before this reaches it, it goes on." : "The Grill ends it right away. Files it already made stay on the Grill and do not come back here.")
+                Text(job.waiting ? "It leaves the line. If it starts before this reaches it, it goes on." : "The Grill ends it right away. Files it already made stay on the Grill and do not come back \(job.machine.map { "to \(Say.machine($0))" } ?? "here").")
             }
         } else {
             // A job that stopped waiting leaves no record.
@@ -155,7 +155,7 @@ struct JobSheet: View {
                              value: file.state == "same" ? "As it was" : file.state == "gone" ? "Moved or deleted" : file.count > 1 ? "\(file.touched) changed since" : "Written over\(at)",
                              color: file.state == "same" ? Ink.soft : Ink.look, keeps: .value).padding(.horizontal, 6).padding(.vertical, 3)
                     }
-                    .buttonStyle(RowStyle()).disabled(file.state == "gone")
+                    .buttonStyle(RowStyle()).disabled(file.state == "gone" || job.machine != nil)
                 }
                 if files.more > 0 { Note(text: "\(files.more) more came back. Their names were not kept.").padding(6) }
             }
@@ -188,7 +188,7 @@ struct JobSheet: View {
                     Text("\(gone) of those \(among) files \(gone == 1 ? "is" : "are") gone from the folder.").foregroundStyle(Ink.look)
                 } else if let changed = job.changed {
                     let one = job.result.map { !$0.hasSuffix("/") && changed == 1 } ?? false
-                    Text("\(one && !Say.files(job).contains(" in ") ? "That file was" : "\(changed) of those files \(changed == 1 ? "was" : "were")") written over\(job.since.map { " \(Say.when($0))" } ?? " since"), so Finder shows something newer.\(job.preview?.isEmpty == false ? " The picture here is still from this job." : "")").foregroundStyle(Ink.look)
+                    Text("\(one && !Say.files(job).contains(" in ") ? "That file was" : "\(changed) of those files \(changed == 1 ? "was" : "were")") written over\(job.since.map { " \(Say.when($0))" } ?? " since"), so what is there now is newer.\(job.preview?.isEmpty == false ? " The picture here is still from this job." : "")").foregroundStyle(Ink.look)
                 }
             } else if job.stage == "stopped" {
                 Text("Files it already made stayed on the Grill.").foregroundStyle(Ink.soft)
@@ -197,7 +197,8 @@ struct JobSheet: View {
             } else if let into = job.into {
                 Text("Saves to \(into) in the project folder, once it is done.").foregroundStyle(Ink.soft)
             }
-            Text(["\(Say.program(job)) on the Grill", job.ran.map { "started \(Say.when($0))" } ?? "", job.by.map { "sent by \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(Face.small).foregroundStyle(Ink.soft)
+            if let machine = job.machine, let result = job.result { Text("Its files are on \(Say.machine(machine)), in \(result)").font(Face.small).foregroundStyle(Ink.ink).textSelection(.enabled).lineLimit(1).truncationMode(.middle).help(result) }
+            Text(["\(Say.program(job)) on the Grill", job.machine.map { "from \(Say.machine($0))" } ?? "", job.ran.map { "started \(Say.when($0))" } ?? "", job.by.map { "sent by \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(Face.small).foregroundStyle(Ink.soft)
             Text((job.folder as NSString).abbreviatingWithTildeInPath).font(Face.small).foregroundStyle(Ink.soft).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(job.folder)
             Text(job.line).font(Face.code).foregroundStyle(Ink.soft).textSelection(.enabled).lineLimit(2)
         }

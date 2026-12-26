@@ -55,7 +55,7 @@ final class Stay: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         await MainActor.run {
             // By now a later job may have written over it. Then its own sheet says so.
             let job = PassModel.shared.jobs?.first { $0.id == id }
-            if show, let job, let result = job.result, job.fate == nil { Pass.reveal(result) } else { Pass.front(.job(id)) }
+            if show, let job, job.machine == nil, let result = job.result, job.fate == nil { Pass.reveal(result) } else { Pass.front(.job(id)) }
         }
     }
 

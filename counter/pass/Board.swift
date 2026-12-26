@@ -191,7 +191,7 @@ struct NowPlate: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(job.name).font(Face.strong).foregroundStyle(Ink.ink)
                             Text(model.turn(job)).foregroundStyle(Ink.ink)
-                            Text("\(Say.usual(job)). " + (job.by.map { "Sent by \($0), " } ?? "") + "\(job.by == nil ? "Has" : "has") waited \(Say.rough(Date().timeIntervalSince1970 - job.started))").font(Face.small).foregroundStyle(Ink.soft)
+                            Text("\(Say.usual(job)). " + (job.by.map { "Sent by \($0)\(job.machine.map { " on \(Say.machine($0))" } ?? ""), " } ?? job.machine.map { "Sent from \(Say.machine($0)), " } ?? "") + "\(job.by == nil && job.machine == nil ? "Has" : "has") waited \(Say.rough(Date().timeIntervalSince1970 - job.started))").font(Face.small).foregroundStyle(Ink.soft)
                         }
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

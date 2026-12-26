@@ -94,7 +94,7 @@ struct Lead: View {
             Text("\(Say.program(job)) on the Grill, started \(Say.moment(job.ran ?? job.started))").foregroundStyle(Ink.soft).minimumScaleFactor(0.85).padding(.top, 2)
             let into = job.into.map { "Saves to \($0)" }
             ViewThatFits(in: .horizontal) {
-                if let into, job.by != nil { HStack(spacing: 5) { Text("\(into),"); Sender(job: job, lead: "sent by") } }
+                if let into, job.by != nil || job.machine != nil { HStack(spacing: 5) { Text("\(into),"); Sender(job: job, lead: "sent by") } }
                 VStack(alignment: .leading, spacing: 2) { if let into { Text(into) }; Sender(job: job).minimumScaleFactor(0.85) }
             }
             .foregroundStyle(Ink.soft)
@@ -297,6 +297,7 @@ struct JobRow: View {
                 HStack(spacing: 5) {
                     Glyph(sign: .kind(job), size: 13)
                     Text(job.name).font(wide ? Face.strong : Face.smallStrong).foregroundStyle(Ink.ink).lineLimit(wide || tall ? 1 : 2).minimumScaleFactor(0.85)
+                    if job.machine != nil { Host(machine: job.machine) }
                 }
                 if let fate = job.fate, job.stage == "done" {
                     ViewThatFits(in: .horizontal) {

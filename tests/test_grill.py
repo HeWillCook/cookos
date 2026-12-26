@@ -201,6 +201,15 @@ class Grill(unittest.TestCase):
             self.assertEqual(about['picture'], 'new.png')
             self.assertTrue((self.grill.JOBS / f'{about["id"]}.jpg').read_bytes().startswith(b'\xff\xd8'))
 
+    def test_a_still_without_sips_is_shrunk_with_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'a.png').write_bytes(PIXEL)
+            ticket = self.grill.Ticket(Path(folder), 'there', ['blender'])
+            with mock.patch.object(self.grill.shutil, 'which', side_effect=lambda name: None if name == 'sips' else f'/usr/bin/{name}'), \
+                    mock.patch.object(self.grill.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
+                ticket.picture(['./a.png'])
+            self.assertEqual(run.call_args[0][0][0], '/usr/bin/ffmpeg')
+
     def test_the_grill_shrinks_what_the_mac_cannot_read(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, 'out').mkdir()

@@ -199,12 +199,15 @@ struct Sender: View {
     let job: Job
     var lead = "Sent by"
     var body: some View {
-        if let by = job.by {
+        if job.by != nil || job.machine != nil {
             HStack(spacing: 5) {
-                Text(lead)
-                if let maker = job.maker { Glyph(sign: .maker(maker), size: 13) }
-                Text(by).foregroundStyle(Ink.ink)
-                if let group = job.group { Glyph(sign: .group(group), size: 12) }
+                if let by = job.by {
+                    Text(lead)
+                    if let maker = job.maker { Glyph(sign: .maker(maker), size: 13) }
+                    Text(by).foregroundStyle(Ink.ink)
+                    if let group = job.group { Glyph(sign: .group(group), size: 12) }
+                }
+                if job.machine != nil { Host(machine: job.machine) }
             }
         }
     }

@@ -124,7 +124,7 @@ struct GrillStrip: View {
         let gpu = model.grill?.gpu, live = model.stale("grill") == nil && model.grill?.state == "on"
         let warning = job.flatMap { model.doubt($0) ?? model.stalled($0) }
         let eta = job.flatMap { model.due($0) }.map { "~\(Say.span($0 - Date().timeIntervalSince1970)) left" }
-        let subtitle = [gpu?.name, job.map(Say.program)].compactMap { $0 }.joined(separator: " · ")
+        let subtitle = [gpu?.name, job.map(Say.program), job?.machine.map(Say.machine)].compactMap { $0 }.joined(separator: " · ")
         return Button {
             if let job { model.show(.job(job.id)) } else { model.page = .grill }
         } label: {
