@@ -40,7 +40,7 @@ All are on Tailscale under these names.
 - Stove: `cook stove <command>` syncs this folder, runs it there and brings results back
 - Pantry: `cook find --json <words>`, `cook get <path>`
 - Sites: `cook site up <folder> <address>` publishes a plain site on Cloudflare; `cook site --json` lists them
-- Only when I ask: `cook store` (moves the Mac copy to Trash), `cook update` (restarts The Pass), `cook publish`, `cook site down`
+- Only when I ask: `cook lend <path>` (copies one Pantry folder to Oven, which can't reach Pantry), `cook store` (moves the Mac copy to Trash), `cook update` (restarts The Pass), `cook publish`, `cook site down`
 - Skip the interactive screens (bare `cook`, `btop`, `ncdu`, `lazygit`, `yazi`)
 
 ### Rules

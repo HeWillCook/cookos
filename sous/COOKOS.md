@@ -40,6 +40,7 @@ Prefer non-blocking `cook` commands instead of interactive TUIs (`ncdu`, `btop`,
 - `cook setup --check` — verify all CookOS config symlinks and includes without modifying files
 - `cook counter --json` — what is on this machine, with `safe: false` for anything not saved elsewhere
 - `cook find --json <words>` and `cook get <path>` — search Pantry, then copy one path here
+- `cook lend <path>` — copy one thing from Pantry's `Developer` or `Media` to Oven, which cannot reach Pantry. Run it only when the user asks. See [Files from Pantry](../remote/t3os.md#files-from-pantry)
 - `cook store --dry-run <path>` — preview archiving. Never run `cook store` without `--dry-run` unless the user asked for that item to be put away
 - `cook backup status` — when The Counter was last copied to Pantry. `cook backup` copies it now
 - `cook clean --dry-run [--json]` — preview what goes: finished worktrees after 3 idle days, unfinished ones after 14 (work saved to `refs/archive/`, ignored files to `~/Developer/.kept`), dependencies in idle repos, package caches. `cook clean on` runs it weekly

@@ -351,11 +351,13 @@ class Grill(unittest.TestCase):
 
     def test_oven_is_shut_in_before_its_key_is_written(self):
         setup = (ROOT / 'grill/ssh.ps1').read_text()
-        key = setup.index('Set-Content $OvenKeys')
+        key = setup.index('Move-Item $OvenNext $OvenKeys')
         for wall in ('Remove-Item $OvenKeys', 'New-NetFirewallRule -Name $OvenRule', '[CookOS.Walls]::Add', 'icacls $folder.FullName /deny',
                      'icacls $Low /setintegritylevel L'):
             self.assertLess(setup.index(wall), key, wall)
-        self.assertIn('ForceCommand $Low $OvenHome', setup)
+        self.assertNotIn('Set-Content $OvenKeys', setup)
+        self.assertIn('ForceCommand $Desk $OvenHome', setup)
+        self.assertIn('"low.exe"', (ROOT / 'grill/desk.cs').read_text())        # Which hands everything on to it.
         self.assertIn('127.0.0.0/8', setup)
 
     def test_job_output_handles_split_end_marker(self):

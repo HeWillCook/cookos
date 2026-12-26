@@ -22,6 +22,7 @@ Everyday:
 More:
   cook dev [project]           Open a project already on Stove by name
   cook get <path>              Bring one Pantry path here
+  cook lend <path>             Copy one Pantry path to Oven, which cannot open Pantry
   cook counter [--json]        Show what is out here and what is saved elsewhere
   cook status [--json]         Quick health check (host, disk, Tailscale, tmux)
   cook storage [folder]        Explore disk usage on this machine
@@ -196,7 +197,7 @@ case "${1:-}" in
         fi
         exec "$(dirname "$(realpath "$0")")/cook-pantry" "$@"
         ;;
-    find|get|store|counter)
+    find|get|lend|store|counter)
         exec "$(dirname "$(realpath "$0")")/cook-pantry" "$@"
         ;;
     backup)

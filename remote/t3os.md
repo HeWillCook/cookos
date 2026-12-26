@@ -35,18 +35,19 @@ The one way through the walls. `cook grill run` works on Oven, into a sandboxed 
 | --- | --- |
 | Tailscale policy | `tag:t3os` reaches the Grill on TCP 22 and nothing else |
 | Grill account `oven` | No admin rights. It cannot open your files, the files of `cook` or the folders made straight on a drive, such as `C:\tools`. Run `ssh.ps1` again after adding one |
-| Low integrity ([low.cs](../grill/low.cs)) | Everything it starts can change nothing outside `C:\ProgramData\CookOS\oven` and the job lock, whatever a folder's permissions say. This matters because game launchers leave their program folders open to every account |
+| Low integrity ([low.cs](../grill/low.cs)) | Everything it starts can change nothing outside `C:\ProgramData\CookOS\oven`, the job lock and the hidden desktop below, whatever a folder's permissions say. This matters because game launchers leave their program folders open to every account |
+| Hidden desktop ([desk.cs](../grill/desk.cs)) | Each SSH login gets a Windows desktop of its own that nobody sees. `desk.cs` lets its jobs open windows there, which Chrome needs even when headless. Your own desktop is in another session, out of reach |
 | Network ([walls.cs](../grill/walls.cs) and Windows Firewall) | The internet over IPv4 only. Not the home network, the tailnet or anything listening on the Grill itself. GlazeWM listens there and takes a command that runs any program. So a job cannot use `localhost` |
-| SSH | Only from Oven's Tailscale address, with no terminal and no port forwarding. Whatever it asks for starts through `low.cs` |
+| SSH | Only from Oven's Tailscale address, with no terminal and no port forwarding. Whatever it asks for starts through `desk.cs`, then `low.cs` |
 
 Windows' own file sharing and ping run as the system and get past the network rules, so shares at home need their passwords.
 
-After changing any of this, try it from Oven before trusting it: connect to `127.0.0.1:6123`, the router and the Mac, and write a file to `C:\ProgramData`. All four must fail.
+After changing any of this, try it from Oven before trusting it: connect to `127.0.0.1:6123`, the router and the Mac, and write a file to `C:\ProgramData`. All four must fail. Then run the browser below, which must work.
 
 **Setting it up:**
 
 1. On Oven: `ssh-keygen -t ed25519 -N '' -C oven -f ~/.ssh/cook_grill_ed25519`, and add `Host grill` to `~/.ssh/config` with the Grill's name, `User oven` and that key. Copy the Grill's line from the Mac's `~/.ssh/known_hosts`.
-2. On the Grill, as admin: `grill\ssh.ps1 -OvenKey '<the .pub line>' -OvenAddress <Oven's tailscale ip -4>`.
+2. On the Grill, as admin: `grill\ssh.ps1 -OvenKey '<the .pub line>' -OvenAddress <Oven's tailscale ip -4>`. After a change to these files, `cook update` there and then `grill\ssh.ps1` alone builds it all again with the same key.
 3. In the Tailscale policy, add the grant, and change `tests` so that port is accepted and the rest still denied:
 
    ```json
@@ -54,6 +55,41 @@ After changing any of this, try it from Oven before trusting it: connect to `127
    ```
 
 Oven cannot wake the Grill, so its jobs run only while the Grill is on. The Proxmox firewall keeps Oven off the home network, so files travel through a Tailscale relay: fine for scripts and scenes, slow for large footage. The Pass shows that the Grill is taken, without the progress of Oven's job. To cut Oven off, remove the grant.
+
+### A browser with a graphics card
+
+Oven's own Chrome draws without one, so it cannot show how smooth a page is. Chrome on the Grill can. In a job folder of its own, not the repo:
+
+1. Once, as a job: `npm init -y`, `npm i puppeteer-core @puppeteer/browsers`, then `npx @puppeteer/browsers install chrome@stable --path chrome`. It stays in the job's folder there until `cook grill clean`.
+2. Start it from a Node script, as a job:
+
+   ```js
+   puppeteer.launch({ executablePath, pipe: true, userDataDir: path.resolve('profile'),
+                      args: ['--no-sandbox', '--use-angle=d3d11', '--ignore-gpu-blocklist'] })
+   ```
+
+3. Jobs cannot use `localhost`. Send the built site along, open a made-up address such as `https://site.test/`, and answer its requests from disk with `page.setRequestInterception(true)`.
+
+- **`--no-sandbox` is right here, and only here.** Chrome's sandbox cannot start inside the job's own. A page that breaks out of Chrome gets what every job there already has. So open only our own pages with it.
+- `WEBGL_debug_renderer_info` should name the RTX 3060. If it says SwiftShader, the numbers mean nothing.
+- There is no screen, so Chrome paces itself at 60 frames a second. Long frames are real, but it says nothing about 120 Hz screens, Safari or phones.
+
+## Files from Pantry
+
+Some projects need files too big for Git, such as film frames. Oven has no route to Pantry and must not get one: Pantry's backup of the Mac holds `.env` files and personal papers. The files are sent instead, from the Mac:
+
+```sh
+cook lend Developer/<project>
+```
+
+It copies that one folder from Pantry to the same path in Oven's home, and checks every file. The Mac passes it along without storing it, and Oven gets no key or address.
+
+- Only single things inside `Developer` and `Media` can go. Files that look like secrets, `.git`, links and folders a command can rebuild stay behind.
+- It never replaces anything on Oven. If Oven's copy has changed, move it aside there first.
+- Pantry keeps the original. Changes made on Oven do not go back by themselves, and only the weekly VM backup holds them.
+- To take it back: `ssh oven rm -r Developer/<project>`, after checking for changes worth keeping.
+
+Lent so far: `Developer/hewillcook-film`, for the opening film of hewillcook.com.
 
 ## Steps
 

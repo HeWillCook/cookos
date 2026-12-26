@@ -374,6 +374,7 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 | `cook pantry open` | Opens Pantry directly in Finder (auto-connecting if needed) |
 | `cook counter` | Lists what is out in `~/Developer` and `~/School`, and whether it is saved anywhere else |
 | `cook get <path>` | Copies one Pantry path here without the picker |
+| `cook lend <path>` | Copies one Pantry path to Oven, which [has no access of its own](remote/t3os.md#files-from-pantry) |
 
 `cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
 
