@@ -2,14 +2,17 @@
 """Sweep disposable bloat on this Mac without touching your real work.
 
 Removes only things a command can rebuild:
-  - Clean, merged T3 worktrees untouched for 3+ days (dirty/unpushed ones keep all code and only drop rebuildable deps)
+  - Clean, merged T3 worktrees untouched for 3+ days
+  - Unfinished T3 worktrees of ~/Developer projects untouched for 14+ days, once their uncommitted work is saved
+    under refs/archive/ in the project. Unmerged branches always stay, and so does unfinished coursework
   - Untracked node_modules, .next, dist, .venv, target, etc. inside ~/Developer repos idle for 14+ days
   - Homebrew, uv, and npm caches
   - Voice2File clips older than 30 days (moved to Trash, never erased)
 
-Never touches ~/Downloads, ~/Desktop, ~/School, Brain, .env files, or committed files.
+Files Git ignores and no command rebuilds, like .env, move to ~/Developer/.kept before their worktree goes.
+Never touches ~/Downloads, ~/Desktop, ~/School, Brain, or committed files.
 """
-import argparse, fcntl, json, os, plistlib, shutil, subprocess, sys, time
+import argparse, filecmp, fcntl, json, os, plistlib, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HOME = Path(os.path.realpath(Path.home()))
@@ -24,6 +27,8 @@ AGENT = HOME / 'Library/LaunchAgents/local.cookos.clean.plist'
 LOG = HOME / 'Library/Logs/cook-clean.log'
 DUE = 6 * 24 * 3600 + 20 * 3600  # Run roughly once a week.
 DAY = 24 * 3600
+ABANDONED = 14        # Days until a worktree with unfinished work is saved and removed.
+MADE = ('.DS_Store', 'next-env.d.ts', '.tsbuildinfo', '.pyc')      # Ignored files that some tool writes again.
 
 
 class Stop(Exception):
@@ -163,17 +168,88 @@ def git_common_dir(wt):
     return (wt / said.stdout.strip()).resolve()
 
 
-def remove_worktree(wt):
+def git(where, *args, **env):
+    said = subprocess.run(['git', '-C', str(where), *args], capture_output=True, text=True, env={**os.environ, **env})
+    if said.returncode:
+        raise OSError(f'git {args[0]}: {said.stderr.strip()[:200]}')
+    return said.stdout
+
+
+def only_here(wt, main):
+    """Files in wt that Git ignores, no command rebuilds, and the project's own folder does not have."""
+    said = git(wt, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z')
+    known, out = {}, []
+
+    def generated(folder):
+        if folder == Path('.'):
+            return False
+        if folder not in known:
+            top = wt / folder.parent
+            known[folder] = generated(folder.parent) or is_generated_dir(str(top), folder.name, os.listdir(top))
+        return known[folder]
+    for name in filter(None, said.split('\0')):
+        path = Path(name)
+        if name.endswith(MADE) or generated(path.parent):
+            continue
+        twin = main / path
+        if (wt / path).is_file() and twin.is_file() and filecmp.cmp(wt / path, twin, shallow=False):
+            continue
+        out.append(path)
+    return out
+
+
+def in_developer(wt, dev_root):
+    """Coursework and anything else from outside ~/Developer is never removed unfinished."""
     common = git_common_dir(wt)
-    if common and common.exists():
-        repo_dir = common.parent if common.name == '.git' else common
-        said = subprocess.run(['git', '-C', str(repo_dir), 'worktree', 'remove', str(wt)], capture_output=True, text=True)
-        if said.returncode == 0:
+    return bool(common) and common.is_relative_to(os.path.realpath(dev_root))
+
+
+def save_work(wt, name):
+    """Commit everything uncommitted in wt to refs/archive/wip/<name>, without moving any branch."""
+    if worktree_is_clean(wt):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        index = {'GIT_INDEX_FILE': os.path.join(tmp, 'index')}
+        git(wt, 'read-tree', 'HEAD', **index)
+        git(wt, 'add', '-A', **index)
+        tree = git(wt, 'write-tree', **index).strip()
+        commit = git(wt, 'commit-tree', tree, '-p', 'HEAD', '-m', f'Uncommitted work from {name}, saved by cook clean').strip()
+        git(wt, 'update-ref', f'refs/archive/wip/{name}', commit, '')       # The '' refuses to replace an older one.
+
+
+def drop_merged_branch(repo, name):
+    """Delete a branch whose commits are all in the default branch. Any other stays: only the user throws those away."""
+    tip = git(repo, 'rev-parse', f'refs/heads/{name}').strip()
+    for ref in default_branches(repo):
+        if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', tip, ref], capture_output=True).returncode == 0:
+            git(repo, 'update-ref', '-d', f'refs/heads/{name}', tip)
             return
-    shutil.rmtree(wt)
-    if common and common.exists():
-        repo_dir = common.parent if common.name == '.git' else common
-        subprocess.run(['git', '-C', str(repo_dir), 'worktree', 'prune'], capture_output=True)
+
+
+def default_branches(repo):
+    refs = ('refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master')
+    return [ref for ref in refs if subprocess.run(['git', '-C', str(repo), 'rev-parse', '-q', '--verify', ref], capture_output=True).returncode == 0]
+
+
+def remove_worktree(wt, kept):
+    """Save what exists only in wt, then remove it. If any of that fails, wt stays."""
+    common = git_common_dir(wt)
+    if not common or not common.exists():
+        raise OSError('its project is gone, so this folder may be the only copy')
+    repo = common.parent if common.name == '.git' else common
+    branch = git(wt, 'branch', '--show-current').strip()
+    save_work(wt, branch or wt.name)
+    for path in only_here(wt, repo):
+        target = kept / time.strftime('%Y-%m-%d') / wt.parent.name / wt.name / path
+        if target.exists() or target.is_symlink():
+            raise OSError(f'{target} is taken')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(wt / path), str(target))
+    git(repo, 'worktree', 'remove', '--force', str(wt))         # Forced, because Git counts the saved work as in the way.
+    if branch and branch not in ('main', 'master'):
+        drop_merged_branch(repo, branch)
+    if not any(wt.parent.iterdir()):
+        wt.parent.rmdir()
 
 
 def move_to_trash(path, trash_dir=TRASH):
@@ -185,7 +261,7 @@ def move_to_trash(path, trash_dir=TRASH):
     shutil.move(str(path), str(target))
 
 
-def scan_worktrees(worktrees_root, wt_days, now, cwd):
+def scan_worktrees(worktrees_root, wt_days, now, cwd, dev_root=DEVELOPER):
     """Return list of actions: ('worktree'|'deps', Path, bytes, reason)."""
     actions = []
     if not worktrees_root.is_dir():
@@ -206,6 +282,8 @@ def scan_worktrees(worktrees_root, wt_days, now, cwd):
             age_days = int((now - age_ts) // DAY)
             if worktree_is_clean(wt) and worktree_is_merged(wt):
                 actions.append(('worktree', wt, dir_size(wt), f'clean & merged, idle {age_days}d'))
+            elif age_days >= max(ABANDONED, wt_days) and in_developer(wt, dev_root):
+                actions.append(('worktree', wt, dir_size(wt), f'unfinished, idle {age_days}d, work saved first'))
             else:
                 for gen in find_generated(wt):
                     sz = dir_size(gen)
@@ -312,7 +390,7 @@ def remember(**news):
 
 
 def run(dry=False, scheduled=False, wt_days=3, repo_days=14, voice_days=30, as_json=False,
-        worktrees_root=WORKTREES, dev_root=DEVELOPER, voice_dir=VOICE_DIR, trash_dir=TRASH, run_caches=True):
+        worktrees_root=WORKTREES, dev_root=DEVELOPER, voice_dir=VOICE_DIR, trash_dir=TRASH, run_caches=True, kept=None):
     now = time.time()
     if scheduled and now - remembered().get('at', 0) < DUE:
         return
@@ -325,7 +403,7 @@ def run(dry=False, scheduled=False, wt_days=3, repo_days=14, voice_days=30, as_j
     with lock:
         cwd = Path(os.path.realpath(os.getcwd()))
         actions = (
-            scan_worktrees(worktrees_root, wt_days, now, cwd)
+            scan_worktrees(worktrees_root, wt_days, now, cwd, dev_root)
             + scan_developer(dev_root, repo_days, now, cwd)
             + scan_voice(voice_dir, voice_days, now)
         )
@@ -337,7 +415,7 @@ def run(dry=False, scheduled=False, wt_days=3, repo_days=14, voice_days=30, as_j
             for kind, path, _, _ in actions:
                 try:
                     if kind == 'worktree':
-                        remove_worktree(path)
+                        remove_worktree(path, kept or dev_root / '.kept')
                     elif kind == 'deps':
                         shutil.rmtree(path)
                     elif kind == 'voice':
