@@ -294,6 +294,8 @@ struct Sous: Decodable {
         var opened: Double?
         var additions, deletions, files: Int?
         var id: String { url }
+        /// Its commit, and how its review, checks and merge are.
+        var standing: String { "\(head ?? "") \(state ?? "")" }
         /// Nothing stands between it and a merge but the user.
         var yours: Bool { can == true && !draft && closed == 0 && head?.isEmpty == false }
     }
@@ -511,6 +513,8 @@ final class PassModel: ObservableObject {
     private var asked: [String: Date] = [:]
     private var busy: Set<String> = []
     private var readAt: [String: Date] = [:]
+    /// How each pull request stood when it was last read.
+    private var readAs: [String: String] = [:]
     private var heard: [String: Data] = [:]
     private var shown: [String: String] = [:]
     private var timer: Timer?
@@ -615,6 +619,7 @@ final class PassModel: ObservableObject {
         let visible = visible
         if !running.isEmpty { light?.show(running) }        // Its last answer can get old without a new one.
         if visible, page == .pulls { refresh(shownPull) }
+        readAhead()
         for part in ["jobs", "moves", "history", "grill", "kitchen", "trends", "counter", "tailnet", "agents", "record"] + Self.machines + ["pulls", "sous", "unsaved", "activity", "processes", "space", "usage"] {
             guard !busy.contains(part), let pace = pace(part, visible: visible),
                   Date().timeIntervalSince(asked[part] ?? .distantPast) >= pace else { continue }
@@ -756,17 +761,31 @@ final class PassModel: ObservableObject {
         read(url)
     }
 
-    func read(_ url: String) {
+    /// Read every pull request that may need a merge before it is clicked, also with the window closed, so it opens at once.
+    /// One at a time, and the ones that can be merged first.
+    private func readAhead() {
+        guard stale("pulls") == nil, !busy.contains(where: { $0.hasPrefix("pr ") }) else { return }
+        let next = pulls.first { pull in
+            guard pull.closed == 0, !pull.draft, !mergedHere.contains(pull.url) else { return false }
+            // It changed, or the last try did not get its newest commit.
+            return readAs[pull.url] != pull.standing || reviews[pull.url]?.head != pull.head && -(readAt[pull.url] ?? .distantPast).timeIntervalSinceNow > 60
+        }
+        if let next { read(next.url, ahead: true) }
+    }
+
+    /// `ahead` is a read nobody asked for, so it fails quietly and is tried again when the pull request is opened.
+    func read(_ url: String, ahead: Bool = false) {
         let key = "pr \(url)"
         guard busy.insert(key).inserted else { return }
         readAt[url] = Date()
+        readAs[url] = pulls.first { $0.url == url }?.standing
         Task {
             let said = await Pass.run("cook-pass", ["pr", url])
             busy.remove(key)
             if said.code == 0, let next = try? JSONDecoder().decode(Review.self, from: said.out) {
                 reviews[url] = next
                 unread[url] = nil
-            } else {
+            } else if !ahead {
                 unread[url] = said.error.split(separator: "\n").last.map(String.init) ?? "It could not be read"
             }
         }
