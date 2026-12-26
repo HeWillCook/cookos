@@ -82,7 +82,7 @@ workspaces() {
                 mkdir -p "$bundle/Contents/MacOS"
                 cp "$root/counter/WorkspaceBar.plist" "$bundle/Contents/Info.plist"
                 # Some toolchains assume a newer macOS than this Mac has, and then the app will not open.
-                swiftc -target "$(uname -m)-apple-macosx14.0" "$@" -o "$binary"
+                "$root/bin/cook-swiftc" -target "$(uname -m)-apple-macosx14.0" "$@" -o "$binary"
                 codesign --force --deep --sign - "$bundle" >/dev/null 2>&1 || true
             fi
             "$binary" "$cli" --check

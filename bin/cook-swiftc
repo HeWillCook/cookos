@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Build SwiftUI apps even when the default SDK needs macros missing from Command Line Tools."""
+from pathlib import Path
+import subprocess
+import sys
+
+
+def compile_app(args, sdks):
+    first = subprocess.run(['swiftc', *args], stderr=subprocess.PIPE)
+    if first.returncode:
+        default = (sdks / 'MacOSX.sdk').resolve()
+        for sdk in sorted(sdks.glob('MacOSX*.sdk'), reverse=True):
+            if sdk.is_symlink() or sdk.resolve() == default:
+                continue
+            retry = subprocess.run(['swiftc', '-sdk', str(sdk), *args], stderr=subprocess.PIPE)
+            if not retry.returncode:
+                sys.stderr.buffer.write(retry.stderr)
+                return 0
+    # Keep the original diagnostics if no installed SDK worked.
+    sys.stderr.buffer.write(first.stderr)
+    return first.returncode
+
+
+if __name__ == '__main__':
+    sys.exit(compile_app(sys.argv[1:], Path('/Library/Developer/CommandLineTools/SDKs')))

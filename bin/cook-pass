@@ -1657,21 +1657,6 @@ def forget():
 CARRIES = ['cook-pass', 'cook-grill', 'cook-status', 'cook-threads', 'cook-wake', 'cook-pantry']
 
 
-def compiled(command, sdks=Path('/Library/Developer/CommandLineTools/SDKs')):
-    """Run swiftc. Command Line Tools can ship a newest SDK they cannot build SwiftUI with, so an older one beside it gets a try."""
-    first = subprocess.run(command, capture_output=True, text=True)
-    if not first.returncode:
-        sys.stderr.write(first.stderr)
-        return True
-    newest = (sdks / 'MacOSX.sdk').resolve()
-    for sdk in sorted(sdks.glob('MacOSX*.sdk'), reverse=True):
-        if not sdk.is_symlink() and sdk.resolve() != newest:
-            if not subprocess.run(command, env={**os.environ, 'SDKROOT': str(sdk)}, capture_output=True).returncode:
-                return True
-    sys.stderr.write(first.stderr)
-    return False
-
-
 def build(app):
     """Compile into a scratch bundle, then swap it in, so a failed build leaves the old app alone."""
     parts = [ROOT / 'counter/Forge.swift', *sorted((ROOT / 'counter/pass').glob('*.swift'))]
@@ -1690,7 +1675,7 @@ def build(app):
         binary = inside / 'MacOS/ThePass'
         # Name the oldest macOS it runs on. Some toolchains assume a newer one than this Mac has, and then it will not open.
         target = f'{os.uname().machine}-apple-macosx14.0'
-        if not compiled(['swiftc', '-O', '-target', target, '-parse-as-library', *map(str, parts), '-o', str(binary)]):
+        if subprocess.run([str(HERE / 'cook-swiftc'), '-O', '-target', target, '-parse-as-library', *map(str, parts), '-o', str(binary)]).returncode:
             raise Stop('The Pass did not build.')
         icons = Path(scratch) / 'ThePass.iconset'
         icons.mkdir()
