@@ -32,6 +32,7 @@ SETTINGS = (
     '.t3/userdata/settings.json', '.t3/userdata/client-settings.json', '.t3/userdata/keybindings.json',
     'Library/LaunchAgents/', 'Library/Application Support/lazygit/config.yml',
 )
+TEMPORARY = 'tmp_objdir-'          # Git's scratch folders. T3 Code makes and removes them all day.
 NEVER = ('.DS_Store', 'node_modules', 'auth.json', '.credentials.json', '*.pem', '*.key')     # Among the settings.
 
 
@@ -60,10 +61,17 @@ def browser(path):
 def rebuilt(top):
     """Exclude patterns for dependencies, build output and browser profiles under top, and for folders that cannot
     be read, so their copies are left alone. Also says whether top holds any file at all, and what could not be read."""
-    generated, skipped, found, unread = pantry_tools().generated, ['.DS_Store'], False, []
-    for parent, names, leaves in os.walk(top, onerror=lambda error: unread.append(error.filename)):
+    generated, skipped, found, unread = pantry_tools().generated, ['.DS_Store', TEMPORARY + '*'], False, []
+
+    def fail(error):
+        if not isinstance(error, FileNotFoundError):       # A folder that went away mid-walk has nothing to lose.
+            unread.append(error.filename)
+    for parent, names, leaves in os.walk(top, onerror=fail):
         found = found or any(name != '.DS_Store' for name in leaves)
         for name in list(names):
+            if name.startswith(TEMPORARY):
+                names.remove(name)
+                continue
             if '.git' in Path(parent).relative_to(top).parts or name == '.git':
                 continue
             path = os.path.join(parent, name)
@@ -125,6 +133,14 @@ def counted(said, label):
     return int(found[1].replace(',', '')) if found else 0
 
 
+def only_vanished(said):
+    """Whether rsync's one complaint is files that went away before it got to them, which a working folder does.
+    Apple's rsync calls that a failure, 23, where others call it 24."""
+    lines = [line for line in said.stderr.splitlines() if line.strip() and not line.startswith('IO error encountered')]
+    return said.returncode == 23 and bool(lines) and all(
+        re.match(r'\w*rsync\(\d+\): (error|warning): .*No such file or directory$', line) for line in lines)
+
+
 def send(name, top, rules, host, folder, dry):
     """Mirror one part. Returns (files now there, files sent, bytes sent)."""
     goal = f'{folder}/{name}/'
@@ -140,8 +156,7 @@ def send(name, top, rules, host, folder, dry):
                               capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
     if dry:
         print(said.stdout.rstrip())
-    # 24: a file went away while it was being read, which a working folder does.
-    if said.returncode not in (0, 24):
+    if said.returncode not in (0, 24) and not only_vanished(said):
         why = '\n'.join(said.stderr.strip().splitlines()[:5]) or f'rsync stopped with {said.returncode}'
         raise Stop(f'{name} did not finish:\n{why}')
     return (counted(said.stdout, 'Number of files'), counted(said.stdout, r'Number of (?:regular )?files transferred'),

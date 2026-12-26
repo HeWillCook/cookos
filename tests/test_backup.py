@@ -1,6 +1,7 @@
 """Run: python3 tests/test_backup.py   Uses a throwaway home and a folder in place of Pantry."""
 import fcntl, json, os, shutil, subprocess, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent.parent / 'bin/cook-backup'
 
@@ -98,6 +99,22 @@ class Backup(unittest.TestCase):
         self.assertIn('School/2027-spring/hw.md', self.kept())          # The rest still went.
         self.assertNotIn('at', self.said())
         self.assertIn('locked.txt', self.said()['error'])
+
+    def test_git_scratch_folders_and_vanished_files(self):
+        self.write('Developer/app/.git/objects/tmp_objdir-t3code-abc/x')
+        self.write('Developer/app/.git/objects/ab/cd')
+        self.cook()
+        self.assertEqual(self.kept(), ['Developer/app/.git/objects/ab/cd'])
+        # An rsync that only missed files which went away has still done its job.
+        tools = self.tmp / 'bin'
+        tools.mkdir()
+        stand_in = tools / 'rsync'
+        gone = 'rsync(1): error: a: open (2) in /x: No such file or directory'
+        for said, ok in ((gone, True), (gone + '\nrsync(1): error: b: open (2) in /x: Permission denied', False)):
+            stand_in.write_text(f'#!/bin/sh\ncat >&2 <<\'END\'\n{said}\nEND\nexit 23\n')
+            stand_in.chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}'):
+                self.cook(ok=ok)
 
     def test_a_folder_it_cannot_open_keeps_its_copy(self):
         self.write('Developer/app/sub/a.txt')
