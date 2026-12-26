@@ -5,12 +5,12 @@
   <img src="./banner.png" alt="Will Cook (@HeWillCook) — CookOS & hewillcook.com" width="100%" />
 </p>
 
-I'm **Will Cook** — computer science student and systems builder. I build lightweight personal infrastructure under **CookOS**, host my own corner of the web on **Oven**, and write about software craft and owning your own compute.
+I'm **Will Cook** — computer science student and systems builder. I build lightweight personal infrastructure under **CookOS**, run my own corner of the web, and write about software craft and owning your own compute.
 
 ### What I'm building
 
-- **CookOS** — My personal computing setup spanning a lightweight MacBook interface (*The Counter*), a Proxmox server (*The Kitchen*), a Linux dev box (*Stove*), and public web hosting (*Oven*).
-- **[hewillcook.com](https://hewillcook.com)** — Personal website, project notes, and essays (self-hosted on Oven with RSS).
+- **CookOS** — My personal computing setup spanning a lightweight MacBook interface (*The Counter*), a Proxmox server (*The Kitchen*), a Linux dev box (*Stove*), and private storage (*Pantry*).
+- **[hewillcook.com](https://hewillcook.com)** — Personal website, project notes, and essays (with RSS).
 
 ### Reach me
 

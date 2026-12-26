@@ -31,13 +31,13 @@ Your shell must include `$HOME/.local/bin` in PATH. The link points at this chec
 | --- | --- | --- |
 | The Counter | MacBook, daily interface | Active |
 | The Kitchen | Beelink Proxmox VE host (32 GB RAM, 1 TB NVMe) | Active — see [remote/stove-setup.md](remote/stove-setup.md) |
-| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (16 GB, 200 GB) | Active |
+| Stove | Headless Ubuntu 24.04 LTS dev & T3 agent VM (8 GB, 200 GB) | Active |
+| t3os | Agent VM on trial, may replace Stove (12 GB, 150 GB) | Trial, see [remote/t3os.md](remote/t3os.md) |
 | Pantry | Private storage, Syncthing hub & archives VM (4 GB, 300 GB) | Active |
-| Oven | Isolated public hosting VM (4 GB, 40 GB) | Planned |
 | Freezer | Separate 1 TB backup drive attached to The Kitchen | Active |
 | The Grill | Windows gaming PC with an NVIDIA GPU and two screens, only sometimes on | Active — see [The Grill](#the-grill) |
 
-[HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up. [remote/stove-setup.md](remote/stove-setup.md) is the step-by-step bring-up runbook for The Kitchen, Stove, Pantry, Freezer, and Oven.
+[HOUSE-RULES.md](HOUSE-RULES.md) explains where projects, schoolwork, notes and archives live, and how they sync and get backed up. [remote/stove-setup.md](remote/stove-setup.md) is the step-by-step bring-up runbook for The Kitchen, Stove, Pantry and Freezer.
 
 These names describe roles. We have not renamed any computer. Brain stays independent. The existing vault named The Kitchen is unrelated.
 
@@ -331,6 +331,16 @@ Each script sets `PATH` explicitly because Raycast runs commands outside your lo
 | `cook store <path>` | Copies to Pantry, checks every file, then moves the local copy to the Trash |
 
 `cook store` skips folders a command can rebuild, unless they are committed. It refuses repos with linked worktrees and stops if both copies changed. Add `--dry-run` to preview, `--keep` to leave the local copy, or `--as <path>` to rename on the way in. Run the tests with `python3 tests/test_pantry.py`.
+
+## Putting a site online
+
+`cook site up <folder> <address>` puts a folder online at any address under a domain in the Cloudflare account, and running it again updates the site. `cook site` lists what is up, and `cook site down <address>` removes one.
+
+```sh
+cook site up ~/Developer/party/dist party.hewillcook.com
+```
+
+Or tell an agent on The Counter to put a site at an address. Everything in the folder becomes public, so it stops if it finds keys, `.env` files or family history files. It also refuses an address that something else already uses. It needs Node.js and one `npx cf auth login`. Another domain works once it is added at [dash.cloudflare.com](https://dash.cloudflare.com).
 
 ## Machines that are sometimes on
 

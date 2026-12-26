@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and publish ~/Developer/hewillcook to Oven or Cloudflare Pages.
+# Build and publish ~/Developer/hewillcook to Cloudflare.
 set -eu
 
 site_dir="${HEWILLCOOK_DIR:-$HOME/Developer/hewillcook}"

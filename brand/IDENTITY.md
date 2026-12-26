@@ -10,7 +10,7 @@ Locked visual and professional identity system uniting **Will Cook** (author & e
 | --- | --- | --- |
 | **Person** | **Will Cook** | Resumes, essay bylines, email display name, LinkedIn, conference bios |
 | **Public Handle & Home** | **HeWillCook** / `hewillcook.com` | Primary domain, GitHub (`github.com/HeWillCook`), social handle (`@HeWillCook`), email domain |
-| **Systems & Infrastructure** | **CookOS** | Daily Mac (`The Counter`), Proxmox (`The Kitchen`), Ubuntu dev (`Stove`), public web host (`Oven`), storage (`Pantry`), monitoring (`The Pass`), agent interface (`Sous`) |
+| **Systems & Infrastructure** | **CookOS** | Daily Mac (`The Counter`), Proxmox (`The Kitchen`), Ubuntu dev (`Stove`), storage (`Pantry`), monitoring (`The Pass`), agent interface (`Sous`) |
 
 ---
 
@@ -54,7 +54,7 @@ Sharp `WC` cutout chef hat with two crown pleat notches, a thin Cool Steel trim 
 | **Brand Duo (20%)** | **Swiss Scarlet** | `#E84438` | Primary heat, Counter badge, cursor, active workspace, cuff lead |
 | **Brand Duo (20%)** | **Cool Steel** | `#9BB4CE` | Brushed stainless structure, paths, strings, Kitchen host, cuff seam |
 | **Semantic Trio (10%)** | **Electric Cobalt** | `#4F8DFF` | Functions, Stove badge, links, active pane outline, split pilot tab |
-| **Semantic Trio (10%)** | **Frost Cyan** | `#68C7E8` | Types, Oven badge, active tmux window, live status |
+| **Semantic Trio (10%)** | **Frost Cyan** | `#68C7E8` | Types, active tmux window, live status |
 | **Semantic Trio (10%)** | **Muted Violet** | `#9B8AFF` | Code keywords, Pantry badge, secondary writing tags |
 | **Status Pair** | **Patina** | `#5FC295` | Added lines, passing checks, clean repositories, executables |
 | **Status Pair** | **Brass** | `#F0B84A` | Changed lines, warnings, low disk space |
@@ -75,8 +75,8 @@ In terminals and the editor, Scarlet marks errors and deletions. Patina and Bras
 ## 6. Professional Domain, Email & Hosting Blueprint
 
 - **Domain:** Register `hewillcook.com` via Cloudflare Registrar or Porkbun (optional `301` redirect from `willcook.dev`).
-- **Website & Blog (Oven):** Plain Markdown essays + RSS compiled via **Astro** or **Hugo**, served from **Oven** with **Caddy** behind a **Cloudflare Tunnel**.
+- **Website & Blog:** Plain Markdown essays + RSS compiled via **Astro**, served by **Cloudflare**.
 - **Business Email:** Custom-domain email on **Fastmail** or **Migadu** with **SPF, DKIM, and DMARC** configured in DNS (never self-host outbound SMTP from a residential IP):
   - `will@hewillcook.com` — primary correspondence (`Will Cook`)
   - `hello@hewillcook.com` — blog footer & public inquiries
-  - `ops@hewillcook.com` — registrar, SSL, Proxmox, and Oven alerts
+  - `ops@hewillcook.com` — registrar, SSL, and Proxmox alerts

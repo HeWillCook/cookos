@@ -1,6 +1,6 @@
 # Kitchen Bring-Up Runbook (The Beelink)
 
-The single, end-to-end checklist for bringing **The Kitchen** (Beelink Proxmox host), **Stove** (Ubuntu dev + T3 agent VM), **Pantry** (Syncthing + archive VM), **Freezer** (1 TB backup SSD), and later **Oven** (isolated public host) online.
+The single, end-to-end checklist for bringing **The Kitchen** (Beelink Proxmox host), **Stove** (Ubuntu dev + T3 agent VM), **Pantry** (Syncthing + archive VM), and **Freezer** (1 TB backup SSD) online.
 
 Every step is tagged so you know who does what:
 - **`[You]`** — physical machine, BIOS, Proxmox UI, passwords, or approving a host fingerprint.
@@ -20,16 +20,15 @@ Everything below matches [HOUSE-RULES.md](../HOUSE-RULES.md) and [sous/COOKOS.md
 | **The Kitchen** | `kitchen` | Proxmox VE (LVM-Thin on 1 TB NVMe) | 32 GB host | 1 TB NVMe | Host | — |
 | **Pantry** | `pantry` | Ubuntu 24.04 LTS Server (headless) | 4 GB | 300 GB | `1` | Nightly → Freezer (own job) + off-site |
 | **Stove** | `stove` | Ubuntu 24.04 LTS Server (headless) | 16 GB | 200 GB | `2` | Weekly → Freezer (own job) |
-| **Oven** *(later)* | *(isolated)* | Ubuntu 24.04 LTS Server (headless) | 4 GB | 40 GB | `3` | Weekly → Freezer (own job) |
 | **Freezer** | *(USB on Kitchen)* | Proxmox backup storage | — | 1 TB SSD | — | Holds VM backups + Pantry copies |
 
-That leaves ~8 GB RAM and 350+ GB NVMe free for Proxmox, snapshots, and throwaway lab VMs.
+These are the sizes for the first setup. [HOUSE-RULES.md](../HOUSE-RULES.md#the-machines) has the sizes now that t3os runs beside Stove.
 
 ### Non-negotiable rules
 1. **LVM-Thin, not ZFS** on the single 1 TB NVMe (saves RAM and prevents unnecessary consumer SSD wear while keeping instant VM snapshots).
 2. **One Proxmox backup job per VM** (not one combined job for multiple VMs)—Proxmox only tags single-VM backup tasks with the VMID, which is what **The Pass** reads to show each VM's last good backup.
 3. **Keep `/bin/bash` as Stove's login shell** (borrowed from `t3os`)—AI agents hit far fewer quoting/newline failures in Bash than Zsh. Launch `zsh` inside interactive `tmux` only if you want it for yourself.
-4. **Separate keys & least privilege**—`cook_kitchen_ed25519` (passphrase NOT in Keychain) is only for Proxmox admin; never copy it onto Stove, Pantry, or Oven.
+4. **Separate keys & least privilege**—`cook_kitchen_ed25519` (passphrase NOT in Keychain) is only for Proxmox admin; never copy it onto Stove or Pantry.
 5. **Keep secrets off Git**—real Tailscale addresses, usernames, tokens, and private keys stay in `~/.ssh/`, macOS Keychain, and `~/.config/cookos/`.
 
 ---
@@ -80,7 +79,7 @@ In the Proxmox Web UI (**Node `kitchen` → Updates → Repositories**):
 ### 1.3 Attach Freezer (1 TB backup drive) `[You]`
 1. Plug the separate 1 TB drive (**Freezer**, ours is a hard drive) into a fast USB port on the Beelink.
 2. In Proxmox UI: **Node `kitchen` → Disks → Directory → Create: Directory** on the Freezer drive (ext4, name `freezer`), then under **Datacenter → Storage → `freezer` → Edit**, set **Content** to `VZDump backup file`.
-3. Never pass Freezer into Stove or Oven.
+3. Never pass Freezer into Stove.
 
 ### 1.4 Connect The Counter & The Pass `[You]` + `[Agent]`
 1. **`[You]`** Copy [ssh-config.example](ssh-config.example) blocks into `~/.ssh/config.d/cookos.conf` and fill in `Host kitchen`.
@@ -100,7 +99,7 @@ In the Proxmox Web UI (**Node `kitchen` → Updates → Repositories**):
 ## Phase 2 — Stove (Ubuntu 24.04 LTS + CookOS + Headless T3 Code) *(30–45 min)*
 
 ### 2.1 Create the `stove` VM `[You]`
-Upload the **Ubuntu 24.04 LTS Server** ISO to `local` in Proxmox (**`local` → ISO Images → Upload**), then create VM `stove` with these exact hardware settings (reuse the same disk/agent pattern for Pantry and Oven):
+Upload the **Ubuntu 24.04 LTS Server** ISO to `local` in Proxmox (**`local` → ISO Images → Upload**), then create VM `stove` with these exact hardware settings (reuse the same disk/agent pattern for Pantry):
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -116,7 +115,7 @@ During the Ubuntu Server installer:
 - Hostname: `stove`
 - Non-root username (e.g. `will`); keep default login shell **`/bin/bash`** (do **not** `chsh` to `zsh`).
 - Check **Install OpenSSH server**.
-- Under storage, **untick “Set up this disk as an LVM group”**. With it on, Ubuntu uses only part of the disk. The same goes for Pantry and Oven.
+- Under storage, **untick “Set up this disk as an LVM group”**. With it on, Ubuntu uses only part of the disk. The same goes for Pantry.
 
 ### 2.2 Lock down SSH & join Tailscale `[You]`
 In the Stove VM console:
@@ -250,20 +249,11 @@ mkdir -p ~/Pantry/Backups/Counter ~/Pantry/Services
 
 ---
 
-## Phase 4 — Oven (Public Hosting — When Ready)
-
-Do this only when you are ready to host public sites/apps (`hewillcook.com` via Astro/Hugo + Caddy + Cloudflare Tunnel):
-- **RAM:** `4096` MiB | **Disk:** `40` GiB (`VirtIO SCSI single`, **Discard**, **SSD emulation**, **IO thread**), **QEMU Guest Agent** enabled, boot order **`3`**.
-- **Strict isolation (enforcing [HOUSE-RULES.md](../HOUSE-RULES.md)):**
-  - Enable Proxmox **Datacenter Firewall** and **Oven VM Firewall**; add outbound DROP rules from Oven to your LAN subnet, Tailnet (`100.64.0.0/10`), Stove, Pantry, and Proxmox `:8006`.
-  - Do **not** join Oven to your private Tailnet or copy personal files/keys onto it. Oven deploys code only from GitHub.
-  - Give Oven its own **weekly Proxmox backup job** → `freezer`.
-
 > **Bonus (Proxmox template):** Once you have a clean Ubuntu 24.04 LTS VM configured, convert a spare copy into a Proxmox **Template** so throwaway lab VMs—or testing `t3os` if it ships publicly later—clone in under a minute.
 
 ---
 
-## Phase 5 — Verification & Resilience Tests *(before classes start Jan 11)*
+## Phase 4 — Verification & Resilience Tests *(before classes start Jan 11)*
 
 Use synthetic data only until every check passes:
 
@@ -293,10 +283,10 @@ In this order:
 
 ## Later — Try t3os in its own VM
 
-Only after every Phase 5 check passes. [t3os](https://github.com/pingdotgg/t3os) is an early alpha (0.0.4 on 2026-12-25) that gives agents full control, so try it beside Stove, not in place of it.
+Only after every Phase 4 check passes. [t3os](https://github.com/pingdotgg/t3os) is an early alpha (0.0.4 on 2026-12-25) that gives agents full control, so try it beside Stove, not in place of it.
 - Follow its "Try it in a virtual machine" steps: **8 GB** RAM, 4 cores, **64 GB** or more, bridged network (`vmbr0`). Never run its USB installer on the Beelink itself, which erases the disk.
 - Use synthetic projects only, and keep the Kitchen key and personal files off it.
-- With Oven running too, there may not be 8 GB free. Check before starting it.
+- Check that enough memory is free before starting it.
 
 ## Later — Configure the agent environment
 

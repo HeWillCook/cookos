@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Put a folder online at any address under a domain in the Cloudflare account.
+
+Cloudflare is the only record of what is online: each site is a Worker named after
+its address, so there is nothing here to keep in sync. Run by an agent, cf replaces
+whatever already uses an address without asking, so this checks first.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+from fnmatch import fnmatch
+from pathlib import Path
+
+CF = ['npx', '--yes', 'cf@1.2.0']
+PREFIX = 'site-'
+PRIVATE = ('.git', 'node_modules', '.env*', '.dev.vars', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', '*.ged', '*.gedcom')
+USAGE = """Usage: cook site [--json]                            List the sites that are up
+       cook site up <folder> <address> [--spa] [--dry-run]
+       cook site down <address>
+
+cook site up ./dist party.example.com puts everything in ./dist online there, for
+anyone to see. Run it again to update the site. Build first if the project has a
+build step, and give it the output folder.
+
+  --spa      Send unknown paths to index.html, for an app with its own routing
+  --dry-run  Check everything and upload nothing"""
+
+
+class Stop(Exception):
+    pass
+
+
+def cf(*args, cwd=None):
+    """Run cf and return what it printed. Its own messages and errors go straight to the terminal."""
+    try:
+        done = subprocess.run([*CF, *args], cwd=cwd, stdout=subprocess.PIPE, text=True)
+    except FileNotFoundError:
+        raise Stop('This needs Node.js, for npx.')
+    if done.returncode:
+        raise Stop('Cloudflare said no, see above. If this machine is not signed in, sign in once with: npx cf auth login')
+    return done.stdout
+
+
+def everything(*args):
+    rows, page = [], 1
+    while True:
+        more = json.loads(cf(*args, '--per-page', '50', '--page', str(page), '--quiet'))
+        rows += more
+        if len(more) < 50:
+            return rows
+        page += 1
+
+
+def workers():
+    """{Worker name: its addresses}"""
+    return {w['name']: [d['hostname'] for d in w.get('references', {}).get('domains', [])] for w in everything('workers', 'list')}
+
+
+def clean(address):
+    host = re.sub('^https?://', '', address.strip().lower()).rstrip('/')
+    label = '[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+    if not re.fullmatch(rf'({label}\.)+{label}', host):
+        raise Stop(f'Not an address: {address}. It looks like party.example.com.')
+    if len(name(host)) > 63:
+        raise Stop(f'{host} is too long. Use a shorter name.')
+    return host
+
+
+def name(host):
+    return PREFIX + host.replace('.', '-')
+
+
+def check(folder):
+    if not (folder / 'index.html').is_file():
+        raise Stop(f'There is no index.html in {folder}. If the project has a build step, run it and use the output folder.')
+    found = []
+    for base, dirs, files in os.walk(folder):
+        hits = [n for n in dirs + files if any(fnmatch(n.lower(), p) for p in PRIVATE)]
+        found += [str((Path(base) / n).relative_to(folder)) for n in hits]
+        dirs[:] = [d for d in dirs if d not in hits]
+    if found:
+        raise Stop('Everything in the folder becomes public, and it holds ' + ', '.join(sorted(found)[:5])
+                   + '. Move the site into a folder of its own.')
+
+
+def zone(host):
+    zones = [z for z in everything('zones', 'list') if z['status'] == 'active']
+    fits = [z for z in zones if host == z['name'] or host.endswith('.' + z['name'])]
+    if not fits:
+        raise Stop(f'No domain in this Cloudflare account covers {host}. It has: {", ".join(sorted(z["name"] for z in zones)) or "none"}. '
+                   'To use another one, add it at dash.cloudflare.com first.')
+    return max(fits, key=lambda z: len(z['name']))
+
+
+def pointers(host):
+    """DNS records that decide where the address goes. Mail and other records can share the name."""
+    rows = json.loads(cf('dns', 'records', 'list', '--zone', zone(host)['id'], '--name-exact', host, '--quiet'))
+    return [r for r in rows if r['type'] in ('A', 'AAAA', 'CNAME')]
+
+
+def mine(host):
+    """Whether this site is already up. Stops if the address, or the name it needs, belongs to something else."""
+    up = workers()
+    owner = next((w for w, hosts in up.items() if host in hosts), None)
+    if owner == name(host):
+        return True
+    if owner:
+        raise Stop(f'{host} is already used by the Worker "{owner}", which cook site did not make. Nothing was changed.')
+    if up.get(name(host)):
+        raise Stop(f'{host} would replace {up[name(host)][0]}, because their names clash. Nothing was changed.')
+    if pointers(host):
+        raise Stop(f'{host} already points somewhere else in Cloudflare DNS. Nothing was changed. Use another address, or remove that record first.')
+    return False
+
+
+def answers(host):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f'https://{host}/', headers={'User-Agent': 'cook-site'}), timeout=10) as r:
+            return r.status == 200
+    except (OSError, urllib.error.URLError):
+        return False
+
+
+def up(folder, host, spa=False, dry=False):
+    folder, host = Path(folder).expanduser().resolve(), clean(host)
+    check(folder)
+    again = mine(host)
+    missing = 'single-page-application' if spa else '404-page' if (folder / '404.html').is_file() else 'none'
+    settings = {'worker': {'name': name(host), 'compatibilityDate': '2026-12-01', 'domains': [host], 'assets': {'notFoundHandling': missing}}}
+    work = Path(tempfile.mkdtemp())             # cf writes its build beside its settings, so keep both out of the project.
+    try:
+        (work / 'cloudflare.config.ts').write_text(f'export default {json.dumps(settings)};\n')
+        cf('deploy', str(folder), *(['--dry-run'] if dry else []), cwd=work)
+    finally:
+        shutil.rmtree(work)
+    if dry:
+        print(f'Ready to {"update" if again else "put up"} https://{host}. Nothing was uploaded.')
+        return
+    for _ in range(12):
+        if answers(host):
+            print(f'{"Updated" if again else "Live"}: https://{host}')
+            return
+        time.sleep(5)
+    print(f'Uploaded, but https://{host} does not answer yet. A new address can take a few minutes.')
+
+
+def down(host):
+    host = clean(host)
+    if host not in workers().get(name(host), []):
+        raise Stop(f'cook site did not put anything at {host}. Run cook site to see what is up.')
+    cf('workers', 'delete', name(host), '--force', '--quiet')
+    if pointers(host):
+        print(f'Deleted the site, but {host} still has a DNS record. Check it at dash.cloudflare.com.')
+    else:
+        print(f'{host} is down. The files are still on this machine.')
+
+
+def sites(as_json):
+    rows = sorted(h for w, hosts in workers().items() if w.startswith(PREFIX) for h in hosts if name(h) == w)
+    if as_json:
+        print(json.dumps([{'address': h, 'url': f'https://{h}'} for h in rows]))
+    else:
+        print('\n'.join(f'https://{h}' for h in rows) or 'No sites are up. Put one up with: cook site up <folder> <address>')
+
+
+def main(args):
+    flags, words = {a for a in args if a.startswith('-')}, [a for a in args if not a.startswith('-')]
+    try:
+        if flags & {'-h', '--help'}:
+            print(USAGE)
+        elif not words and flags <= {'--json'}:
+            sites(bool(flags))
+        elif len(words) == 3 and words[0] == 'up' and flags <= {'--spa', '--dry-run'}:
+            up(words[1], words[2], '--spa' in flags, '--dry-run' in flags)
+        elif len(words) == 2 and words[0] == 'down' and not flags:
+            down(words[1])
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    except Stop as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
