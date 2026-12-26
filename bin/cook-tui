@@ -1,0 +1,1651 @@
+#!/usr/bin/env python3
+"""CookOS Project & Pantry TUI — Precision Forge terminal interface.
+
+Zero-dependency Python 3 TUI for navigating local, Stove, and Pantry projects,
+creating new Personal/School projects, and archiving/restoring with Pantry.
+"""
+import argparse, datetime, json, os, re, select, shutil, signal, subprocess, sys, termios, threading, time, tty
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(os.path.realpath(__file__)).parent.parent
+
+# Precision Forge palette (brand/IDENTITY.md)
+def fg(hex_color):
+    h = hex_color.lstrip('#')
+    return f'\x1b[38;2;{int(h[0:2], 16)};{int(h[2:4], 16)};{int(h[4:6], 16)}m'
+
+def bg(hex_color):
+    h = hex_color.lstrip('#')
+    return f'\x1b[48;2;{int(h[0:2], 16)};{int(h[2:4], 16)};{int(h[4:6], 16)}m'
+
+RESET = '\x1b[0m'
+BOLD = '\x1b[1m'
+UNDER = '\x1b[4m'
+
+BG_SOOT = bg('#101215')
+BG_CARBON = bg('#181B20')
+BG_DETAIL = bg('#14171C')
+BG_RAISED = bg('#232830')
+BG_SCARLET = bg('#E84438')
+BG_COBALT_SOFT = bg('#1E2C42')
+BG_VIOLET_SOFT = bg('#2A2442')
+BG_SCARLET_SOFT = bg('#381E20')
+
+FG_CHALK = fg('#F1F3F5')
+FG_WHITE = fg('#FFFFFF')
+FG_TEXT = fg('#D9E0E8')
+FG_ASH = fg('#8D97A6')
+FG_DIM = fg('#616B7A')
+FG_LINE = fg('#2D343E')
+FG_SCARLET = fg('#E84438')
+FG_STEEL = fg('#9BB4CE')
+FG_COBALT = fg('#4F8DFF')
+FG_COBALT_LIGHT = fg('#78AAFF')
+FG_CYAN = fg('#68C7E8')
+FG_VIOLET = fg('#9B8AFF')
+FG_VIOLET_LIGHT = fg('#B8ABFF')
+FG_PATINA = fg('#5FC295')
+FG_BRASS = fg('#F0B84A')
+
+ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
+
+
+def visible_len(text):
+    return len(ANSI_RE.sub('', text))
+
+
+def truncate_plain(text, width):
+    if width <= 0:
+        return ''
+    if len(text) <= width:
+        return text
+    if width == 1:
+        return '…'
+    return text[:width - 1] + '…'
+
+
+def pad_line(left, right, width, fill_bg):
+    """Compose one terminal row of exact visible width with left and right columns."""
+    left_len = visible_len(left)
+    right_len = visible_len(right)
+    gap = width - left_len - right_len
+    if gap < 1:
+        # Trim right or left safely if terminal is narrow
+        avail = max(0, width - right_len - 1)
+        plain_left = ANSI_RE.sub('', left)
+        left = fill_bg + FG_TEXT + truncate_plain(plain_left, avail)
+        left_len = visible_len(left)
+        gap = max(0, width - left_len - right_len)
+    return fill_bg + left + fill_bg + (' ' * gap) + right + fill_bg + RESET
+
+
+def format_size(n):
+    if n is None:
+        return ''
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1000:
+            return f'{n:.0f} {unit}'
+        n /= 1000
+    return f'{n:.1f} TB'
+
+
+def format_ago(ts, now=None):
+    if not ts:
+        return ''
+    now = now or time.time()
+    diff = max(0, int(now - ts))
+    if diff < 60:
+        return 'just now'
+    if diff < 3600:
+        return f'{diff // 60}m ago'
+    if diff < 86400:
+        return f'{diff // 3600}h ago'
+    return f'{diff // 86400}d ago'
+
+
+def default_term(today=None):
+    today = today or datetime.date.today()
+    if today.month <= 5:
+        return f'{today.year}-spring'
+    if today.month <= 7:
+        return f'{today.year}-summer'
+    return f'{today.year}-fall'
+
+
+def home_dir():
+    return Path(os.path.realpath(Path.home()))
+
+
+def short_path(path, home=None):
+    home = home or home_dir()
+    try:
+        return '~/' + Path(path).relative_to(home).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def fuzzy_score(query, text):
+    """Return a match score (higher is better) or None if query doesn't match text."""
+    if not query:
+        return 0
+    q = query.lower()
+    t = text.lower()
+    if q in t:
+        idx = t.index(q)
+        return 1000 - idx * 2 - len(t)
+    # Word/subsequence match
+    pos = 0
+    score = 0
+    for ch in q:
+        found = t.find(ch, pos)
+        if found < 0:
+            return None
+        score += 10 if (found == 0 or t[found - 1] in '/ -_.') else 1
+        pos = found + 1
+    return score - len(t)
+
+
+def highlight_match(text, query, base_style, hl_style):
+    if not query:
+        return base_style + text
+    q = query.lower()
+    t = text.lower()
+    idx = t.find(q)
+    if idx >= 0:
+        return (base_style + text[:idx]
+                + hl_style + BOLD + text[idx:idx + len(query)]
+                + RESET + base_style + text[idx + len(query):])
+    # Subsequence highlight
+    out, pos = [], 0
+    for ch in q:
+        found = t.find(ch, pos)
+        if found < 0:
+            return base_style + text
+        if found > pos:
+            out.append(base_style + text[pos:found])
+        out.append(hl_style + BOLD + text[found] + RESET)
+        pos = found + 1
+    if pos < len(text):
+        out.append(base_style + text[pos:])
+    return ''.join(out)
+
+
+def scan_local_projects(home=None):
+    """Fast frame-1 scan of local Personal and School projects."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    items = []
+    seen = set()
+
+    dev = home / 'Developer'
+    if dev.is_dir():
+        for entry in sorted(dev.iterdir(), key=lambda p: p.name.lower()):
+            if entry.name.startswith('.') or not entry.is_dir():
+                continue
+            real = str(Path(os.path.realpath(entry)))
+            seen.add(real)
+            items.append({
+                'id': f'local:{real}',
+                'kind': 'local',
+                'group': 'PERSONAL',
+                'name': entry.name,
+                'path': real,
+                'display_path': f'~/Developer/{entry.name}',
+                'shelf': f'Developer/{entry.name}',
+                'active': False,
+                'on_stove': False,
+                'git_safe': None,
+                'git_note': '',
+                'branch': '',
+                'size': None,
+                'mtime': None,
+            })
+
+    school = home / 'School'
+    if school.is_dir():
+        terms = sorted((p for p in school.iterdir() if p.is_dir() and not p.name.startswith('.')),
+                       key=lambda p: p.name, reverse=True)
+        for term in terms:
+            group = f'SCHOOL · {term.name}'
+            for course in sorted(term.iterdir(), key=lambda p: p.name.lower()):
+                if course.name.startswith('.') or not course.is_dir():
+                    continue
+                code_dir = course / 'code'
+                if code_dir.is_dir():
+                    for repo in sorted(code_dir.iterdir(), key=lambda p: p.name.lower()):
+                        if repo.name.startswith('.') or not repo.is_dir():
+                            continue
+                        real = str(Path(os.path.realpath(repo)))
+                        seen.add(real)
+                        items.append({
+                            'id': f'local:{real}',
+                            'kind': 'local',
+                            'group': group,
+                            'name': f'{course.name} / {repo.name}',
+                            'path': real,
+                            'display_path': f'~/School/{term.name}/{course.name}/code/{repo.name}',
+                            'shelf': f'School/{term.name}/{course.name}/code/{repo.name}',
+                            'active': False,
+                            'on_stove': False,
+                            'git_safe': None,
+                            'git_note': '',
+                            'branch': '',
+                            'size': None,
+                            'mtime': None,
+                        })
+                real = str(Path(os.path.realpath(course)))
+                seen.add(real)
+                items.append({
+                    'id': f'local:{real}',
+                    'kind': 'local',
+                    'group': group,
+                    'name': course.name,
+                    'path': real,
+                    'display_path': f'~/School/{term.name}/{course.name}',
+                    'shelf': f'School/{term.name}/{course.name}',
+                    'active': False,
+                    'on_stove': False,
+                    'git_safe': None,
+                    'git_note': '',
+                    'branch': '',
+                    'size': None,
+                    'mtime': None,
+                })
+
+    return items, seen
+
+
+def load_active_tmux():
+    """Return list of live tmux sessions with all their windows (attached sessions first)."""
+    try:
+        res = subprocess.run(
+            ['tmux', 'list-windows', '-a', '-F',
+             '#{session_id}\t#{session_name}\t#{session_attached}\t#{@cook_project}'
+             '\t#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}'
+             '\t#{pane_current_command}\t#{pane_current_path}'],
+            capture_output=True, text=True, timeout=1,
+        )
+        if res.returncode:
+            return []
+        sessions = {}
+        order = []
+        for line in res.stdout.splitlines():
+            parts = line.split('\t')
+            if len(parts) < 10 or not parts[0].strip():
+                continue
+            sid, sname, attached, proj, wid, widx, wname, wact, wcmd, wpath = parts[:10]
+            if sid not in sessions:
+                resolved_proj = ''
+                if proj.strip() and Path(proj.strip()).exists():
+                    resolved_proj = str(Path(os.path.realpath(proj.strip())))
+                sessions[sid] = {
+                    'session_id': sid.strip(),
+                    'session_name': sname.strip(),
+                    'attached': attached.strip() not in ('', '0'),
+                    'project_path': resolved_proj,
+                    'windows': [],
+                }
+                order.append(sid)
+            sessions[sid]['windows'].append({
+                'window_id': wid.strip(),
+                'index': widx.strip(),
+                'name': wname.strip() or wcmd.strip() or 'shell',
+                'active': wact.strip() == '1',
+                'cmd': wcmd.strip(),
+                'path': wpath.strip(),
+            })
+        result = [sessions[sid] for sid in order]
+        for s in result:
+            if not s['project_path'] and s['windows']:
+                active_w = next((w for w in s['windows'] if w['active']), s['windows'][0])
+                if active_w['path'] and Path(active_w['path']).exists():
+                    s['project_path'] = str(Path(os.path.realpath(active_w['path'])))
+        result.sort(key=lambda s: (0 if s['attached'] else 1, s['session_name'].lower()))
+        return result
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def load_pantry_index(home=None):
+    """Read local cached Pantry index (~/.local/state/cookos/pantry/index.json)."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    index_file = home / '.local/state/cookos/pantry/index.json'
+    try:
+        data = json.loads(index_file.read_text())
+        return data.get('time', 0), data.get('rows', [])
+    except (OSError, ValueError):
+        return 0, []
+
+
+def archived_pantry_projects(rows, home=None):
+    """Project-level folders in Pantry that are not currently on this Mac."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    out, seen = [], set()
+    for kind, _, rel in rows:
+        if kind != 'd' or rel in seen:
+            continue
+        parts = rel.split('/')
+        if len(parts) == 2 and parts[0] == 'Developer':
+            label = parts[1]
+        elif len(parts) == 3 and parts[0] == 'School':
+            label = f'{parts[1]} / {parts[2]}'
+        elif len(parts) == 5 and parts[0] == 'School' and parts[3] == 'code':
+            label = f'{parts[1]} / {parts[2]} / {parts[4]}'
+        else:
+            continue
+        if (home / rel).exists():
+            continue
+        seen.add(rel)
+        out.append({
+            'id': f'pantry:{rel}',
+            'kind': 'pantry',
+            'group': 'PANTRY (ARCHIVED)',
+            'name': label,
+            'path': rel,
+            'display_path': f'Pantry/{rel}',
+            'shelf': rel,
+            'size': None,
+        })
+    return out
+
+
+def scan_mac_pantry_items(home=None):
+    """Items currently on this Mac that can be archived to Pantry."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    items = []
+    for pattern in ('Developer/*', 'School/*/*', 'Documents/To Pantry/*', 'Downloads/From Pantry/*'):
+        for path in sorted(home.glob(pattern)):
+            if path.is_symlink() or path.name.startswith('.'):
+                continue
+            real = Path(os.path.realpath(path))
+            if real == ROOT or ROOT in real.parents:
+                continue
+            rel = path.relative_to(home).as_posix()
+            items.append({
+                'id': f'mac:{real}',
+                'side': 'mac',
+                'group': 'ON THIS MAC (sorted largest first)',
+                'name': rel.replace('/', ' / '),
+                'path': str(real),
+                'display_path': f'~/{rel}',
+                'bytes': None,
+                'used': None,
+                'safe': None,
+                'state': '',
+            })
+    return items
+
+
+def probe_git_and_size(path_str):
+    """Background probe for one local project folder."""
+    path = Path(path_str)
+    info = {'size': None, 'mtime': None, 'git_safe': None, 'git_note': '', 'branch': ''}
+    try:
+        du = subprocess.run(['du', '-sk', path_str], capture_output=True, text=True, timeout=4)
+        if du.returncode == 0 and du.stdout.strip():
+            info['size'] = int(du.stdout.split('\t')[0]) * 1024
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        info['mtime'] = path.stat().st_mtime
+    except OSError:
+        pass
+    if (path / '.git').exists():
+        def git(*args):
+            r = subprocess.run(['git', '-C', path_str, *args], capture_output=True, text=True, timeout=3)
+            return r.stdout.strip() if r.returncode == 0 else ''
+        try:
+            branch = git('branch', '--show-current') or git('rev-parse', '--short', 'HEAD')
+            changes = len([l for l in git('status', '--porcelain').splitlines() if l.strip()])
+            remote = git('remote')
+            ahead = int(git('rev-list', '--count', '--branches', '--not', '--remotes') or 0)
+            ts = git('log', '-1', '--format=%ct')
+            if ts.isdigit():
+                info['mtime'] = max(info['mtime'] or 0, int(ts))
+            info['branch'] = branch
+            if changes:
+                info['git_safe'] = False
+                info['git_note'] = f'• {changes} edited'
+            elif not remote:
+                info['git_safe'] = False
+                info['git_note'] = '• local only'
+            elif ahead:
+                info['git_safe'] = False
+                info['git_note'] = f'• {ahead} unpushed'
+            else:
+                info['git_safe'] = True
+                info['git_note'] = '✓ GitHub' if 'github' in git('remote', '-v') else '✓ pushed'
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    else:
+        info['git_safe'] = False
+        info['git_note'] = '• only here'
+    return info
+
+
+def probe_pantry_disk(home=None):
+    """Check if Pantry is mounted and how much space is free."""
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    cfg = home / '.config/cookos/pantry'
+    if not cfg.exists():
+        return False, None
+    try:
+        root = Path(cfg.read_text().strip())
+        if (root / '.pantry').is_file():
+            return True, shutil.disk_usage(root).free
+    except OSError:
+        pass
+    return False, None
+
+
+def probe_stove():
+    """Quick non-blocking SSH check for Stove reachability and active sessions."""
+    if sys.platform != 'darwin':
+        return False, []
+    try:
+        res = subprocess.run(
+            ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=2', '-o', 'ServerAliveInterval=2',
+             'stove', 'tmux list-sessions -F "#{session_name}\t#{@cook_project}" 2>/dev/null || true'],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=4,
+        )
+        if res.returncode != 0:
+            return False, []
+        sessions = []
+        for line in res.stdout.splitlines():
+            parts = line.split('\t', 1)
+            if parts[0].strip():
+                sessions.append((parts[0].strip(), parts[1].strip() if len(parts) > 1 else ''))
+        return True, sessions
+    except (OSError, subprocess.SubprocessError):
+        return False, []
+
+
+def existing_courses(home=None):
+    home = Path(os.path.realpath(home)) if home else home_dir()
+    term = default_term()
+    term_dir = home / 'School' / term
+    if not term_dir.is_dir():
+        return []
+    return sorted(p.name for p in term_dir.iterdir() if p.is_dir() and not p.name.startswith('.'))
+
+
+class App:
+    """State machine and renderer for the CookOS Project & Pantry TUI."""
+
+    KINDS = [
+        ('personal', '1 · Personal'),
+        ('school', '2 · School class'),
+        ('school-repo', '3 · School repo'),
+        ('clone', '4 · Clone URL'),
+    ]
+
+    def __init__(self, initial_tab='projects', home=None, host_label=None):
+        self.home = Path(os.path.realpath(home)) if home else home_dir()
+        self.host = host_label or ('counter' if sys.platform == 'darwin' else os.uname().nodename.split('.')[0])
+        self.tab = initial_tab if initial_tab in ('projects', 'pantry') else 'projects'
+        self.modal = None          # None | 'new' | 'confirm_store'
+        self.query = ''
+        self.sel = 0
+        self.scroll = 0
+        self.action = None         # Returned to caller when TUI exits or runs a subprocess
+        self.status_msg = ''
+
+        # Live data
+        self.mac_free = None
+        try:
+            self.mac_free = shutil.disk_usage(self.home).free
+        except OSError:
+            pass
+        self.pantry_online = False
+        self.pantry_free = None
+        self.pantry_index_time = 0
+        self.stove_online = False
+        self.stove_only = []
+        self.tmux_session_count = 0
+        self.tmux_window_count = 0
+        self.expanded_sessions = set()
+        self.meta_cache = {}
+
+        self.projects = []
+        self.active_workspaces = []
+        self.pantry_mac = []
+        self.pantry_lib = []
+        self.lock = threading.Lock()
+        self.reload_instant()
+
+        # New project modal state
+        self.new_kind = 0          # index into KINDS
+        self.new_focus = 1         # 0=kind, 1=primary input, 2=secondary input, 3=github, 4=t3
+        self.new_name = ''
+        self.new_term = default_term()
+        self.new_course = ''
+        self.new_vis = 'private'   # private | public | local
+        self.new_t3 = True
+        self.new_error = ''
+
+        # Confirm store modal state
+        self.confirm_item = None
+
+    def reload_instant(self):
+        local_items, seen = scan_local_projects(self.home)
+        for item in local_items:
+            if item['path'] in self.meta_cache:
+                item.update(self.meta_cache[item['path']])
+        by_path = {item['path']: item for item in local_items}
+
+        sessions = load_active_tmux()
+        total_sessions = len(sessions)
+        total_windows = sum(len(s['windows']) for s in sessions)
+        promoted_paths = set()
+        workspaces = []
+
+        for s in sessions:
+            spath = s['project_path']
+            matched = by_path.get(spath) if spath else None
+            if matched and spath not in promoted_paths:
+                promoted_paths.add(spath)
+                ws = dict(matched)
+                ws.update({
+                    'group': 'OPEN WORKSPACES',
+                    'active': True,
+                    'attached': s['attached'],
+                    'session_id': s['session_id'],
+                    'session_name': s['session_name'],
+                    'windows_list': s['windows'],
+                    'windows': len(s['windows']),
+                })
+                workspaces.append(ws)
+            else:
+                dpath = short_path(spath, self.home) if spath else s['session_name']
+                ws = {
+                    'id': f'session:{s["session_id"]}',
+                    'kind': 'local' if (spath and Path(spath).is_dir()) else 'session',
+                    'group': 'OPEN WORKSPACES',
+                    'name': s['session_name'],
+                    'path': spath or '',
+                    'display_path': dpath,
+                    'shelf': '',
+                    'active': True,
+                    'attached': s['attached'],
+                    'session_id': s['session_id'],
+                    'session_name': s['session_name'],
+                    'windows_list': s['windows'],
+                    'windows': len(s['windows']),
+                    'on_stove': False,
+                    'git_safe': None,
+                    'git_note': '',
+                    'branch': '',
+                    'size': None,
+                    'mtime': None,
+                }
+                if spath and spath in self.meta_cache:
+                    ws.update(self.meta_cache[spath])
+                workspaces.append(ws)
+
+        remaining_local = [it for it in local_items if it['path'] not in promoted_paths]
+        idx_time, rows = load_pantry_index(self.home)
+        archived = archived_pantry_projects(rows, self.home)
+        mac_items = scan_mac_pantry_items(self.home)
+        for it in mac_items:
+            if it['path'] in self.meta_cache:
+                info = self.meta_cache[it['path']]
+                it['bytes'] = info['size']
+                it['used'] = info['mtime']
+                it['safe'] = info['git_safe']
+                it['state'] = info['git_note']
+        mac_items.sort(key=lambda x: -(x['bytes'] or 0))
+        lib_items = []
+        for kind, size_b, rel in rows:
+            lib_items.append({
+                'id': f'lib:{rel}',
+                'side': 'pantry',
+                'group': 'IN PANTRY (Enter brings a copy back)',
+                'name': rel.replace('/', ' / '),
+                'path': rel,
+                'display_path': f'Pantry/{rel}',
+                'kind': kind,
+                'bytes': None if kind == 'd' else size_b,
+            })
+        with self.lock:
+            self.tmux_session_count = total_sessions
+            self.tmux_window_count = total_windows
+            self.active_workspaces = workspaces
+            self.pantry_index_time = idx_time
+            self.projects = remaining_local + archived
+            self.pantry_mac = mac_items
+            self.pantry_lib = lib_items
+
+    def start_background_probes(self, wake_fn):
+        def run_probes():
+            # 1. Pantry mount status
+            online, free_b = probe_pantry_disk(self.home)
+            with self.lock:
+                self.pantry_online = online
+                self.pantry_free = free_b
+            wake_fn()
+
+            # 2. Stove status & sessions (in parallel with local git probes)
+            def do_stove():
+                ok, sessions = probe_stove()
+                with self.lock:
+                    self.stove_online = ok
+                    if ok:
+                        all_local = [it for it in (*self.active_workspaces, *self.projects) if it.get('kind') == 'local']
+                        local_rels = {it.get('shelf'): it for it in all_local if it.get('shelf')}
+                        local_names = {Path(it['path']).name: it for it in all_local if it.get('path')}
+                        extras = []
+                        for sname, spath in sessions:
+                            matched = None
+                            for rel, it in local_rels.items():
+                                if spath.endswith('/' + rel):
+                                    matched = it
+                                    break
+                            if not matched and sname in local_names:
+                                matched = local_names[sname]
+                            if matched:
+                                matched['on_stove'] = True
+                            else:
+                                extras.append({
+                                    'id': f'stove:{sname}',
+                                    'kind': 'stove',
+                                    'group': 'STOVE',
+                                    'name': sname,
+                                    'path': spath or sname,
+                                    'display_path': f'stove:{spath or sname}',
+                                    'shelf': '',
+                                    'on_stove': True,
+                                    'size': None,
+                                })
+                        self.stove_only = extras
+                wake_fn()
+
+            t_stove = threading.Thread(target=do_stove, daemon=True)
+            t_stove.start()
+
+            # 3. Git & size probes for local projects & Mac Pantry items
+            with self.lock:
+                paths = list({it['path'] for it in (*self.active_workspaces, *self.projects) if it.get('kind') == 'local' and it.get('path')}
+                             | {it['path'] for it in self.pantry_mac})
+            with ThreadPoolExecutor(4) as pool:
+                for path_str, info in zip(paths, pool.map(probe_git_and_size, paths)):
+                    with self.lock:
+                        self.meta_cache[path_str] = info
+                        for it in (*self.active_workspaces, *self.projects):
+                            if it.get('kind') == 'local' and it.get('path') == path_str:
+                                it.update(info)
+                        for it in self.pantry_mac:
+                            if it['path'] == path_str:
+                                it['bytes'] = info['size']
+                                it['used'] = info['mtime']
+                                it['safe'] = info['git_safe']
+                                it['state'] = info['git_note']
+                        self.pantry_mac.sort(key=lambda x: -(x['bytes'] or 0))
+                    wake_fn()
+
+        threading.Thread(target=run_probes, daemon=True).start()
+
+    def visible_items(self):
+        with self.lock:
+            if self.tab == 'projects':
+                ws_rows = []
+                for ws in self.active_workspaces:
+                    ws_rows.append(ws)
+                    if not self.query and ws['session_id'] in self.expanded_sessions:
+                        for w in ws.get('windows_list', []):
+                            ws_rows.append({
+                                'id': f'win:{w["window_id"]}',
+                                'kind': 'window',
+                                'group': 'OPEN WORKSPACES',
+                                'session_id': ws['session_id'],
+                                'session_name': ws['session_name'],
+                                'window_id': w['window_id'],
+                                'index': w['index'],
+                                'name': w['name'],
+                                'cmd': w['cmd'],
+                                'active': w['active'],
+                                'path': w['path'],
+                                'display_path': short_path(w['path'], self.home) if w['path'] else ws['display_path'],
+                            })
+                base = ws_rows + [it for it in self.projects if it['kind'] == 'local']
+                base += list(self.stove_only)
+                base += [it for it in self.projects if it['kind'] == 'pantry']
+                if self.query:
+                    scored = []
+                    for it in base:
+                        win_names = ' '.join(w['name'] for w in it.get('windows_list', []))
+                        hay = f"{it['name']} {it['group']} {it['display_path']} {win_names}"
+                        sc = fuzzy_score(self.query, hay)
+                        if sc is not None:
+                            scored.append((sc, it))
+                    scored.sort(key=lambda pair: -pair[0])
+                    items = [it for _, it in scored]
+                else:
+                    items = list(base)
+                items.append({
+                    'id': 'action:new',
+                    'kind': 'new',
+                    'group': '',
+                    'name': '+ New project or class…',
+                    'display_path': 'Create a Personal project, School class/repo, or clone a Git URL',
+                })
+                return items
+            else:
+                mac = list(self.pantry_mac)
+                lib = list(self.pantry_lib)
+                if self.query:
+                    mac = [it for it in mac if fuzzy_score(self.query, it['name'] + ' ' + it['display_path']) is not None]
+                    scored_lib = []
+                    for it in lib:
+                        sc = fuzzy_score(self.query, it['path'])
+                        if sc is not None:
+                            scored_lib.append((sc, it))
+                    scored_lib.sort(key=lambda pair: -pair[0])
+                    lib = [it for _, it in scored_lib[:120]]
+                else:
+                    # Keep unfiltered Pantry list scannable (top-level + recent folders first)
+                    lib = sorted(lib, key=lambda it: (it['path'].count('/'), it['path'].lower()))[:120]
+                return mac + lib
+
+    def current_item(self, items=None):
+        items = items if items is not None else self.visible_items()
+        if not items:
+            self.sel = 0
+            return None
+        self.sel = max(0, min(self.sel, len(items) - 1))
+        return items[self.sel]
+
+    def open_new_modal(self):
+        self.modal = 'new'
+        self.new_kind = 0
+        self.new_focus = 1
+        self.new_name = self.query.strip() if self.tab == 'projects' else ''
+        self.new_term = default_term()
+        courses = existing_courses(self.home)
+        self.new_course = courses[0] if courses else ''
+        self.new_vis = 'private'
+        self.new_t3 = True
+        self.new_error = ''
+
+    def open_confirm_store(self, item):
+        if not item:
+            return
+        real = Path(os.path.realpath(item['path']))
+        if real == ROOT or ROOT in real.parents:
+            self.status_msg = 'Cannot archive CookOS itself.'
+            return
+        self.confirm_item = item
+        self.modal = 'confirm_store'
+
+    def new_fields_order(self):
+        kind = self.KINDS[self.new_kind][0]
+        if kind == 'personal':
+            return ['kind', 'name', 'vis', 't3']
+        if kind == 'school':
+            return ['kind', 'course', 'term']
+        if kind == 'school-repo':
+            return ['kind', 'course', 'name', 'vis', 't3']
+        return ['kind', 'name', 't3']  # clone
+
+    def submit_new_modal(self):
+        kind = self.KINDS[self.new_kind][0]
+        cmd = [str(ROOT / 'bin/cook-new'), '--no-open']
+        if kind == 'personal':
+            if not self.new_name.strip():
+                self.new_error = 'Enter a project name.'
+                self.new_focus = 1
+                return
+            cmd.append(self.new_name.strip())
+            cmd.append(f'--{self.new_vis}')
+            if not self.new_t3:
+                cmd.append('--no-t3')
+        elif kind == 'school':
+            if not self.new_course.strip():
+                self.new_error = 'Enter a course name (e.g. CS-3210).'
+                self.new_focus = 1
+                return
+            cmd += ['--class', self.new_course.strip(), '--term', self.new_term.strip() or default_term()]
+        elif kind == 'school-repo':
+            if not self.new_course.strip():
+                self.new_error = 'Enter a course name.'
+                self.new_focus = 1
+                return
+            if not self.new_name.strip():
+                self.new_error = 'Enter a repo name or Git URL.'
+                self.new_focus = 2
+                return
+            cmd += ['--class', self.new_course.strip(), '--term', self.new_term.strip() or default_term(),
+                    self.new_name.strip(), f'--{self.new_vis}']
+            if not self.new_t3:
+                cmd.append('--no-t3')
+        else:  # clone
+            if not self.new_name.strip():
+                self.new_error = 'Enter owner/repo or a Git URL.'
+                self.new_focus = 1
+                return
+            cmd.append(self.new_name.strip())
+            if not self.new_t3:
+                cmd.append('--no-t3')
+        self.action = ('new', cmd)
+
+    def handle_key(self, key):
+        """Process one decoded key token. Returns True to exit the event loop."""
+        self.status_msg = ''
+        if self.modal == 'confirm_store':
+            return self._handle_confirm_key(key)
+        if self.modal == 'new':
+            return self._handle_new_key(key)
+        return self._handle_main_key(key)
+
+    def _handle_confirm_key(self, key):
+        if key in ('ESC', 'CTRL_C'):
+            self.modal = None
+            self.confirm_item = None
+            return False
+        if key == 'ENTER':
+            self.action = ('store', self.confirm_item['path'], False)
+            self.modal = None
+            return True
+        if key in ('k', 'K'):
+            self.action = ('store', self.confirm_item['path'], True)
+            self.modal = None
+            return True
+        return False
+
+    def _handle_new_key(self, key):
+        fields = self.new_fields_order()
+        self.new_focus = max(0, min(self.new_focus, len(fields) - 1))
+        cur = fields[self.new_focus]
+
+        if key in ('ESC', 'CTRL_C'):
+            self.modal = None
+            return False
+        if key == 'TAB' or key == 'DOWN' or key == 'CTRL_J':
+            self.new_focus = (self.new_focus + 1) % len(fields)
+            return False
+        if key == 'SHIFT_TAB' or key == 'UP' or key == 'CTRL_K':
+            self.new_focus = (self.new_focus - 1) % len(fields)
+            return False
+        if key == 'ENTER':
+            self.submit_new_modal()
+            return self.action is not None
+
+        if cur == 'kind':
+            if key in ('LEFT', 'h'):
+                self.new_kind = (self.new_kind - 1) % len(self.KINDS)
+            elif key in ('RIGHT', 'l', ' '):
+                self.new_kind = (self.new_kind + 1) % len(self.KINDS)
+            elif key in ('1', '2', '3', '4'):
+                self.new_kind = int(key) - 1
+                self.new_focus = 1
+            return False
+
+        if cur == 'vis':
+            if key in (' ', 'LEFT', 'RIGHT'):
+                order = ['private', 'public', 'local']
+                step = -1 if key == 'LEFT' else 1
+                self.new_vis = order[(order.index(self.new_vis) + step) % len(order)]
+            return False
+
+        if cur == 't3':
+            if key in (' ', 'LEFT', 'RIGHT'):
+                self.new_t3 = not self.new_t3
+            return False
+
+        # Text input field: name, course, or term
+        attr = f'new_{cur}'
+        val = getattr(self, attr)
+        if key == 'BACKSPACE':
+            setattr(self, attr, val[:-1])
+            self.new_error = ''
+        elif key == 'CTRL_U':
+            setattr(self, attr, '')
+            self.new_error = ''
+        elif len(key) == 1 and key.isprintable():
+            setattr(self, attr, val + key)
+            self.new_error = ''
+        return False
+
+    def _handle_main_key(self, key):
+        items = self.visible_items()
+        cur = self.current_item(items)
+
+        if key in ('ESC', 'CTRL_C'):
+            self.action = ('quit',)
+            return True
+        if key == 'TAB':
+            self.tab = 'pantry' if self.tab == 'projects' else 'projects'
+            self.query = ''
+            self.sel = 0
+            self.scroll = 0
+            return False
+        if key in ('DOWN', 'CTRL_J'):
+            if items:
+                self.sel = (self.sel + 1) % len(items)
+            return False
+        if key in ('UP', 'CTRL_K'):
+            if items:
+                self.sel = (self.sel - 1) % len(items)
+            return False
+        if key == 'BACKSPACE':
+            self.query = self.query[:-1]
+            self.sel = 0
+            return False
+        if key == 'CTRL_U':
+            self.query = ''
+            self.sel = 0
+            return False
+        if key == 'CTRL_N':
+            self.open_new_modal()
+            return False
+        if key == 'CTRL_O':
+            if self.tab == 'pantry':
+                self.action = ('pantry_open',)
+                return True
+            if cur and cur.get('kind') == 'local':
+                self.action = ('finder', cur['path'])
+                return True
+            return False
+        if key == 'CTRL_R' and self.tab == 'pantry':
+            self.action = ('pantry_refresh',)
+            return True
+        if key == 'RIGHT' and self.tab == 'projects':
+            if cur and cur.get('active') and cur.get('session_id') and cur.get('kind') != 'window':
+                self.expanded_sessions.add(cur['session_id'])
+            return False
+        if key == 'LEFT' and self.tab == 'projects':
+            if cur and cur.get('session_id') in self.expanded_sessions:
+                sid = cur['session_id']
+                self.expanded_sessions.discard(sid)
+                # Move selection back to the parent session row
+                new_items = self.visible_items()
+                for idx, it in enumerate(new_items):
+                    if it.get('session_id') == sid and it.get('kind') != 'window':
+                        self.sel = idx
+                        break
+            return False
+        if key == 'CTRL_E' and self.tab == 'projects':
+            if cur and cur.get('kind') == 'local' and cur.get('path'):
+                self.action = ('open_nvim', cur['path'])
+                return True
+            return False
+        if key == 'CTRL_X' and self.tab == 'projects':
+            if cur and cur.get('kind') == 'window':
+                wid = cur['window_id']
+                res = subprocess.run(['tmux', 'kill-window', '-t', wid], capture_output=True, text=True)
+                if res.returncode == 0:
+                    self.reload_instant()
+                    self.status_msg = f'Closed window {cur["index"]}:{cur["name"]}'
+                else:
+                    self.status_msg = res.stderr.strip() or 'Could not close window'
+                return False
+            if cur and cur.get('session_id'):
+                sid = cur['session_id']
+                sname = cur.get('session_name') or cur['name']
+                res = subprocess.run(['tmux', 'kill-session', '-t', sid], capture_output=True, text=True)
+                if res.returncode == 0:
+                    self.expanded_sessions.discard(sid)
+                    self.reload_instant()
+                    self.status_msg = f'Closed tmux workspace {sname}'
+                else:
+                    self.status_msg = res.stderr.strip() or 'Could not close tmux workspace'
+                return False
+            if cur and cur.get('kind') == 'local':
+                self.status_msg = f'No active tmux workspace for {cur["name"]}'
+            return False
+        if key == 'CTRL_S' and self.tab == 'projects':
+            if cur and cur.get('kind') == 'local' and cur.get('path'):
+                self.action = ('stove_path', cur['path'])
+                return True
+            if cur and cur.get('kind') == 'stove':
+                self.action = ('stove_open', cur['name'])
+                return True
+            return False
+        if key == 'CTRL_A':
+            if self.tab == 'projects' and cur and cur.get('kind') == 'local' and cur.get('path'):
+                self.open_confirm_store(cur)
+            elif self.tab == 'pantry' and cur and cur.get('side') == 'mac':
+                self.open_confirm_store(cur)
+            return False
+        if key == 'ENTER' and cur:
+            if self.tab == 'projects':
+                k = cur['kind']
+                if k == 'new':
+                    self.open_new_modal()
+                    return False
+                if k == 'window':
+                    self.action = ('open_window', cur['session_id'], cur['window_id'])
+                    return True
+                if k == 'session':
+                    self.action = ('open_session', cur['session_id'])
+                    return True
+                if k == 'local':
+                    if cur.get('session_id'):
+                        self.action = ('open_session', cur['session_id'])
+                    else:
+                        self.action = ('open_local', cur['path'])
+                    return True
+                if k == 'pantry':
+                    self.action = ('restore_and_open', cur['shelf'])
+                    return True
+                if k == 'stove':
+                    self.action = ('stove_open', cur['name'])
+                    return True
+            else:
+                if cur['side'] == 'mac':
+                    self.open_confirm_store(cur)
+                    return False
+                self.action = ('pantry_get', cur['path'])
+                return True
+            return False
+
+        if len(key) == 1 and key.isprintable():
+            self.query += key
+            self.sel = 0
+            return False
+        return False
+
+    def render(self, cols, rows):
+        cols = max(48, cols)
+        rows = max(14, rows)
+        lines = []
+
+        # 1. Top header bar
+        host_bg = BG_SCARLET if self.host == 'counter' else bg('#4F8DFF')
+        host_fg = FG_WHITE if self.host == 'counter' else fg('#101215')
+        host_pill = f'{host_bg}{host_fg}{BOLD} {self.host} {RESET}{BG_CARBON}'
+
+        if self.tab == 'projects':
+            tab_p = f'{FG_WHITE}{BOLD}{UNDER}Projects{RESET}{BG_CARBON}'
+            tab_a = f'{FG_ASH}Pantry'
+        else:
+            tab_p = f'{FG_ASH}Projects'
+            tab_a = f'{FG_VIOLET_LIGHT}{BOLD}{UNDER}Pantry{RESET}{BG_CARBON}'
+
+        left_top = f' {host_pill}   {tab_p}   {tab_a}'
+        right_parts = []
+        if self.mac_free is not None:
+            label = f'Mac {format_size(self.mac_free)} free' if self.tab == 'pantry' else f'{format_size(self.mac_free)} free'
+            right_parts.append(f'{FG_ASH}{label}')
+        if self.tab == 'projects':
+            if self.tmux_session_count:
+                s_word = 'workspace' if self.tmux_session_count == 1 else 'workspaces'
+                right_parts.append(f'{FG_CYAN}● {FG_ASH}{self.tmux_session_count} {s_word} · {self.tmux_window_count}w')
+            if self.stove_online:
+                right_parts.append(f'{FG_COBALT}● {FG_ASH}stove')
+            elif sys.platform == 'darwin':
+                right_parts.append(f'{FG_DIM}○ stove')
+        else:
+            if self.pantry_online and self.pantry_free is not None:
+                right_parts.append(f'{FG_VIOLET}● {FG_ASH}Pantry {format_size(self.pantry_free)} free')
+            else:
+                right_parts.append(f'{FG_BRASS}○ Pantry offline')
+        right_top = '  '.join(right_parts) + ' '
+        lines.append(pad_line(left_top, right_top, cols, BG_CARBON))
+        lines.append(BG_SOOT + FG_LINE + ('─' * cols) + RESET)
+
+        if self.modal == 'new':
+            lines += self._render_new_modal(cols, rows - 3)
+            lines.append(pad_line(
+                f' {FG_CHALK}{BOLD}Tab{RESET}{BG_CARBON}{FG_ASH} next field   '
+                f'{FG_CHALK}{BOLD}←/→{RESET}{BG_CARBON}{FG_ASH} kind   '
+                f'{FG_CHALK}{BOLD}Space{RESET}{BG_CARBON}{FG_ASH} toggle   '
+                f'{FG_CHALK}{BOLD}Enter{RESET}{BG_CARBON}{FG_ASH} create & open   '
+                f'{FG_CHALK}{BOLD}Esc{RESET}{BG_CARBON}{FG_ASH} back',
+                '', cols, BG_CARBON,
+            ))
+            return '\x1b[H' + '\r\n'.join(lines[:rows])
+
+        if self.modal == 'confirm_store':
+            lines += self._render_confirm_modal(cols, rows - 3)
+            lines.append(pad_line(
+                f' {FG_CHALK}{BOLD}Enter{RESET}{BG_CARBON}{FG_ASH} archive & move Mac copy to Trash   '
+                f'{FG_CHALK}{BOLD}k{RESET}{BG_CARBON}{FG_ASH} copy & keep local   '
+                f'{FG_CHALK}{BOLD}Esc{RESET}{BG_CARBON}{FG_ASH} cancel',
+                '', cols, BG_CARBON,
+            ))
+            return '\x1b[H' + '\r\n'.join(lines[:rows])
+
+        # 2. Search bar
+        items = self.visible_items()
+        cur = self.current_item(items)
+        prompt_col = FG_SCARLET if self.tab == 'projects' else FG_VIOLET
+        placeholder = (
+            'Type to filter personal, school, Stove, or Pantry projects…'
+            if self.tab == 'projects'
+            else 'Search what is on your Mac or archived in Pantry…'
+        )
+        if self.query:
+            q_disp = f'{FG_WHITE}{self.query}{FG_CYAN}▏'
+        else:
+            q_disp = f'{FG_DIM}{truncate_plain(placeholder, max(10, cols - 20))}'
+        count_txt = f'{FG_DIM}{len(items)} items '
+        lines.append(pad_line(f' {prompt_col}{BOLD}› {RESET}{BG_SOOT}{q_disp}', count_txt, cols, BG_SOOT))
+        lines.append(BG_SOOT + FG_LINE + ('─' * cols) + RESET)
+
+        # 3. Scrollable grouped list body
+        # Reserve: 4 header lines + 2 bottom lines (detail + footer) = 6 lines
+        body_height = max(4, rows - 6)
+        display_rows = []
+        last_group = None
+        selected_display_idx = 0
+        for idx, it in enumerate(items):
+            grp = it.get('group', '')
+            if grp and grp != last_group:
+                if display_rows:
+                    display_rows.append(('blank', None))
+                display_rows.append(('section', grp))
+                last_group = grp
+            elif it.get('kind') == 'new' and display_rows:
+                display_rows.append(('divider', None))
+            if idx == self.sel:
+                selected_display_idx = len(display_rows)
+            display_rows.append(('item', (idx, it)))
+
+        # Keep selected row smoothly inside viewport
+        if selected_display_idx < self.scroll:
+            self.scroll = max(0, selected_display_idx - 1)
+        elif selected_display_idx >= self.scroll + body_height:
+            self.scroll = selected_display_idx - body_height + 1
+        max_scroll = max(0, len(display_rows) - body_height)
+        self.scroll = max(0, min(self.scroll, max_scroll))
+
+        visible_slice = display_rows[self.scroll:self.scroll + body_height]
+        for kind, payload in visible_slice:
+            if kind == 'blank':
+                lines.append(BG_SOOT + (' ' * cols) + RESET)
+            elif kind == 'divider':
+                lines.append(BG_SOOT + FG_LINE + ('  ' + '·' * max(0, cols - 4) + '  ') + RESET)
+            elif kind == 'section':
+                if 'PANTRY' in payload:
+                    sec_col = FG_VIOLET
+                elif 'OPEN WORKSPACES' in payload:
+                    sec_col = FG_CYAN
+                else:
+                    sec_col = FG_STEEL
+                lines.append(pad_line(f'  {sec_col}{BOLD}{payload}', '', cols, BG_SOOT))
+            else:
+                idx, it = payload
+                lines.append(self._render_item_row(it, idx == self.sel, cols))
+
+        while len(lines) < 4 + body_height:
+            lines.append(BG_SOOT + (' ' * cols) + RESET)
+
+        # 4. Detail strip
+        if self.status_msg:
+            lines.append(pad_line(f' {FG_BRASS}{self.status_msg}', '', cols, BG_DETAIL))
+        elif cur:
+            d_left, d_right = self._detail_for(cur)
+            lines.append(pad_line(f' {FG_STEEL}{truncate_plain(d_left, max(16, cols - len(d_right) - 6))}',
+                                  f'{FG_ASH}{d_right} ', cols, BG_DETAIL))
+        else:
+            lines.append(pad_line(f' {FG_DIM}No matching items — press ^N to create one', '', cols, BG_DETAIL))
+
+        # 5. Context-sensitive footer bar
+        lines.append(pad_line(self._footer_for(cur), '', cols, BG_CARBON))
+        return '\x1b[H' + '\r\n'.join(lines[:rows])
+
+    def _render_item_row(self, it, selected, cols):
+        row_bg = BG_RAISED if selected else BG_SOOT
+        is_pantry = it.get('kind') == 'pantry' or it.get('side') == 'pantry'
+        ptr_col = FG_VIOLET if is_pantry else FG_SCARLET
+        if it.get('kind') == 'new':
+            ptr = f'{FG_STEEL}+' if not selected else f'{FG_SCARLET}{BOLD}+'
+            name_style = f'{row_bg}{FG_WHITE}{BOLD}' if selected else f'{row_bg}{FG_STEEL}'
+            return pad_line(f'  {ptr} {name_style}{it["name"]}', f'{FG_DIM}^N ', cols, row_bg)
+
+        if it.get('kind') == 'window':
+            ptr = f'{FG_CYAN}{BOLD}▸' if selected else ' '
+            idx_col = FG_CYAN if it.get('active') else FG_ASH
+            nm_col = f'{row_bg}{FG_WHITE}{BOLD}' if selected else (f'{row_bg}{FG_CHALK}' if it.get('active') else f'{row_bg}{FG_TEXT}')
+            cmd_txt = f'  {FG_DIM}({it["cmd"]})' if it.get('cmd') and it['cmd'] != it['name'] else ''
+            act_pill = f'{FG_CYAN}● active ' if it.get('active') else ' '
+            return pad_line(f'     {ptr} {idx_col}{it["index"]}  {nm_col}{it["name"]}{cmd_txt}',
+                            f'{FG_ASH}{truncate_plain(it["display_path"], 28)}  {act_pill}', cols, row_bg)
+
+        is_ws = bool(it.get('session_id')) and it.get('kind') != 'window'
+        expanded = is_ws and it['session_id'] in self.expanded_sessions
+        if is_ws:
+            ptr = f'{FG_CYAN}{BOLD}{"▾" if expanded else "▸"}' if selected else (f'{FG_CYAN}▾' if expanded else f'{FG_DIM}▸')
+        else:
+            ptr = f'{ptr_col}{BOLD}▸' if selected else ' '
+        name_style = f'{row_bg}{FG_WHITE}{BOLD}' if selected else f'{row_bg}{FG_TEXT}'
+        hl_style = f'{row_bg}{FG_CYAN}'
+        name_txt = highlight_match(it['name'], self.query, name_style, hl_style)
+
+        # Inline window strip for open tmux workspaces
+        win_strip = ''
+        if is_ws and not expanded and it.get('windows_list'):
+            chips = []
+            for w in it['windows_list'][:4]:
+                if w['active']:
+                    chips.append(f'{FG_CYAN}{w["index"]}:{w["name"]}*')
+                else:
+                    chips.append(f'{FG_ASH}{w["index"]}:{w["name"]}')
+            if len(it['windows_list']) > 4:
+                chips.append(f'{FG_DIM}+{len(it["windows_list"]) - 4}')
+            win_strip = f'   {FG_DIM}[{row_bg}' + f'{row_bg}  '.join(chips) + f'{FG_DIM}]'
+
+        badges = []
+        if self.tab == 'projects':
+            if it.get('active'):
+                wins = it.get('windows', 1)
+                if it.get('attached'):
+                    badges.append(f'{FG_CYAN}{BOLD}★ current')
+                else:
+                    badges.append(f'{FG_CYAN}● {wins}w')
+            if it.get('on_stove'):
+                badges.append(f'{BG_COBALT_SOFT}{FG_COBALT_LIGHT} stove {RESET}{row_bg}')
+            if it.get('kind') == 'pantry':
+                badges.append(f'{BG_VIOLET_SOFT}{FG_VIOLET_LIGHT} pantry {RESET}{row_bg}')
+            elif it.get('git_note'):
+                col = FG_PATINA if it.get('git_safe') else FG_BRASS
+                badges.append(f'{col}{it["git_note"]}')
+            if it.get('size') is not None:
+                badges.append(f'{FG_ASH}{format_size(it["size"])}')
+        else:
+            if it['side'] == 'mac':
+                if it.get('state'):
+                    col = FG_PATINA if it.get('safe') else FG_BRASS
+                    badges.append(f'{col}{it["state"]}')
+                if it.get('used'):
+                    badges.append(f'{FG_ASH}{format_ago(it["used"])}')
+                if it.get('bytes') is not None:
+                    badges.append(f'{FG_ASH}{format_size(it["bytes"])}')
+            else:
+                badges.append(f'{BG_VIOLET_SOFT}{FG_VIOLET_LIGHT} pantry {RESET}{row_bg}')
+                sz = 'folder' if it.get('kind') == 'd' else format_size(it.get('bytes'))
+                if sz:
+                    badges.append(f'{FG_ASH}{sz}')
+
+        right = ('  '.join(badges) + ' ') if badges else ' '
+        return pad_line(f'  {ptr} {name_txt}{win_strip}', right, cols, row_bg)
+
+    def _detail_for(self, cur):
+        if self.tab == 'projects':
+            k = cur['kind']
+            if k == 'new':
+                return cur['display_path'], 'Private GitHub + T3 Code'
+            if k == 'window':
+                return cur['display_path'], f'session {cur["session_name"]} · window {cur["index"]} · Enter jumps here · ^X closes window'
+            if k == 'pantry':
+                return cur['display_path'], f'Enter restores to ~/{cur["shelf"]} & opens'
+            if k == 'stove':
+                return cur['display_path'], 'Enter opens clean Stove window'
+            parts = []
+            if cur.get('windows_list'):
+                wtxt = ' · '.join(f'{w["index"]}:{w["name"]}{"*" if w["active"] else ""}' for w in cur['windows_list'][:6])
+                parts.append(wtxt)
+            if cur.get('branch'):
+                parts.append(f'branch {cur["branch"]}')
+            elif cur.get('mtime'):
+                parts.append(f'edited {format_ago(cur["mtime"])}')
+            return cur['display_path'], '  ·  '.join(parts)
+        if cur['side'] == 'mac':
+            return cur['display_path'], 'Enter copies to Pantry & moves Mac copy to Trash'
+        return cur['display_path'], 'Enter copies back to Mac · Pantry keeps original'
+
+    def _footer_for(self, cur):
+        def k(key, label):
+            return f'{FG_CHALK}{BOLD}{key}{RESET}{BG_CARBON}{FG_ASH} {label}'
+        if self.tab == 'projects':
+            if cur and cur.get('kind') == 'window':
+                parts = [k('Enter', 'jump to window'), k('^X', 'close window'), k('←', 'collapse'), k('Tab', 'Pantry'), k('Esc', 'close')]
+            elif cur and cur.get('kind') == 'pantry':
+                parts = [k('Enter', 'restore & open'), k('^N', 'new'), k('Tab', 'Pantry'), k('Esc', 'close')]
+            elif cur and cur.get('kind') == 'stove':
+                parts = [k('Enter', 'open on Stove'), k('^N', 'new'), k('Tab', 'Pantry'), k('Esc', 'close')]
+            elif cur and cur.get('active'):
+                exp_hint = k('←', 'collapse') if cur.get('session_id') in self.expanded_sessions else k('→', 'windows')
+                parts = [k('Enter', 'switch'), exp_hint, k('^E', 'nvim'), k('^S', 'Stove'), k('^X', 'kill'), k('^N', 'new'), k('Tab', 'Pantry')]
+            else:
+                parts = [k('Enter', 'open'), k('^E', 'nvim'), k('^S', 'Stove'), k('^N', 'new'), k('^A', 'Pantry'), k('^O', 'Finder'), k('Tab', 'Pantry')]
+        else:
+            if cur and cur.get('side') == 'mac':
+                parts = [k('Enter', 'put in Pantry'), k('^O', 'Finder'), k('^R', 'refresh'), k('Tab', 'Projects'), k('Esc', 'close')]
+            else:
+                parts = [k('Enter', 'bring to Mac'), k('^O', 'Finder'), k('^R', 'refresh'), k('Tab', 'Projects'), k('Esc', 'close')]
+        return ' ' + '   '.join(parts)
+
+    def _render_new_modal(self, cols, height):
+        fields = self.new_fields_order()
+        cur = fields[max(0, min(self.new_focus, len(fields) - 1))]
+        kind_key = self.KINDS[self.new_kind][0]
+        box = []
+        box.append(pad_line(f'  {FG_WHITE}{BOLD}Create new project or class', '', cols, BG_SOOT))
+        box.append(BG_SOOT + (' ' * cols) + RESET)
+
+        # Kind pills
+        pills = []
+        for idx, (_, label) in enumerate(self.KINDS):
+            if idx == self.new_kind:
+                hl = BG_SCARLET_SOFT if cur != 'kind' else BG_SCARLET
+                pills.append(f'{hl}{FG_WHITE}{BOLD} {label} {RESET}{BG_SOOT}')
+            else:
+                pills.append(f'{BG_CARBON}{FG_ASH} {label} {RESET}{BG_SOOT}')
+        box.append(pad_line('  ' + '  '.join(pills), '', cols, BG_SOOT))
+        box.append(BG_SOOT + (' ' * cols) + RESET)
+
+        def text_field(label, value, focused, hint=''):
+            mark = f'{FG_SCARLET}{BOLD}▸' if focused else ' '
+            lbl = f'{FG_STEEL}{label:<10}'
+            val = f'{FG_WHITE}{value}{FG_CYAN}▏' if focused else (f'{FG_TEXT}{value}' if value else f'{FG_DIM}{hint}')
+            row_bg = BG_RAISED if focused else BG_SOOT
+            return pad_line(f'  {mark} {lbl} {val}', '', cols, row_bg)
+
+        if kind_key == 'personal':
+            box.append(text_field('Name', self.new_name, cur == 'name', 'e.g. sketchpad'))
+        elif kind_key == 'school':
+            box.append(text_field('Course', self.new_course, cur == 'course', 'e.g. CS-3210'))
+            box.append(text_field('Term', self.new_term, cur == 'term', default_term()))
+        elif kind_key == 'school-repo':
+            box.append(text_field('Course', self.new_course, cur == 'course', 'e.g. CS-3210'))
+            box.append(text_field('Repo/URL', self.new_name, cur == 'name', 'e.g. lab3 or owner/repo'))
+            box.append(text_field('Term', self.new_term, cur == 'term', default_term()))
+        else:
+            box.append(text_field('Repo/URL', self.new_name, cur == 'name', 'e.g. HeWillCook/tiny-chef'))
+
+        if 'vis' in fields:
+            f_vis = (cur == 'vis')
+            mark = f'{FG_SCARLET}{BOLD}▸' if f_vis else ' '
+            vis_desc = {'private': 'Private repo on GitHub', 'public': 'Public repo on GitHub', 'local': 'Local Git only (no GitHub)'}[self.new_vis]
+            col = FG_PATINA if self.new_vis != 'local' else FG_ASH
+            box.append(pad_line(f'  {mark} {FG_STEEL}{"GitHub":<10} {col}[{self.new_vis}] {FG_ASH}{vis_desc}',
+                                f'{FG_DIM}Space ' if f_vis else '', cols, BG_RAISED if f_vis else BG_SOOT))
+        if 't3' in fields:
+            f_t3 = (cur == 't3')
+            mark = f'{FG_SCARLET}{BOLD}▸' if f_t3 else ' '
+            chk = f'{FG_PATINA}[✓]' if self.new_t3 else f'{FG_DIM}[ ]'
+            box.append(pad_line(f'  {mark} {FG_STEEL}{"T3 Code":<10} {chk} {FG_ASH}Register project in T3 Code',
+                                f'{FG_DIM}Space ' if f_t3 else '', cols, BG_RAISED if f_t3 else BG_SOOT))
+
+        box.append(BG_SOOT + (' ' * cols) + RESET)
+        if self.new_error:
+            box.append(pad_line(f'  {FG_SCARLET}{self.new_error}', '', cols, BG_SOOT))
+        else:
+            dest = self._preview_dest()
+            box.append(pad_line(f'  {FG_PATINA}→ {FG_ASH}{dest}', '', cols, BG_SOOT))
+
+        while len(box) < height:
+            box.append(BG_SOOT + (' ' * cols) + RESET)
+        return box[:height]
+
+    def _preview_dest(self):
+        kind_key = self.KINDS[self.new_kind][0]
+        if kind_key == 'personal':
+            n = self.new_name.strip() or '<name>'
+            return f'~/Developer/{n}  ({self.new_vis} GitHub)'
+        if kind_key == 'school':
+            c = self.new_course.strip() or '<course>'
+            t = self.new_term.strip() or default_term()
+            return f'~/School/{t}/{c}/work + code/'
+        if kind_key == 'school-repo':
+            c = self.new_course.strip() or '<course>'
+            t = self.new_term.strip() or default_term()
+            r = self.new_name.strip() or '<repo>'
+            return f'~/School/{t}/{c}/code/{r}'
+        return f'Clones into ~/Developer/{self.new_name.strip().rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or "<repo>"}'
+
+    def _render_confirm_modal(self, cols, height):
+        it = self.confirm_item
+        name = Path(it['path']).name
+        sz = it.get('size') if it.get('size') is not None else it.get('bytes')
+        sz_txt = f' ({format_size(sz)})' if sz is not None else ''
+        box = [
+            BG_SOOT + (' ' * cols) + RESET,
+            pad_line(f'  {FG_VIOLET_LIGHT}{BOLD}Put {name}{sz_txt} away in Pantry?', '', cols, BG_SOOT),
+            BG_SOOT + (' ' * cols) + RESET,
+            pad_line(f'  {FG_PATINA}1.{FG_TEXT} Copies {it["display_path"]} to Pantry (skips rebuildable deps)', '', cols, BG_SOOT),
+            pad_line(f'  {FG_PATINA}2.{FG_TEXT} Verifies SHA-256 of every file on Pantry', '', cols, BG_SOOT),
+            pad_line(f'  {FG_PATINA}3.{FG_TEXT} Moves the Mac copy to Trash (never permanently erased)', '', cols, BG_SOOT),
+            BG_SOOT + (' ' * cols) + RESET,
+            pad_line(f'  {FG_VIOLET_LIGHT}Still searchable anytime in Option + P under PANTRY.', '', cols, BG_SOOT),
+        ]
+        while len(box) < height:
+            box.append(BG_SOOT + (' ' * cols) + RESET)
+        return box[:height]
+
+
+def read_key(fd):
+    """Decode one keypress (including arrow keys, Shift-Tab, Escape, and UTF-8)."""
+    data = os.read(fd, 1)
+    if not data:
+        return 'EOF'
+    b = data[0]
+    if b == 0x1b:
+        # Distinguish bare Escape from escape sequences
+        if not select.select([fd], [], [], 0.025)[0]:
+            return 'ESC'
+        nxt = os.read(fd, 1)
+        if nxt == b'[':
+            seq = b''
+            while select.select([fd], [], [], 0.02)[0]:
+                ch = os.read(fd, 1)
+                seq += ch
+                if ch.isalpha() or ch == b'~':
+                    break
+            return {
+                b'A': 'UP', b'B': 'DOWN', b'C': 'RIGHT', b'D': 'LEFT', b'Z': 'SHIFT_TAB',
+            }.get(seq, 'ESC')
+        if nxt == b'O' and select.select([fd], [], [], 0.02)[0]:
+            ch = os.read(fd, 1)
+            return {b'A': 'UP', b'B': 'DOWN', b'C': 'RIGHT', b'D': 'LEFT'}.get(ch, 'ESC')
+        return 'ESC'
+    if b in (0x0d, 0x0a):
+        return 'ENTER'
+    if b == 0x09:
+        return 'TAB'
+    if b in (0x7f, 0x08):
+        return 'BACKSPACE'
+    if b == 0x03:
+        return 'CTRL_C'
+    if 1 <= b <= 26:
+        return f'CTRL_{chr(ord("A") + b - 1)}'
+    # UTF-8 multibyte character
+    if b >= 0xc0:
+        need = 1 if b < 0xe0 else (2 if b < 0xf0 else 3)
+        data += os.read(fd, need)
+    return data.decode('utf-8', errors='ignore')
+
+
+def pause_on_error():
+    if os.environ.get('COOK_POPUP') == '1' or sys.stdin.isatty():
+        print('\nPress Enter to continue… ', end='', flush=True, file=sys.stderr)
+        try:
+            sys.stdin.readline()
+        except OSError:
+            pass
+
+
+def run_tui(initial_tab='projects'):
+    app = App(initial_tab=initial_tab)
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+
+    def wake():
+        try:
+            os.write(wake_w, b'1')
+        except OSError:
+            pass
+
+    app.start_background_probes(wake)
+
+    fd = sys.stdin.fileno()
+    old_tty = termios.tcgetattr(fd)
+    resized = [False]
+
+    def on_winch(*_):
+        resized[0] = True
+        wake()
+
+    prev_winch = signal.signal(signal.SIGWINCH, on_winch)
+
+    try:
+        while True:
+            app.action = None
+            tty.setraw(fd)
+            os.write(sys.stdout.fileno(), b'\x1b[?1049h\x1b[?25l')
+            try:
+                while True:
+                    cols, rows = shutil.get_terminal_size((90, 28))
+                    frame = app.render(cols, rows)
+                    os.write(sys.stdout.fileno(), frame.encode('utf-8', errors='replace'))
+                    ready, _, _ = select.select([fd, wake_r], [], [])
+                    if wake_r in ready:
+                        try:
+                            while os.read(wake_r, 64):
+                                pass
+                        except OSError:
+                            pass
+                    if fd in ready:
+                        key = read_key(fd)
+                        if key == 'EOF' or app.handle_key(key):
+                            break
+            finally:
+                os.write(sys.stdout.fileno(), b'\x1b[?25h\x1b[?1049l')
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_tty)
+
+            act = app.action
+            if not act or act[0] == 'quit':
+                return 0
+            kind = act[0]
+
+            if kind == 'open_local':
+                os.execv(str(ROOT / 'bin/cook-project'), [str(ROOT / 'bin/cook-project'), act[1]])
+
+            if kind == 'open_session':
+                sid = act[1]
+                client = os.environ.get('COOK_CLIENT')
+                if client:
+                    os.execvp('tmux', ['tmux', 'switch-client', '-c', client, '-t', sid])
+                if os.environ.get('TMUX') or os.environ.get('COOK_POPUP') == '1':
+                    os.execvp('tmux', ['tmux', 'switch-client', '-t', sid])
+                os.execvp('tmux', ['tmux', 'attach-session', '-t', sid])
+
+            if kind == 'open_window':
+                sid, wid = act[1], act[2]
+                subprocess.run(['tmux', 'select-window', '-t', wid], check=False)
+                client = os.environ.get('COOK_CLIENT')
+                if client:
+                    os.execvp('tmux', ['tmux', 'switch-client', '-c', client, '-t', sid])
+                if os.environ.get('TMUX') or os.environ.get('COOK_POPUP') == '1':
+                    os.execvp('tmux', ['tmux', 'switch-client', '-t', sid])
+                os.execvp('tmux', ['tmux', 'attach-session', '-t', sid])
+
+            if kind == 'open_nvim':
+                os.execv(str(ROOT / 'bin/cook-project'), [str(ROOT / 'bin/cook-project'), '--nvim', act[1]])
+
+            if kind == 'stove_path':
+                os.execv(str(ROOT / 'bin/cook-stove'), [str(ROOT / 'bin/cook-stove'), act[1]])
+
+            if kind == 'stove_open':
+                os.execv(str(ROOT / 'bin/cook-stove'), [str(ROOT / 'bin/cook-stove'), 'open', act[1]])
+
+            if kind == 'restore_and_open':
+                shelf = act[1]
+                res = subprocess.run([str(ROOT / 'bin/cook-pantry'), 'get', shelf])
+                if res.returncode != 0:
+                    pause_on_error()
+                    continue
+                os.execv(str(ROOT / 'bin/cook-project'), [str(ROOT / 'bin/cook-project'), str(app.home / shelf)])
+
+            if kind == 'new':
+                cmd = act[1]
+                res = subprocess.run(cmd)
+                if res.returncode != 0:
+                    pause_on_error()
+                    continue
+                # Find the newly created folder and open it
+                app.reload_instant()
+                # Extract destination from cook-new args cleanly by re-running open via cook-project
+                target = _resolve_created_target(cmd, app.home)
+                if target and target.is_dir():
+                    os.execv(str(ROOT / 'bin/cook-project'), [str(ROOT / 'bin/cook-project'), str(target)])
+                return 0
+
+            if kind == 'store':
+                path_str, keep = act[1], act[2]
+                cmd = [str(ROOT / 'bin/cook-pantry'), 'store'] + (['--keep'] if keep else []) + [path_str]
+                res = subprocess.run(cmd)
+                pause_on_error()
+                app.reload_instant()
+                app.start_background_probes(wake)
+                continue
+
+            if kind == 'pantry_get':
+                res = subprocess.run([str(ROOT / 'bin/cook-pantry'), 'get', act[1]])
+                pause_on_error()
+                app.reload_instant()
+                app.start_background_probes(wake)
+                continue
+
+            if kind == 'pantry_open':
+                res = subprocess.run([str(ROOT / 'bin/cook-pantry'), 'pantry', 'open'])
+                if res.returncode != 0:
+                    pause_on_error()
+                return 0
+
+            if kind == 'pantry_refresh':
+                res = subprocess.run([str(ROOT / 'bin/cook-pantry'), 'find', '--refresh', '--list'],
+                                     stdout=subprocess.DEVNULL)
+                if res.returncode != 0:
+                    pause_on_error()
+                app.reload_instant()
+                continue
+
+            if kind == 'finder':
+                if sys.platform == 'darwin':
+                    subprocess.run(['open', act[1]])
+                return 0
+    finally:
+        signal.signal(signal.SIGWINCH, prev_winch)
+        for pfd in (wake_r, wake_w):
+            try:
+                os.close(pfd)
+            except OSError:
+                pass
+
+
+def _resolve_created_target(cmd, home):
+    """Determine the folder created by a cook-new command invocation."""
+    args = cmd[1:]
+    course, term, target = None, default_term(), None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == '--class' and i + 1 < len(args):
+            course = args[i + 1]
+            i += 2
+        elif a == '--term' and i + 1 < len(args):
+            term = args[i + 1]
+            i += 2
+        elif a.startswith('-'):
+            i += 1
+        else:
+            target = a
+            i += 1
+    if course and not target:
+        return home / 'School' / term / course
+    if target:
+        tail = target.rstrip('/').rsplit('/', 1)[-1]
+        if ':' in tail and '@' in target:
+            tail = tail.rsplit(':', 1)[-1].rsplit('/', 1)[-1]
+        name = tail[:-4] if tail.endswith('.git') else tail
+        if course:
+            return home / 'School' / term / course / 'code' / name
+        return home / 'Developer' / name
+    return None
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog='cook-tui', description='CookOS Project & Pantry TUI')
+    parser.add_argument('--tab', choices=('projects', 'pantry'), default='projects')
+    args = parser.parse_args(argv)
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print('cook-tui needs an interactive terminal.', file=sys.stderr)
+        return 1
+    return run_tui(initial_tab=args.tab)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
